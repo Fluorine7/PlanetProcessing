@@ -1,0 +1,550 @@
+{
+  "version": "0.12.0",
+  "date": "2026-12-03",
+  "tools": 31,
+  "passed_cases": 43,
+  "inputs": {
+    "本次任务/lunar.fits": "E:/SharpCap/Moon/010426/AS_P50/2026-04-01-1154_7-U-R-Moon_lapl3_ap9972.tif，左上坐标 (2200,2300)，宽 127、高 131"
+  },
+  "checks": [
+    {
+      "tool": "menu-orient",
+      "source": "E:\\SharpCap\\Jup\\070126\\AS_P60\\2026-01-07-1526_1-U-R-Jup_lapl6_ap944.tif",
+      "parameters": [
+        "orientation",
+        "右转 90°"
+      ],
+      "passed": true,
+      "seconds": 0.516,
+      "name": "镜像与直角旋转"
+    },
+    {
+      "tool": "menu-bin",
+      "source": "本次任务/lunar.fits",
+      "parameters": [
+        "factor",
+        3,
+        "mode",
+        "求和"
+      ],
+      "passed": true,
+      "seconds": 0.031,
+      "name": "图像合像素"
+    },
+    {
+      "tool": "menu-resize",
+      "source": "E:\\SharpCap\\Sat\\090126\\AS_P20\\2026-01-09-1127_9-U-RGB-Sat_lapl6_ap138.tif",
+      "parameters": [
+        "scale",
+        200
+      ],
+      "passed": true,
+      "seconds": 0.109,
+      "name": "按比例缩放图像"
+    },
+    {
+      "tool": "menu-translate",
+      "source": "E:\\SharpCap\\Jup\\070126\\AS_P60\\2026-01-07-1526_1-U-R-Jup_lapl6_ap944.tif",
+      "parameters": [
+        "x",
+        3,
+        "y",
+        -2
+      ],
+      "passed": true,
+      "seconds": 0.094,
+      "name": "图像平移"
+    },
+    {
+      "tool": "menu-rotate",
+      "source": "本次任务/lunar.fits",
+      "parameters": [
+        "angle",
+        180
+      ],
+      "passed": true,
+      "seconds": 0.016,
+      "name": "绕图心旋转"
+    },
+    {
+      "tool": "menu-gaussian",
+      "source": "本次任务/lunar.fits",
+      "parameters": [
+        "sigma",
+        1.2
+      ],
+      "passed": true,
+      "seconds": 0.031,
+      "name": "高斯平滑"
+    },
+    {
+      "tool": "menu-median",
+      "source": "本次任务/lunar.fits",
+      "parameters": [
+        "radius",
+        1
+      ],
+      "passed": true,
+      "seconds": 0.031,
+      "name": "中值滤波"
+    },
+    {
+      "tool": "menu-impulse",
+      "source": "本次任务/lunar.fits",
+      "parameters": [
+        "threshold",
+        0.015
+      ],
+      "passed": true,
+      "seconds": 0.031,
+      "name": "脉冲噪声剔除"
+    },
+    {
+      "tool": "menu-vancittert",
+      "source": "本次任务/lunar.fits",
+      "parameters": [
+        "iterations",
+        1,
+        "sigma",
+        1.2,
+        "relax",
+        0.6
+      ],
+      "passed": true,
+      "seconds": 0.032,
+      "name": "Van Cittert 反卷积"
+    },
+    {
+      "tool": "menu-invert",
+      "source": "E:\\SharpCap\\Sat\\090126\\AS_P20\\2026-01-09-1127_9-U-RGB-Sat_lapl6_ap138.tif",
+      "parameters": [],
+      "passed": true,
+      "seconds": 0.078,
+      "name": "反转亮度"
+    },
+    {
+      "tool": "menu-gamma",
+      "source": "E:\\SharpCap\\Sat\\090126\\AS_P20\\2026-01-09-1127_9-U-RGB-Sat_lapl6_ap138.tif",
+      "parameters": [
+        "gain",
+        1.2,
+        "offset",
+        -0.1,
+        "gamma",
+        2
+      ],
+      "passed": true,
+      "seconds": 0.078,
+      "name": "伽马、增益与偏置"
+    },
+    {
+      "tool": "menu-rgb-gain",
+      "source": "E:\\SharpCap\\Jup\\070126\\AS_P60\\2026-01-07-1526_1-U-R-Jup_lapl6_ap944.tif",
+      "parameters": [
+        "red",
+        1.15,
+        "blue",
+        0.8
+      ],
+      "passed": true,
+      "seconds": 0.094,
+      "name": "RGB 通道增益"
+    },
+    {
+      "tool": "menu-saturation",
+      "source": "E:\\SharpCap\\Sat\\090126\\AS_P20\\2026-01-09-1127_9-U-RGB-Sat_lapl6_ap138.tif",
+      "parameters": [
+        "saturation",
+        1.4
+      ],
+      "passed": true,
+      "seconds": 0.063,
+      "name": "色彩饱和度"
+    },
+    {
+      "tool": "menu-threshold",
+      "source": "本次任务/lunar.fits",
+      "parameters": [
+        "cutoff",
+        0.2
+      ],
+      "passed": true,
+      "seconds": 0.031,
+      "name": "亮度阈值蒙版"
+    },
+    {
+      "tool": "wj-measurement-time",
+      "source": "木星同名 TIFF 副本在 WinJUPOS 生成的 real.ims.xml",
+      "parameters": [],
+      "passed": true,
+      "seconds": 0.266,
+      "name": "从 WinJUPOS 测量写入 FITS 时间"
+    },
+    {
+      "tool": "pipp-orient",
+      "source": "E:\\SharpCap\\Sat\\090126\\AS_P20\\2026-01-09-1127_9-U-RGB-Sat_lapl6_ap138.tif",
+      "parameters": [
+        "rotate",
+        "90°"
+      ],
+      "passed": true,
+      "seconds": 0.172,
+      "name": "PIPP 原版序列翻转与旋转"
+    },
+    {
+      "tool": "pipp-bin",
+      "source": "E:\\SharpCap\\Sat\\090126\\AS_P20\\2026-01-09-1127_9-U-RGB-Sat_lapl6_ap138.tif",
+      "parameters": [
+        "factor",
+        2
+      ],
+      "passed": true,
+      "seconds": 0.141,
+      "name": "PIPP 原版序列合像素"
+    },
+    {
+      "tool": "pipp-mono",
+      "source": "E:\\SharpCap\\Sat\\090126\\AS_P20\\2026-01-09-1127_9-U-RGB-Sat_lapl6_ap138.tif",
+      "parameters": [
+        "channels",
+        "RGB"
+      ],
+      "passed": true,
+      "seconds": 0.156,
+      "name": "PIPP 原版序列转单色"
+    },
+    {
+      "tool": "pipp-mono",
+      "source": "E:\\SharpCap\\Sat\\090126\\AS_P20\\2026-01-09-1127_9-U-RGB-Sat_lapl6_ap138.tif",
+      "parameters": [
+        "channels",
+        "R"
+      ],
+      "passed": true,
+      "seconds": 0.219,
+      "name": "PIPP 原版序列转单色"
+    },
+    {
+      "tool": "pipp-mono",
+      "source": "E:\\SharpCap\\Sat\\090126\\AS_P20\\2026-01-09-1127_9-U-RGB-Sat_lapl6_ap138.tif",
+      "parameters": [
+        "channels",
+        "G"
+      ],
+      "passed": true,
+      "seconds": 0.172,
+      "name": "PIPP 原版序列转单色"
+    },
+    {
+      "tool": "pipp-mono",
+      "source": "E:\\SharpCap\\Sat\\090126\\AS_P20\\2026-01-09-1127_9-U-RGB-Sat_lapl6_ap138.tif",
+      "parameters": [
+        "channels",
+        "B"
+      ],
+      "passed": true,
+      "seconds": 0.141,
+      "name": "PIPP 原版序列转单色"
+    },
+    {
+      "tool": "pipp-mono",
+      "source": "E:\\SharpCap\\Sat\\090126\\AS_P20\\2026-01-09-1127_9-U-RGB-Sat_lapl6_ap138.tif",
+      "parameters": [
+        "channels",
+        "RG"
+      ],
+      "passed": true,
+      "seconds": 0.14,
+      "name": "PIPP 原版序列转单色"
+    },
+    {
+      "tool": "pipp-mono",
+      "source": "E:\\SharpCap\\Sat\\090126\\AS_P20\\2026-01-09-1127_9-U-RGB-Sat_lapl6_ap138.tif",
+      "parameters": [
+        "channels",
+        "RB"
+      ],
+      "passed": true,
+      "seconds": 0.157,
+      "name": "PIPP 原版序列转单色"
+    },
+    {
+      "tool": "pipp-mono",
+      "source": "E:\\SharpCap\\Sat\\090126\\AS_P20\\2026-01-09-1127_9-U-RGB-Sat_lapl6_ap138.tif",
+      "parameters": [
+        "channels",
+        "GB"
+      ],
+      "passed": true,
+      "seconds": 0.14,
+      "name": "PIPP 原版序列转单色"
+    },
+    {
+      "tool": "as4-options",
+      "source": "E:\\SharpCap\\Jup\\181126\\pipp_20261119_053101\\2026-11-18-2126_7-U-R-Jup_pipp.ser",
+      "parameters": [
+        "25%",
+        "50%",
+        "65%",
+        "20%"
+      ],
+      "passed": true,
+      "seconds": 4.5,
+      "name": "AS!4 原版多档叠加与归一化"
+    },
+    {
+      "tool": "as4-options",
+      "source": "E:\\SharpCap\\Jup\\181126\\pipp_20261119_053101\\2026-11-18-2126_7-U-R-Jup_pipp.ser",
+      "parameters": [
+        "四档帧数",
+        "两档比例",
+        "独立归一化",
+        "RGB 对齐"
+      ],
+      "passed": true,
+      "seconds": 7.61,
+      "name": "AS!4 原版多档叠加与归一化"
+    },
+    {
+      "tool": "pipp-bin",
+      "source": "E:\\SharpCap\\Sat\\090126\\AS_P20\\2026-01-09-1127_9-U-RGB-Sat_lapl6_ap138.tif",
+      "parameters": [
+        "图像目录"
+      ],
+      "passed": true,
+      "seconds": 0.218,
+      "name": "PIPP 原版序列合像素"
+    },
+    {
+      "tool": "as4-options",
+      "source": "E:\\SharpCap\\Jup\\181126\\pipp_20261119_053101\\2026-11-18-2126_7-U-R-Jup_pipp.ser",
+      "parameters": [
+        "12 张实拍帧组成的图像目录"
+      ],
+      "passed": true,
+      "seconds": 4.844,
+      "name": "AS!4 原版多档叠加与归一化"
+    },
+    {
+      "tool": "imppg-phase",
+      "source": "E:\\SharpCap\\Sat\\090126\\AS_P20\\2026-01-09-1127_9-U-RGB-Sat_lapl6_ap138.tif",
+      "parameters": [
+        "known offsets",
+        0,
+        4,
+        7
+      ],
+      "passed": true,
+      "seconds": 4.125,
+      "name": "ImPPG 原版相位相关配准"
+    },
+    {
+      "tool": "imppg-normal",
+      "source": "E:\\SharpCap\\Sat\\090126\\AS_P20\\2026-01-09-1127_9-U-RGB-Sat_lapl6_ap138.tif",
+      "parameters": [
+        "low",
+        0.07,
+        "high",
+        0.82
+      ],
+      "passed": true,
+      "seconds": 3.078,
+      "name": "ImPPG 原版亮度归一化"
+    },
+    {
+      "tool": "imppg-awb",
+      "source": "E:\\SharpCap\\Sat\\090126\\AS_P20\\2026-01-09-1127_9-U-RGB-Sat_lapl6_ap138.tif",
+      "parameters": [],
+      "passed": true,
+      "seconds": 3.062,
+      "name": "ImPPG 原版自动白平衡"
+    },
+    {
+      "tool": "imppg-align-rgb",
+      "source": "E:\\SharpCap\\Sat\\090126\\AS_P20\\2026-01-09-1127_9-U-RGB-Sat_lapl6_ap138.tif",
+      "parameters": [],
+      "passed": true,
+      "seconds": 3.969,
+      "name": "ImPPG 原版 RGB 相位对齐"
+    },
+    {
+      "tool": "imppg-rl",
+      "source": "E:\\SharpCap\\Sat\\090126\\AS_P20\\2026-01-09-1127_9-U-RGB-Sat_lapl6_ap138.tif",
+      "parameters": [
+        "iterations",
+        3
+      ],
+      "passed": true,
+      "seconds": 3.078,
+      "name": "ImPPG 原版带去振铃的反卷积"
+    },
+    {
+      "tool": "imppg-usm",
+      "source": "E:\\SharpCap\\Sat\\090126\\AS_P20\\2026-01-09-1127_9-U-RGB-Sat_lapl6_ap138.tif",
+      "parameters": [
+        "max",
+        1.65
+      ],
+      "passed": true,
+      "seconds": 4.0,
+      "name": "ImPPG 原版自适应 USM"
+    },
+    {
+      "tool": "imppg-curve",
+      "source": "E:\\SharpCap\\Sat\\090126\\AS_P20\\2026-01-09-1127_9-U-RGB-Sat_lapl6_ap138.tif",
+      "parameters": [
+        "x",
+        0.5,
+        "y",
+        0.65
+      ],
+      "passed": true,
+      "seconds": 3.031,
+      "name": "ImPPG 原版色调曲线"
+    },
+    {
+      "tool": "astro-local",
+      "source": "E:\\SharpCap\\Sat\\090126\\AS_P20\\2026-01-09-1127_9-U-RGB-Sat_lapl6_ap138.tif",
+      "parameters": [
+        [
+          "strength",
+          2
+        ],
+        [
+          "strength",
+          12
+        ]
+      ],
+      "passed": true,
+      "seconds": 13.828,
+      "name": "AstroSurface 原版局部对比度"
+    },
+    {
+      "tool": "astro-hdr",
+      "source": "E:\\SharpCap\\Sat\\090126\\AS_P20\\2026-01-09-1127_9-U-RGB-Sat_lapl6_ap138.tif",
+      "parameters": [
+        [
+          "reveal",
+          12,
+          "range",
+          0,
+          "sat",
+          0
+        ],
+        [
+          "reveal",
+          30,
+          "range",
+          1500,
+          "sat",
+          20
+        ]
+      ],
+      "passed": true,
+      "seconds": 15.344,
+      "name": "AstroSurface 原版 HDR 对比度"
+    },
+    {
+      "tool": "astro-noise",
+      "source": "E:\\SharpCap\\Sat\\090126\\AS_P20\\2026-01-09-1127_9-U-RGB-Sat_lapl6_ap138.tif",
+      "parameters": [
+        [
+          "radius",
+          1,
+          "gain",
+          100,
+          "sat",
+          0
+        ],
+        [
+          "radius",
+          3,
+          "gain",
+          125,
+          "sat",
+          8
+        ]
+      ],
+      "passed": true,
+      "seconds": 14.188,
+      "name": "AstroSurface 原版色彩降噪"
+    },
+    {
+      "tool": "astro-motion",
+      "source": "E:\\SharpCap\\Sat\\090126\\AS_P20\\2026-01-09-1127_9-U-RGB-Sat_lapl6_ap138.tif",
+      "parameters": [
+        [
+          "distance",
+          2,
+          "angle",
+          0,
+          "noise",
+          100
+        ],
+        [
+          "distance",
+          5,
+          "angle",
+          30,
+          "noise",
+          140
+        ]
+      ],
+      "passed": true,
+      "seconds": 15.406,
+      "name": "AstroSurface 原版运动模糊校正"
+    },
+    {
+      "tool": "astro-local",
+      "source": "E:\\SharpCap\\Sat\\090126\\AS_P20\\2026-01-09-1127_9-U-RGB-Sat_lapl6_ap138.tif",
+      "parameters": [
+        "strength",
+        0
+      ],
+      "passed": true,
+      "seconds": 7.937,
+      "name": "AstroSurface 原版局部对比度"
+    },
+    {
+      "tool": "astro-hdr",
+      "source": "E:\\SharpCap\\Sat\\090126\\AS_P20\\2026-01-09-1127_9-U-RGB-Sat_lapl6_ap138.tif",
+      "parameters": [
+        "reveal",
+        10,
+        "range",
+        0,
+        "sat",
+        0
+      ],
+      "passed": true,
+      "seconds": 7.719,
+      "name": "AstroSurface 原版 HDR 对比度"
+    },
+    {
+      "tool": "astro-noise",
+      "source": "E:\\SharpCap\\Sat\\090126\\AS_P20\\2026-01-09-1127_9-U-RGB-Sat_lapl6_ap138.tif",
+      "parameters": [
+        "radius",
+        0,
+        "sat",
+        0,
+        "gain",
+        100
+      ],
+      "passed": true,
+      "seconds": 7.531,
+      "name": "AstroSurface 原版色彩降噪"
+    },
+    {
+      "tool": "registax-wavelets",
+      "source": "E:\\SharpCap\\Sat\\090126\\AS_P20\\2026-01-09-1127_9-U-RGB-Sat_lapl6_ap138.tif",
+      "parameters": [
+        "一层增益 0 与 10",
+        "第三层关闭"
+      ],
+      "passed": true,
+      "seconds": 23.079,
+      "name": "RegiStax 原版六层小波参数"
+    }
+  ]
+}

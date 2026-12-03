@@ -1,0 +1,578 @@
+{
+  "version": "0.13.0",
+  "archive": "E:/SharpCap",
+  "passed": 36,
+  "checks": [
+    {
+      "tool": "imppg-points",
+      "source": "E:\\SharpCap\\Sat\\090126\\AS_P20\\2026-01-09-1127_9-U-RGB-Sat_lapl6_ap138.tif",
+      "passed": true,
+      "details": {
+        "points": 5,
+        "max_pixel_delta": 0.19516800343990326
+      },
+      "seconds": 8.875
+    },
+    {
+      "tool": "imppg-fixed-usm",
+      "source": "E:\\SharpCap\\Sat\\090126\\AS_P20\\2026-01-09-1127_9-U-RGB-Sat_lapl6_ap138.tif",
+      "passed": true,
+      "details": {
+        "amounts": [
+          1,
+          2.5
+        ],
+        "max_pixel_delta": 0.010423004627227783
+      },
+      "seconds": 7.672
+    },
+    {
+      "tool": "registax-filter",
+      "source": "E:\\SharpCap\\Sat\\090126\\AS_P20\\2026-01-09-1127_9-U-RGB-Sat_lapl6_ap138.tif",
+      "passed": true,
+      "details": {
+        "max_pixel_delta": 0.7932860255241394
+      },
+      "seconds": 27.703
+    },
+    {
+      "tool": "as4-field",
+      "source": "E:\\SharpCap\\Jup\\181126\\pipp_20261119_053101\\2026-11-18-2126_7-U-R-Jup_pipp.ser",
+      "passed": true,
+      "details": {
+        "frames": 24,
+        "products": 1,
+        "baseline_shape": [
+          3,
+          448,
+          448
+        ],
+        "output_shape": [
+          3,
+          448,
+          448
+        ],
+        "max_pixel_delta": 0.05452051758766174
+      },
+      "seconds": 8.297
+    },
+    {
+      "tool": "as4-prefilter",
+      "source": "E:\\SharpCap\\Jup\\181126\\pipp_20261119_053101\\2026-11-18-2126_7-U-R-Jup_pipp.ser",
+      "passed": true,
+      "details": {
+        "frames": 24,
+        "products": 1,
+        "baseline_shape": [
+          3,
+          448,
+          448
+        ],
+        "output_shape": [
+          3,
+          448,
+          448
+        ],
+        "max_pixel_delta": 0.054306864738464355
+      },
+      "seconds": 3.812
+    },
+    {
+      "tool": "as4-banding",
+      "source": "E:\\SharpCap\\Jup\\181126\\pipp_20261119_053101\\2026-11-18-2126_7-U-R-Jup_pipp.ser",
+      "passed": true,
+      "details": {
+        "frames": 24,
+        "products": 1,
+        "baseline_shape": [
+          3,
+          448,
+          448
+        ],
+        "output_shape": [
+          3,
+          448,
+          448
+        ],
+        "max_pixel_delta": 0.045670270919799805
+      },
+      "seconds": 4.422
+    },
+    {
+      "tool": "as4-sigma",
+      "source": "E:\\SharpCap\\Jup\\181126\\pipp_20261119_053101\\2026-11-18-2126_7-U-R-Jup_pipp.ser",
+      "passed": true,
+      "details": {
+        "frames": 32,
+        "monochrome": "green plane",
+        "contaminated_frames": 2,
+        "patch_size_px": 6,
+        "stack_percent": 100,
+        "maximum_reduction": 0.03660637140274048,
+        "rgb_rejected": true
+      },
+      "seconds": 8.719
+    },
+    {
+      "tool": "as4-options",
+      "source": "E:\\SharpCap\\Jup\\181126\\pipp_20261119_053101\\2026-11-18-2126_7-U-R-Jup_pipp.ser",
+      "passed": true,
+      "details": {
+        "ap_count": 84,
+        "stack_percent": 50
+      },
+      "seconds": 5.297
+    },
+    {
+      "tool": "as4-field",
+      "source": "E:\\SharpCap\\Jup\\181126\\pipp_20261119_053101\\2026-11-18-2126_7-U-R-Jup_pipp.ser",
+      "passed": true,
+      "details": {
+        "angle_deg": -0.95829,
+        "duration_s": 180
+      },
+      "seconds": 4.109
+    },
+    {
+      "tool": "pipp-anchor",
+      "source": "E:\\SharpCap\\Moon\\010426\\AS_P50\\2026-04-01-1154_7-U-R-Moon_lapl3_ap9972.tif",
+      "passed": true,
+      "details": {
+        "input_shifts": [
+          [
+            0,
+            0
+          ],
+          [
+            3,
+            -2
+          ],
+          [
+            6,
+            2
+          ],
+          [
+            -3,
+            4
+          ]
+        ],
+        "residual_offsets_px": [
+          [
+            0,
+            1
+          ],
+          [
+            0,
+            1
+          ],
+          [
+            0,
+            1
+          ]
+        ],
+        "kept_with_reject": 4,
+        "kept_without_reject": 5
+      },
+      "seconds": 0.953
+    },
+    {
+      "tool": "pipp-aoi",
+      "source": "E:\\SharpCap\\Moon\\010426\\AS_P50\\2026-04-01-1154_7-U-R-Moon_lapl3_ap9972.tif",
+      "passed": true,
+      "details": {
+        "frames": 4,
+        "width": 128,
+        "height": 96
+      },
+      "seconds": 0.25
+    },
+    {
+      "tool": "panel-perspective",
+      "source": "D:\\ChatGPTWorkSpace\\PlanetProcessing\\build\\panels013\\verified-native\\11dd0a69bbad40a381123ae32603332e\\lunar.fits",
+      "passed": true,
+      "details": {
+        "settings": {
+          "x1": "3",
+          "y1": "-2",
+          "x2": "3",
+          "y2": "-2",
+          "x3": "3",
+          "y3": "-2",
+          "x4": "3",
+          "y4": "-2"
+        },
+        "shape_cyx": [
+          1,
+          256,
+          256
+        ]
+      },
+      "seconds": 0.266
+    },
+    {
+      "tool": "panel-perspective",
+      "source": "D:\\ChatGPTWorkSpace\\PlanetProcessing\\build\\panels013\\verified-native\\11dd0a69bbad40a381123ae32603332e\\lunar.fits",
+      "passed": true,
+      "details": {
+        "settings": {
+          "x1": "24",
+          "y1": "8",
+          "x2": "-17",
+          "y2": "2",
+          "x3": "-1",
+          "y3": "-7",
+          "x4": "4",
+          "y4": "-20"
+        },
+        "shape_cyx": [
+          1,
+          256,
+          256
+        ]
+      },
+      "seconds": 0.031
+    },
+    {
+      "tool": "panel-kernel",
+      "source": "D:\\ChatGPTWorkSpace\\PlanetProcessing\\build\\panels013\\verified-native\\11dd0a69bbad40a381123ae32603332e\\lunar.fits",
+      "passed": true,
+      "details": {
+        "settings": {
+          "k22": "1",
+          "divisor": "2",
+          "offset": "0.065"
+        },
+        "shape_cyx": [
+          1,
+          256,
+          256
+        ]
+      },
+      "seconds": 0.047
+    },
+    {
+      "tool": "panel-kernel",
+      "source": "D:\\ChatGPTWorkSpace\\PlanetProcessing\\build\\panels013\\verified-native\\11dd0a69bbad40a381123ae32603332e\\lunar.fits",
+      "passed": true,
+      "details": {
+        "settings": {
+          "k22": "0",
+          "k13": "1"
+        },
+        "shape_cyx": [
+          1,
+          256,
+          256
+        ]
+      },
+      "seconds": 0.031
+    },
+    {
+      "tool": "panel-spectrum",
+      "source": "D:\\ChatGPTWorkSpace\\PlanetProcessing\\build\\panels013\\verified-native\\11dd0a69bbad40a381123ae32603332e\\lunar.fits",
+      "passed": true,
+      "details": {
+        "settings": {},
+        "shape_cyx": [
+          1,
+          256,
+          256
+        ]
+      },
+      "seconds": 0.031
+    },
+    {
+      "tool": "panel-notch",
+      "source": "D:\\ChatGPTWorkSpace\\PlanetProcessing\\build\\panels013\\verified-native\\11dd0a69bbad40a381123ae32603332e\\noise.fits",
+      "passed": true,
+      "details": {
+        "settings": {
+          "band": "0.008"
+        },
+        "shape_cyx": [
+          1,
+          256,
+          256
+        ]
+      },
+      "seconds": 0.063
+    },
+    {
+      "tool": "panel-resample",
+      "source": "D:\\ChatGPTWorkSpace\\PlanetProcessing\\build\\panels013\\verified-native\\11dd0a69bbad40a381123ae32603332e\\lunar.fits",
+      "passed": true,
+      "details": {
+        "settings": {
+          "scale": "50",
+          "kernel": "Bell"
+        },
+        "shape_cyx": [
+          1,
+          128,
+          128
+        ]
+      },
+      "seconds": 0.031
+    },
+    {
+      "tool": "panel-resample",
+      "source": "D:\\ChatGPTWorkSpace\\PlanetProcessing\\build\\panels013\\verified-native\\11dd0a69bbad40a381123ae32603332e\\lunar.fits",
+      "passed": true,
+      "details": {
+        "settings": {
+          "scale": "50",
+          "kernel": "B-Spline"
+        },
+        "shape_cyx": [
+          1,
+          128,
+          128
+        ]
+      },
+      "seconds": 0.031
+    },
+    {
+      "tool": "panel-resample",
+      "source": "D:\\ChatGPTWorkSpace\\PlanetProcessing\\build\\panels013\\verified-native\\11dd0a69bbad40a381123ae32603332e\\lunar.fits",
+      "passed": true,
+      "details": {
+        "settings": {
+          "scale": "50",
+          "kernel": "Mitchell"
+        },
+        "shape_cyx": [
+          1,
+          128,
+          128
+        ]
+      },
+      "seconds": 0.047
+    },
+    {
+      "tool": "panel-resample",
+      "source": "D:\\ChatGPTWorkSpace\\PlanetProcessing\\build\\panels013\\verified-native\\11dd0a69bbad40a381123ae32603332e\\lunar.fits",
+      "passed": true,
+      "details": {
+        "settings": {
+          "scale": "50",
+          "kernel": "Lanczos 3"
+        },
+        "shape_cyx": [
+          1,
+          128,
+          128
+        ]
+      },
+      "seconds": 0.031
+    },
+    {
+      "tool": "panel-psf",
+      "source": "D:\\ChatGPTWorkSpace\\PlanetProcessing\\build\\panels013\\verified-native\\11dd0a69bbad40a381123ae32603332e\\lunar.fits",
+      "passed": true,
+      "details": {
+        "settings": {},
+        "shape_cyx": [
+          1,
+          25,
+          25
+        ]
+      },
+      "seconds": 0.031
+    },
+    {
+      "tool": "panel-psf",
+      "source": "D:\\ChatGPTWorkSpace\\PlanetProcessing\\build\\panels013\\verified-native\\11dd0a69bbad40a381123ae32603332e\\lunar.fits",
+      "passed": true,
+      "details": {
+        "settings": {
+          "aperture": "200",
+          "obstruction": "0.43",
+          "wave": "600",
+          "sampling": "0.08",
+          "radius": "4"
+        },
+        "shape_cyx": [
+          1,
+          9,
+          9
+        ]
+      },
+      "seconds": 0.032
+    },
+    {
+      "tool": "panel-psf-apply",
+      "source": "D:\\ChatGPTWorkSpace\\PlanetProcessing\\build\\panels013\\verified-native\\11dd0a69bbad40a381123ae32603332e\\lunar.fits",
+      "passed": true,
+      "details": {
+        "settings": {
+          "psf-file": "D:\\ChatGPTWorkSpace\\PlanetProcessing\\build\\panels013\\verified-native\\11dd0a69bbad40a381123ae32603332e\\asymmetric.fits"
+        },
+        "shape_cyx": [
+          1,
+          256,
+          256
+        ]
+      },
+      "seconds": 0.062
+    },
+    {
+      "tool": "drift-pair",
+      "source": "E:\\SharpCap\\Jup\\070126\\AS_P60\\2026-01-07-1526_1-U-R-Jup_lapl6_ap944.tif",
+      "passed": true,
+      "details": {
+        "known_column_offsets": [
+          4,
+          -3
+        ],
+        "interval_hours": 2,
+        "map_width": 512
+      },
+      "seconds": 0.219
+    },
+    {
+      "tool": "drift-pair",
+      "source": "E:\\SharpCap\\Jup\\070126\\AS_P60\\2026-01-07-1526_1-U-R-Jup_lapl6_ap944.tif",
+      "passed": true,
+      "details": {
+        "from_fits_hours": 1.5,
+        "known_shift_columns": 5
+      },
+      "seconds": 0.11
+    },
+    {
+      "tool": "drift-pair",
+      "source": "E:\\SharpCap\\Jup\\070126\\AS_P60\\2026-01-07-1526_1-U-R-Jup_lapl6_ap944.tif",
+      "passed": true,
+      "details": {
+        "second": "E:\\SharpCap\\Jup\\070126\\AS_P60\\2026-01-07-1528_2-U-R-Jup_lapl6_ap944.tif",
+        "bands": 18,
+        "interpretation": "registration only; nominal two-minute spacing"
+      },
+      "seconds": 0.203
+    },
+    {
+      "tool": "drift-average",
+      "source": "E:\\SharpCap\\Jup\\070126\\AS_P60\\2026-01-07-1526_1-U-R-Jup_lapl6_ap944.tif",
+      "passed": true,
+      "details": {
+        "overlap_bands": 18
+      },
+      "seconds": 0.14
+    },
+    {
+      "tool": "drift-chart",
+      "source": "D:\\ChatGPTWorkSpace\\PlanetProcessing\\build\\panels013\\verified-native\\11dd0a69bbad40a381123ae32603332e\\average.fits",
+      "passed": true,
+      "details": {
+        "settings": {},
+        "shape_cyx": [
+          3,
+          460,
+          800
+        ]
+      },
+      "seconds": 0.36
+    },
+    {
+      "tool": "drift-track",
+      "source": "E:\\SharpCap\\Jup\\070126\\AS_P60\\2026-01-07-1526_1-U-R-Jup_lapl6_ap944.tif",
+      "passed": true,
+      "details": {
+        "controlled_longitudes": [
+          358,
+          1,
+          5
+        ],
+        "degrees_per_day": 24
+      },
+      "seconds": 0.125
+    },
+    {
+      "tool": "saturn-rings",
+      "source": "E:\\SharpCap\\Sat\\090126\\AS_P20\\2026-01-09-1127_9-U-RGB-Sat_lapl6_ap138.tif",
+      "passed": true,
+      "details": {
+        "controlled_opening_deg": 15,
+        "outer_semimajor_px": 88.53,
+        "outer_semiminor_px": 22.91325006292616,
+        "far_arc_occultation": true
+      },
+      "seconds": 0.14
+    },
+    {
+      "tool": "satellite-offset",
+      "source": "E:\\SharpCap\\Sat\\090126\\AS_P20\\2026-01-09-1127_9-U-RGB-Sat_lapl6_ap138.tif",
+      "passed": true,
+      "details": {
+        "input_offsets_px": [
+          -3,
+          -4
+        ],
+        "scale_arcsec_per_pixel": 0.2,
+        "position_angle_deg": 36.86989764584405,
+        "separation_arcsec": 1
+      },
+      "seconds": 0.141
+    },
+    {
+      "tool": "latitude-convert",
+      "source": "E:\\SharpCap\\Sat\\090126\\AS_P20\\2026-01-09-1127_9-U-RGB-Sat_lapl6_ap138.tif",
+      "passed": true,
+      "details": {
+        "planetographic_deg": -45,
+        "polar_ratio": 0.9,
+        "planetocentric_deg": -39.00747255212104
+      },
+      "seconds": 0.234
+    },
+    {
+      "tool": "surface-distance",
+      "source": "E:\\SharpCap\\Sat\\090126\\AS_P20\\2026-01-09-1127_9-U-RGB-Sat_lapl6_ap138.tif",
+      "passed": true,
+      "details": {
+        "longitude_pair": [
+          357,
+          3
+        ],
+        "degrees": 6,
+        "arc_km": 6283.185307179587
+      },
+      "seconds": 0.141
+    },
+    {
+      "tool": "程序容器漂移图预览",
+      "source": "E:\\SharpCap\\Jup\\070126\\AS_P60\\2026-01-07-1526_1-U-R-Jup_lapl6_ap944.tif",
+      "passed": true,
+      "details": {
+        "steps": [
+          "drift-pair",
+          "drift-chart"
+        ],
+        "dimensions": [
+          800,
+          460
+        ]
+      },
+      "seconds": 0.094
+    },
+    {
+      "tool": "参数错误与重复观测",
+      "source": "E:\\SharpCap\\Jup\\070126\\AS_P60\\2026-01-07-1526_1-U-R-Jup_lapl6_ap944.tif",
+      "passed": true,
+      "details": {
+        "rejected_without_output": [
+          "panel-notch",
+          "panel-perspective",
+          "drift-average",
+          "drift-track",
+          "satellite-offset"
+        ]
+      },
+      "seconds": 0.234
+    }
+  ],
+  "engine_sha256": {
+    "pp_image.exe": "6f3d39de908a1cd37623fc93b393acafc41bace3db05f8c989d827c6d8596803",
+    "pp_original.exe": "db2ec25281598d7ed30d8c2f6bf81e06d9b6b3ec0d7bd3f561f40de293f25c74"
+  }
+}

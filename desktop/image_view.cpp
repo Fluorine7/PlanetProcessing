@@ -1,0 +1,209 @@
+#include "image_view.h"
+#include <QApplication>
+#include <QKeyEvent>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QWheelEvent>
+#include <algorithm>
+#include <cmath>
+
+ImageView::ImageView(){
+    setFocusPolicy(Qt::StrongFocus);
+    setMinimumSize(160,110);
+}
+
+double ImageView::zoom() const {
+    if(!fitToWindow || sourceSize.isEmpty())return manualZoom;
+    return devicePixelRatioF()*std::min(double(width())/sourceSize.width(),double(height())/sourceSize.height());
+}
+
+QRectF ImageView::imageRect() const {
+    const QSizeF size=QSizeF(sourceSize)*(zoom()/devicePixelRatioF());
+    return {(width()-size.width())/2+pan.x(),(height()-size.height())/2+pan.y(),size.width(),size.height()};
+}
+
+void ImageView::constrainPan(){
+    const auto bounds=imageRect();
+    const double dx=std::max(0.,(bounds.width()-width())/2),dy=std::max(0.,(bounds.height()-height())/2);
+    pan={std::clamp(pan.x(),-dx,dx),std::clamp(pan.y(),-dy,dy)};
+}
+
+void ImageView::refresh(){
+    constrainPan();
+    const auto bounds=imageRect();
+    const bool canPan=bounds.width()>width()+.01 || bounds.height()>height()+.01;
+    setCursor(canPan?Qt::OpenHandCursor:Qt::ArrowCursor);
+    update();
+    if(viewChanged)viewChanged();
+}
+
+void ImageView::setFrame(QImage frame,QSize originalSize){
+    if(sourceSize!=originalSize){fitToWindow=true;pan={};}
+    image=std::move(frame);sourceSize=originalSize;
+    refresh();
+}
+
+void ImageView::setComparison(QImage original,double fraction){
+    comparison=std::move(original);if(comparison.isNull())holdOriginal=false;
+    split=std::clamp(fraction,0.,1.);update();
+}
+void ImageView::setInspectionRegion(QRect value){region=value;selecting=false;update();}
+void ImageView::setLandmarks(QVector<QRect> boxes){landmarks=std::move(boxes);update();}
+QPoint ImageView::sourcePixel(QPointF position) const{
+    const auto bounds=imageRect();
+    return {std::clamp(int(std::floor((position.x()-bounds.x())*sourceSize.width()/bounds.width())),0,sourceSize.width()-1),
+            std::clamp(int(std::floor((position.y()-bounds.y())*sourceSize.height()/bounds.height())),0,sourceSize.height()-1)};
+}
+
+bool ImageView::needsDetail() const {
+    if(image.isNull() || image.size()==sourceSize)return false;
+    return zoom()>std::min(double(image.width())/sourceSize.width(),double(image.height())/sourceSize.height())+1e-6;
+}
+
+void ImageView::setZoom(double value,QPointF anchor){
+    if(image.isNull())return;
+    const double old=zoom();
+    const double fitScale=devicePixelRatioF()*std::min(double(width())/sourceSize.width(),double(height())/sourceSize.height());
+    manualZoom=std::clamp(value,std::min(1./64,fitScale),std::max(64.,fitScale));
+    fitToWindow=false;
+    const QPointF offset=anchor-QPointF(width()/2.,height()/2.);
+    pan=offset-(offset-pan)*(manualZoom/old);
+    refresh();
+}
+
+void ImageView::zoomBy(double factor,QPointF anchor){setZoom(zoom()*factor,anchor);}
+void ImageView::actualSize(){setZoom(1.,QPointF(width()/2.,height()/2.));}
+void ImageView::fit(){fitToWindow=true;pan={};refresh();}
+
+QVariantMap ImageView::viewState() const{
+    const auto bounds=imageRect();
+    if(fitToWindow||bounds.isEmpty())return {{"fit",true}};
+    return {{"fit",false},{"zoom",zoom()},{"centerX",.5-pan.x()/bounds.width()},{"centerY",.5-pan.y()/bounds.height()}};
+}
+void ImageView::restoreView(const QVariantMap& state){
+    if(state.value("fit",true).toBool()){fit();return;}
+    const double z=state.value("zoom",1.).toDouble();
+    if(!std::isfinite(z)||z<=0||image.isNull())return;
+    setZoom(z,rect().toRectF().center());const auto bounds=imageRect();
+    pan={bounds.width()*(.5-std::clamp(state.value("centerX",.5).toDouble(),0.,1.)),
+         bounds.height()*(.5-std::clamp(state.value("centerY",.5).toDouble(),0.,1.))};
+    refresh();
+}
+
+void ImageView::paintEvent(QPaintEvent*){
+    QPainter p(this);p.fillRect(rect(),QColor("#11161d"));
+    if(image.isNull())return;
+    // Draw only the visible part, including at extreme magnifications.
+    const QRectF bounds=imageRect(),visible=bounds.intersected(QRectF(rect()));
+    if(visible.isEmpty())return;
+    const double sx=image.width()/bounds.width(),sy=image.height()/bounds.height();
+    const QRectF source((visible.x()-bounds.x())*sx,(visible.y()-bounds.y())*sy,
+                        visible.width()*sx,visible.height()*sy);
+    p.setRenderHint(QPainter::SmoothPixmapTransform,zoom()<1.);
+    p.drawImage(visible,image,source);
+    if(comparison.size()==image.size()){
+        const auto fraction=holdOriginal?1.:split;
+        const double x=visible.left()+fraction*visible.width();
+        p.save();p.setClipRect(QRectF(visible.left(),visible.top(),x-visible.left(),visible.height()));
+        p.drawImage(visible,comparison,source);p.restore();
+        if(fraction>0 && fraction<1){
+            p.setPen(QPen(QColor("#152235"),3));p.drawLine(QPointF(x,visible.top()),QPointF(x,visible.bottom()));
+            p.setPen(QPen(QColor("#f4d399"),1));p.drawLine(QPointF(x,visible.top()),QPointF(x,visible.bottom()));
+        }
+    }
+    if(!region.isEmpty()){
+        const double scale=bounds.width()/sourceSize.width();
+        const QRectF marker(bounds.x()+region.x()*scale,bounds.y()+region.y()*scale,region.width()*scale,region.height()*scale);
+        p.setPen(QPen(Qt::black,2));p.drawRect(marker);
+        p.setPen(QPen(QColor("#ffe586"),1,Qt::DashLine));p.drawRect(marker);
+    }
+    const auto scale=bounds.width()/sourceSize.width();
+    for(const auto& box:landmarks){
+        const QRectF mapped(bounds.left()+box.x()*scale,bounds.top()+box.y()*scale,box.width()*scale,box.height()*scale);
+        if(!mapped.adjusted(-9,-9,9,9).intersects(rect()))continue;
+        const QPointF center(bounds.left()+(box.x()+box.width()/2+.5)*scale,bounds.top()+(box.y()+box.height()/2+.5)*scale);
+        for(auto pen:{QPen(Qt::black,3),QPen(QColor("#77f1d6"),1)}){
+            p.setPen(pen);if(box.width()>1)p.drawRect(mapped);
+            p.drawLine(center-QPointF(5,0),center+QPointF(5,0));p.drawLine(center-QPointF(0,5),center+QPointF(0,5));
+        }
+    }
+}
+
+void ImageView::resizeEvent(QResizeEvent* event){QWidget::resizeEvent(event);refresh();}
+void ImageView::wheelEvent(QWheelEvent* e){
+    double steps=e->angleDelta().y()/120.;
+    if(!steps)steps=e->pixelDelta().y()/80.;
+    if(!steps||image.isNull()){e->ignore();return;}
+    zoomBy(std::pow(1.25,std::clamp(steps,-24.,24.)),e->position());e->accept();
+}
+void ImageView::mousePressEvent(QMouseEvent* e){
+    if(e->button()==Qt::RightButton&&pointPicked&&!image.isNull()&&imageRect().contains(e->position())){
+        const auto picked=pointPicked;picked(sourcePixel(e->position()),e->button());e->accept();return;
+    }
+    if(e->button()==Qt::LeftButton){
+        if(regionSelected && e->modifiers().testFlag(Qt::ShiftModifier) && !image.isNull() && imageRect().contains(e->position())){
+            regionStart=sourcePixel(e->position());region=QRect(regionStart,QSize(1,1));selecting=true;
+            setCursor(Qt::CrossCursor);update();e->accept();return;
+        }
+        press=e->position();setFocus(Qt::MouseFocusReason);
+        pointOrigin=press;pointArmed=bool(pointPicked)&&!image.isNull()&&imageRect().contains(press);
+        if(cursor().shape()==Qt::OpenHandCursor)setCursor(Qt::ClosedHandCursor);
+        e->accept();return;
+    }
+    QWidget::mousePressEvent(e);
+}
+void ImageView::mouseMoveEvent(QMouseEvent* e){
+    if(!(e->buttons()&Qt::LeftButton))return;
+    if(selecting){region=QRect(regionStart,sourcePixel(e->position())).normalized();update();e->accept();return;}
+    if(pointArmed){
+        if((e->position()-pointOrigin).manhattanLength()<QApplication::startDragDistance()){e->accept();return;}
+        pointArmed=false;
+    }
+    pan+=e->position()-press;press=e->position();constrainPan();update();e->accept();
+}
+void ImageView::mouseReleaseEvent(QMouseEvent* e){
+    if(e->button()==Qt::LeftButton){
+        if(selecting){
+            const auto end=sourcePixel(e->position());
+            region=QRect(QPoint(std::min(regionStart.x(),end.x()),std::min(regionStart.y(),end.y())),
+                         QPoint(std::max(regionStart.x(),end.x()),std::max(regionStart.y(),end.y())));
+            selecting=false;if(regionSelected)regionSelected(region);
+        }else if(pointArmed&&pointPicked&&imageRect().contains(e->position())){
+            pointArmed=false;const auto picked=pointPicked;picked(sourcePixel(e->position()),e->button());
+        }
+        pointArmed=false;
+        refresh();e->accept();return;
+    }
+    QWidget::mouseReleaseEvent(e);
+}
+void ImageView::mouseDoubleClickEvent(QMouseEvent* e){
+    if(e->button()==Qt::LeftButton){fit();e->accept();}
+    else QWidget::mouseDoubleClickEvent(e);
+}
+void ImageView::keyPressEvent(QKeyEvent* e){
+    if(e->modifiers().testFlag(Qt::AltModifier) || e->modifiers().testFlag(Qt::MetaModifier)){
+        QWidget::keyPressEvent(e);return;
+    }
+    const QPointF center(width()/2.,height()/2.);
+    switch(e->key()){
+    case Qt::Key_Space:
+        if(comparison.isNull()||e->modifiers()!=Qt::NoModifier){QWidget::keyPressEvent(e);return;}
+        holdOriginal=true;update();break;
+    case Qt::Key_Plus: case Qt::Key_Equal: zoomBy(1.25,center);break;
+    case Qt::Key_Minus: zoomBy(.8,center);break;
+    case Qt::Key_1: actualSize();break;
+    case Qt::Key_0: fit();break;
+    default: QWidget::keyPressEvent(e);return;
+    }
+    e->accept();
+}
+void ImageView::keyReleaseEvent(QKeyEvent* e){
+    if(e->key()==Qt::Key_Space&&holdOriginal){
+        if(!e->isAutoRepeat()){holdOriginal=false;update();}
+        e->accept();return;
+    }
+    QWidget::keyReleaseEvent(e);
+}
+void ImageView::focusOutEvent(QFocusEvent* e){
+    holdOriginal=false;update();QWidget::focusOutEvent(e);
+}

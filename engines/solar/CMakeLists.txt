@@ -1,0 +1,11 @@
+add_library(solar_core src/image.cpp src/processing.cpp src/sequence.cpp src/video.cpp src/enhancement.cpp
+  src/playback.cpp src/solar_tools.cpp src/solar_orientation.cpp src/stacking.cpp)
+target_include_directories(solar_core PUBLIC src)
+target_link_libraries(solar_core PUBLIC windowscodecs ole32 shlwapi winhttp)
+add_executable(solar_cli src/cli.cpp)
+target_link_libraries(solar_cli PRIVATE solar_core psapi)
+if(BUILD_TESTING)
+  add_executable(solar_core_tests tests/core_tests.cpp)
+  target_link_libraries(solar_core_tests PRIVATE solar_core)
+  add_test(NAME solar_core COMMAND solar_core_tests)
+endif()

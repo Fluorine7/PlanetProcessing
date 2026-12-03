@@ -1,0 +1,47 @@
+#pragma once
+#include <QStringList>
+#include <QVector>
+#include <QVariantMap>
+
+enum class Input { Image, Sequence, Folder };
+enum class Engine { Image, Stack, Solar };
+struct Field {
+    QString key, label;
+    QVariant initial;
+    double minimum = 0, maximum = 0;
+    int decimals = 0;
+    QStringList choices;
+    bool file = false;
+    QString fileFilter;
+    bool required=false;
+    bool switchFlag=false;
+};
+struct Tool {
+    QString id, name, group, mark;
+    Input input;
+    Engine engine;
+    QString command;
+    QVector<Field> fields;
+    QString originalModule;
+};
+struct ProcessStep {
+    const Tool* tool;
+    QVariantMap values;
+    bool copy=true;
+};
+const QVector<Tool>& catalog();
+const QVector<Tool>& containerTools();
+const Tool& ephemerisTool();
+const Tool& ephemerisTableTool();
+QString observationBody(const QString& text);
+const Tool* findTool(const QString&);
+const Tool* restoreTool(const QString& id,QVariantMap& params,const QString& input={});
+struct ToolModes {QString title;QStringList ids;};
+const ToolModes* modesFor(const QString& id);
+QStringList stackModeArguments(const Tool&,const QString&,const QString&,QVariantMap);
+QStringList argumentsFor(const Tool&,const QString& input,const QString& output,const QVariantMap&);
+QString outputPath(const Tool&,const QString& dir,const QString& input={});
+bool acceptsStillAndSequence(const Tool&);
+QString engineName(Engine);
+bool accepts(const Tool&,const QString& path);
+bool isImage(const QString& path);

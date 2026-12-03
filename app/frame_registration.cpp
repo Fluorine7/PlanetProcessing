@@ -1,0 +1,62 @@
+#include "frame_registration.h"
+#include "observation.h"
+#include <QFileInfo>
+
+namespace {
+sms::Resampling interpolation(const Params& p){
+    const auto name=p.value("resampling","限幅双三次");
+    if(name=="双线性")return sms::Resampling::Linear;
+    if(name=="限幅双三次")return sms::Resampling::Cubic;
+    throw std::runtime_error("未知的配准插值方式");
+}
+// Pearson correlation over corresponding samples, with both strips outside
+// the output overlap excluded. Running central moments avoid DC cancellation.
+double overlapCorrelation(const sms::Image& reference,const sms::Image& moving,sms::Shift shift){
+    const int step=std::max(1,(std::max(reference.w,reference.h)+511)/512);
+    double ma=0,mb=0,va=0,vb=0,cov=0;int n=0;
+    for(int y=0;y<reference.h;y+=step)for(int x=0;x<reference.w;x+=step){
+        const float sx=x+shift.x,sy=y+shift.y;
+        if(sx<0||sy<0||sx>moving.w-1||sy>moving.h-1)continue;
+        const double a=reference.at(x,y),b=moving.sample(sx,sy,0),da=a-ma,db=b-mb;
+        ++n;ma+=da/n;mb+=db/n;va+=da*(a-ma);vb+=db*(b-mb);cov+=da*(b-mb);
+    }
+    if(n<8||!(va>0)||!(vb>0))throw std::runtime_error("交叠区域纹理不足，无法测量位移");
+    return std::clamp(cov/std::sqrt(va*vb),-1.,1.);
+}
+void sameSize(const sms::Image& a,const sms::Image& b){
+    if(a.w!=b.w||a.h!=b.h)throw std::runtime_error("图像尺寸不一致，请先裁切到相同画幅");
+}
+}
+sms::Image registerImage(sms::Image moving,const sms::Image& reference,const Params& p,QJsonObject* record){
+    sameSize(moving,reference);
+    const auto maximum=number(p,"max-shift",32,0,1024),minimum=number(p,"min-correlation",.25,0,1);
+    const auto method=interpolation(p);
+    sms::Image grayMoving,grayReference;
+    const auto& a=reference.c==1?reference:(grayReference=sms::gray(reference));
+    const auto& b=moving.c==1?moving:(grayMoving=sms::gray(moving));
+    const auto shift=a.p==b.p?sms::Shift{}:sms::GlobalRegistration(a,512,{},true).match(b);
+    const auto length=std::hypot(shift.x,shift.y);
+    if(!(length<=maximum))throw std::runtime_error(QString("测得位移 %1 px，超过设置的上限").arg(length,0,'f',2).toStdString());
+    const auto correlation=overlapCorrelation(a,b,shift);
+    if(correlation<minimum)throw std::runtime_error(QString("交叠区域相关系数 %1 低于阈值 %2").arg(correlation,0,'f',3).arg(minimum).toStdString());
+    if(record)*record={{"translation_x",-double(shift.x)},{"translation_y",-double(shift.y)},
+        {"correlation",correlation},{"units","display pixels, right/down positive"},{"border","zero"}};
+    if(shift.x==0&&shift.y==0)return moving;
+    return sms::warpRigid(moving,shift,0,method);
+}
+sms::Image combineRgb(sms::Image red,const Params& p,sms::Observation& observation,QJsonObject* record){
+    sms::Observation gt,bt;
+    auto green=sms::readImage(p.value("green").toStdWString(),&gt),blue=sms::readImage(p.value("blue").toStdWString(),&bt);
+    sameSize(red,green);sameSize(blue,green);
+    if(red.c!=1||green.c!=1||blue.c!=1)throw std::runtime_error("RGB 合成需要三幅单色图，红色图像作为主输入");
+    const auto mode=p.value("registration","已对齐");QJsonObject r,b;
+    if(mode=="平移到绿色"){
+        red=registerImage(std::move(red),green,p,&r);blue=registerImage(std::move(blue),green,p,&b);
+    }else if(mode!="已对齐")throw std::runtime_error("未知的通道配准方式");
+    if(record)*record={{"reference","green"},{"green",p.value("green")},{"blue",p.value("blue")},{"red_alignment",r},{"blue_alignment",b},
+        {"red_utc",QString::fromStdString(sms::utcString(observation.ticks))},{"green_utc",QString::fromStdString(sms::utcString(gt.ticks))},{"blue_utc",QString::fromStdString(sms::utcString(bt.ticks))}};
+    observation=std::move(gt);std::erase_if(observation.cards,[](const auto& card){return card.starts_with("FILTER  ");});
+    sms::Image out(red.w,red.h,3);
+    for(size_t i=0;i<red.p.size();++i){out.p[3*i]=red.p[i];out.p[3*i+1]=green.p[i];out.p[3*i+2]=blue.p[i];}
+    return out;
+}

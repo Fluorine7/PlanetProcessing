@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>六套行星软件菜单与参数核对 · 0.14.0</title>
+<style>
+:root{font:16px/1.5 "Microsoft YaHei UI","Segoe UI",sans-serif;color:#142b3b;background:#f4f7fa}body{margin:0}main{max-width:1540px;margin:auto;padding:28px clamp(16px,3vw,52px)}h1{margin:0;font-size:clamp(22px,3vw,34px)}p{max-width:1000px;color:#3b5363}section{display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin:16px 0}label{display:grid;gap:4px}select,input,button{padding:.55em .7em;border:1px solid #78909d;border-radius:5px;color:inherit;background:white;font:inherit}button{cursor:pointer}button:disabled{opacity:.5}input{min-width:220px}table{width:100%;border-spacing:0;background:white;font-size:14px}td,th{padding:8px 10px;vertical-align:top;text-align:left;border-bottom:1px solid #d3dfe6;overflow-wrap:anywhere}th{background:#243f52;color:white;position:sticky;top:0}small{display:block;color:#536d7e}.wide{overflow:auto;max-height:68vh}details{margin:16px 0}summary{cursor:pointer}nav{display:flex;gap:12px;align-items:center;margin:14px 0}#count{font-variant-numeric:tabular-nums}</style>
+<main><h1>六套行星软件菜单与参数核对</h1><p>按原版菜单名称、参数键或工作台程序名称查找。版本 0.14.0，Windows x64。</p>
+<section><label>原版软件<select id="apps"></select></label><label>接入情况<select id="states"></select></label><label>查找条目<input id="query" type="search" placeholder="例如 Gaussian、层间步长、_stack_" autocomplete="off"></label></section>
+<details><summary>数据来源与核对范围</summary><p>AS!4 和 RegiStax 使用本机的 Delphi 表单、真实 AS3 会话、RWV 和从原版导出的 RSF。PIPP 使用本机 Windows Forms 控件。AstroSurface X3 使用可访问性接口读取菜单和实拍打开的对话框。ImPPG 使用作者 2.1.0 源码、语言表和 Lua 接口。WinJUPOS 使用 12.5.1 的原版表单和中英界面词条。</p><p>“工作台有对应功能”表示可执行同类操作，具体算法、范围和单位以工作台为准。“工作台独立实现”使用工作台的算法和本机实拍验收。WinJUPOS 对应的漂移程序输出工作台测量记录。“随原版会话传递”表示该键保存在原版会话中。窗体定义值与实拍时读到的值分别标注。对话框的按钮、界面文字、隐藏控件和设置键均单列，条目数量不能换算为算法数量。未能确认直接入口的条目标为“待核实独立入口”。参数组合、条件弹窗和非木星天体专属选项的科学输出仍需分别验证。</p></details>
+<nav><button id="prev">上一页</button><span id="count" aria-live="polite"></span><button id="next">下一页</button></nav>
+<div class="wide"><table><thead><tr><th>软件与位置</th><th>原版条目</th><th>值与选项</th><th>工作台入口</th><th>核对情况</th></tr></thead><tbody id="body"></tbody></table></div></main>
+<script>
+const rows=/*ROWS*/[];
+const get=id=>document.getElementById(id),apps=get('apps'),states=get('states'),query=get('query'),body=get('body'),size=70;
+let page=0,filtered=[];
+function options(select,column){select.add(new Option('全部',''));for(const x of [...new Set(rows.map(r=>r[column]))].sort())select.add(new Option(x,x))}
+options(apps,0);options(states,6);
+function cell(tr,value,sub){const td=tr.insertCell();td.append(document.createTextNode(value||'—'));if(sub){const s=document.createElement('small');s.textContent=sub;td.append(s)}}
+function render(){const start=page*size;body.replaceChildren();for(const r of filtered.slice(start,start+size)){const tr=body.insertRow();cell(tr,r[0],r[1]);cell(tr,r[3],r[2]===r[3]?r[4]:[r[4],r[2]].filter(Boolean).join(' · '));cell(tr,r[5]);cell(tr,r[7],r[6]);cell(tr,r[8])}get('count').textContent=filtered.length?'第 '+(start+1)+'–'+Math.min(start+size,filtered.length)+' 条，共 '+filtered.length+' 条':'没有匹配条目';get('prev').disabled=page===0;get('next').disabled=start+size>=filtered.length;document.querySelector('.wide').scrollTop=0}
+function filter(){const terms=query.value.trim().toLowerCase().split(/\s+/);filtered=rows.filter(r=>(!apps.value||r[0]===apps.value)&&(!states.value||r[6]===states.value)&&terms.every(t=>r.join(' ').toLowerCase().includes(t)));page=0;render()}
+apps.onchange=states.onchange=query.oninput=filter;get('prev').onclick=()=>{page--;render()};get('next').onclick=()=>{page++;render()};filter();
+</script></html>

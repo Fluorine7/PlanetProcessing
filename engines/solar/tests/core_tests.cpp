@@ -1,0 +1,301 @@
+#include "solar.hpp"
+#include <windows.h>
+#include <fstream>
+#include <iostream>
+#include <random>
+#include <chrono>
+
+using namespace solar;
+static void require(bool condition,const char* message){if(!condition)throw std::runtime_error(message);}
+static Image synthetic(){
+    Image a(420,360);std::mt19937 random(17);
+    for(int y=0;y<a.h;++y)for(int x=0;x<a.w;++x)if(std::hypot(x-205,y-170)<130)a.at(x,y)=.55f;
+    for(int i=0;i<80;++i){int px=115+int(random()%170),py=85+int(random()%170);float v=.2f+float(random()%40)/100;
+        for(int y=py-3;y<=py+3;++y)for(int x=px-3;x<=px+3;++x)if(std::hypot(x-205,y-170)<120)a.at(x,y)=v;}
+    return blur(a,1.2);
+}
+static double mae(const Image& a,const Image& b){double sum=0;for(size_t i=0;i<a.p.size();++i)sum+=std::abs(a.p[i]-b.p[i]);return sum/a.p.size();}
+int main(int argc,char** argv){
+    const auto temp=fs::temp_directory_path();
+    const auto prefix=L"太阳 Native 测试_"+std::to_wstring(GetCurrentProcessId());
+    fs::path root=temp/prefix;
+    // A previous run may have left a directory for this recycled Windows PID.
+    for(unsigned suffix=1;!fs::create_directory(root);++suffix)
+        root=temp/(prefix+L"_"+std::to_wstring(suffix));
+    int passed=0,failed=0;
+    auto test=[&](const char* name,auto body){try{body();++passed;std::cout<<"PASS "<<name<<'\n';}catch(const std::exception& e){++failed;std::cout<<"FAIL "<<name<<": "<<e.what()<<'\n';}};
+    Image ref=synthetic();
+    test("disk centre and radius",[&]{auto d=detectDisk(ref);std::cout<<"disk "<<d.x<<' '<<d.y<<' '<<d.r<<'\n';require(d.valid&&std::abs(d.x-205)<3&&std::abs(d.y-170)<3&&std::abs(d.r-130)<4,"disk fit inaccurate");});
+    test("local closeup is not a full disk",[&]{Image full(240,200);for(int y=0;y<full.h;++y)for(int x=0;x<full.w;++x)full.at(x,y)=float(.4+.05*std::sin(x*.07)*std::cos(y*.1));require(!detectDisk(full).valid,"closeup misidentified as disk");});
+    test("disk translation and scale",[&]{Transform motion;motion.a=motion.d=.94;motion.tx=17;motion.ty=-11;Image source=warp(ref,ref.w,ref.h,motion);auto t=diskTransform(source,ref,detectDisk(source),detectDisk(ref));require(mae(ref,warp(source,ref.w,ref.h,t))<.015,"alignment error");});
+    test("FFT subpixel translation",[&]{Transform motion;motion.tx=5.25;motion.ty=-3.5;auto source=warp(ref,ref.w,ref.h,motion);auto s=phaseShift(ref,source);std::cout<<"phase "<<s.x<<' '<<s.y<<' '<<s.confidence<<'\n';require(std::abs(s.x-5.25)<.8&&std::abs(s.y+3.5)<.8&&s.confidence>.15,"phase shift inaccurate");});
+    test("temporal filter retains smooth motion",[&]{std::vector<double> p(81);for(size_t i=0;i<p.size();++i)p[i]=i*.08+(i%2?1.5:-1.5);auto c=jitterCorrections(p,40,15);double before=0,after=0;for(size_t i=10;i+10<p.size();++i){before+=std::abs(p[i+1]-2*p[i]+p[i-1]);after+=std::abs(p[i+1]+c[i+1]-2*(p[i]+c[i])+p[i-1]+c[i-1]);}require(after<before*.25&&std::abs(c[40])<1e-8,"jitter filter failed");require(std::abs((p[65]+c[65]-p[15]-c[15])-4)<.4,"smooth drift lost");});
+    test("cloud gradient reduction",[&]{Image cloudy=ref;for(int y=0;y<ref.h;++y)for(int x=0;x<ref.w;++x)cloudy.at(x,y)*=float(.58+.42*x/(ref.w-1));auto corrected=correctCloud(cloudy,ref,profile(ref),1,.16);auto spread=[&](const Image& in){Image low=blur(in,18),base=blur(ref,18);double sum=0,sq=0,n=0;for(int y=0;y<ref.h;++y)for(int x=0;x<ref.w;++x)if(std::hypot(x-205,y-170)<85){double v=std::log(std::max(low.at(x,y),1e-6f)/std::max(base.at(x,y),1e-6f));sum+=v;sq+=v*v;++n;}return std::sqrt(sq/n-sum*sum/(n*n));};double before=spread(cloudy),after=spread(corrected);std::cout<<"cloud "<<before<<" -> "<<after<<'\n';require(after<before*.55,"cloud gradient not reduced");});
+    test("16-bit TIFF unicode roundtrip",[&]{fs::path path=root/L"精度 测试.tif";writeGray16(path,ref);auto read=readImage(path);require(read.w==ref.w&&read.h==ref.h&&mae(read,ref)<1./65535,"16-bit precision lost");});
+    test("48-bit TIFF and PNG roundtrip",[&]{Settings s;s.palette=Palette::Mono;s.sharpen=0;s.match=0;auto rgb=process(ref,ref,profile(ref),s,{},1);writeRGB(root/L"彩色16.tif",rgb,true);writeRGB(root/L"preview.png",rgb,false);auto read=readImage(root/L"彩色16.tif");require(read.w==ref.w&&std::abs(read.p[50000]-rgb.p[150000]/65535.)<2./65535,"RGB16 precision lost");require(readImage(root/L"preview.png").w==ref.w,"PNG read failed");});
+    test("gain matching retains black sky",[&]{Image dark=ref;for(float& p:dark.p)p*=.6f;Settings s;s.sharpen=0;s.palette=Palette::Mono;s.match=1;auto p=profile(ref);auto output=process(dark,ref,p,s,{},p.mid/profile(dark).mid),base=process(ref,ref,p,s,{},1);double diff=0;for(size_t i=0;i<output.p.size();++i)diff+=std::abs(int(output.p[i])-int(base.p[i]));require(diff/output.p.size()<2,"brightness matching inconsistent");require(output.p[0]==0,"black background raised");});
+    fs::path source=root/L"source";fs::create_directory(source);writeGray16(source/L"frame_10.tif",ref);writeGray16(source/L"frame_2.tif",ref);writeGray16(source/L"frame_1.tif",ref);
+    test("natural file order",[&]{auto s=loadSequence(source);require(s.frames[1].path.filename()==L"frame_2.tif","natural sorting failed");});
+    test("quality structural hard rejection",[&]{std::vector<Frame> f(9);for(auto& frame:f){frame.metrics=measure(ref);frame.metrics.sharpness=.1;frame.metrics.seam=2;}f.back().metrics.w=700;f.back().metrics.h=600;f.back().metrics.seam=9;scoreQuality(f);require(f.back().metrics.score<35,"bad structure escaped hard cap");});
+    test("project identity and frame selection",[&]{auto s=loadSequence(source);Settings settings;settings.mode=AlignMode::Disk;s.frames[1].enabled=false;saveProject(root/L"项目.sunproj",s,settings);Sequence restored;Settings restoredSettings;loadProject(root/L"项目.sunproj",restored,restoredSettings);require(restored.frames.size()==3&&!restored.frames[1].enabled&&!restored.analyzed,"project state mismatch");std::ofstream altered(source/L"frame_2.tif",std::ios::app);altered<<'x';altered.close();bool refused=false;try{loadProject(root/L"项目.sunproj",restored,restoredSettings);}catch(...){refused=true;}require(refused,"changed source accepted");writeGray16(source/L"frame_2.tif",ref);});
+    test("safe export, disabled frames, stale analysis",[&]{auto s=loadSequence(source);Settings settings;settings.mode=AlignMode::Disk;s.frames[1].enabled=false;analyze(s,settings);bool refused=false;try{exportSequence(s,settings,source,true);}catch(...){refused=true;}require(refused,"source output allowed");auto output=exportSequence(s,settings,root/L"out",true);int count=0;for(auto& e:fs::directory_iterator(output))if(e.path().extension()==L".tif")++count;require(count==2,"disabled frame exported");std::ifstream manifest(output/L"manifest.json");std::string text((std::istreambuf_iterator<char>(manifest)),{});require(text.find("\"complete\": true")!=std::string::npos,"export not marked complete");s.frames[1].enabled=true;refused=false;try{exportSequence(s,settings,root/L"out",true);}catch(...){refused=true;}require(refused,"stale transform exported");});
+    test("cancellation leaves sequence unchanged",[&]{auto s=loadSequence(source);Settings settings;settings.mode=AlignMode::Disk;std::atomic_bool cancel=true;bool stopped=false;try{analyze(s,settings,{},&cancel);}catch(const Cancelled&){stopped=true;}require(stopped&&!s.analyzed,"cancelled analysis committed");});
+    test("corrupt frame isolated",[&]{std::ofstream broken(source/L"frame_99.tif");broken<<"broken";broken.close();auto s=loadSequence(source);Settings settings;settings.mode=AlignMode::Disk;analyze(s,settings);require(!s.frames.back().readable&&!s.frames.back().enabled&&s.frames.back().metrics.score==0,"corrupt frame escaped");});
+    test("first corrupt frame does not block import",[&]{std::ofstream broken(source/L"frame_0.tif");broken<<"broken";broken.close();auto s=loadSequence(source);require(s.reference==1&&!s.frames[0].readable&&!s.frames[0].enabled,"bad first frame blocked import");fs::remove(source/L"frame_0.tif");});
+    test("reference gain stays one after temporal smoothing",[&]{Image dark=ref;for(auto& v:dark.p)v*=.6f;writeGray16(source/L"frame_2.tif",dark);auto s=loadSequence(source);Settings settings;settings.mode=AlignMode::Disk;analyze(s,settings);require(std::abs(s.frames[s.reference].gain-1)<1e-7,"reference brightness drifted");writeGray16(source/L"frame_2.tif",ref);});
+    test("cancelled export keeps an incomplete manifest",[&]{auto s=loadSequence(source);Settings settings;settings.mode=AlignMode::Disk;analyze(s,settings);std::atomic_bool cancel=false;bool stopped=false;try{exportSequence(s,settings,root/L"cancel_out",false,0,[&](size_t,size_t,const std::wstring&){cancel=true;},&cancel);}catch(const Cancelled&){stopped=true;}require(stopped,"export cancellation ignored");auto run=fs::directory_iterator(root/L"cancel_out")->path();std::ifstream file(run/L"manifest.json");std::string text((std::istreambuf_iterator<char>(file)),{});require(text.find("\"complete\": false")!=std::string::npos&&text.find("\"written_frames\": 1")!=std::string::npos,"partial output mislabeled");});
+    test("FITS unsigned 16-bit scale and row direction",[&]{fs::path path=root/L"测试.fits";std::ofstream f(path,std::ios::binary);auto card=[&](std::string v){v.resize(80,' ');f<<v;};card("SIMPLE  =                    T");card("BITPIX  =                   16");card("NAXIS   =                    2");card("NAXIS1  =                    2");card("NAXIS2  =                    2");card("BZERO   =                32768");card("BSCALE  =                    1");card("END");std::string padding(2880-8*80,' ');f<<padding;unsigned char pixels[]={0x80,0x00,0xff,0xff,0x00,0x00,0x7f,0xff};f.write(reinterpret_cast<char*>(pixels),8);f.close();auto image=readImage(path);require(image.w==2&&image.h==2&&std::abs(image.at(0,0)-32768./65535)<1e-6&&image.at(1,0)==1&&image.at(0,1)==0,"FITS scaling/orientation failed");});
+    test("gradient nodes and Photoshop-style midpoint",[&]{
+        std::vector<GradientStop> stops={{0,{0,0,0},.25},{1,{1,.8,.4},.5}};
+        auto mid=gradientColor(stops,.25),end=gradientColor(stops,1);
+        require(std::abs(mid[0]-.5)<1e-9&&std::abs(mid[1]-.4)<1e-9&&end[2]==.4,"gradient midpoint incorrect");
+        stops.insert(stops.begin()+1,{.6,{.2,.7,.4},.5});
+        require(gradientColor(stops,.6)==stops[1].color,"gradient control point not exact");
+    });
+    test("custom gradient reaches exported RGB16 channels",[&]{
+        Image ramp(512,2);for(int y=0;y<2;++y)for(int x=0;x<512;++x)ramp.at(x,y)=float(x)/511;
+        Settings s;s.match=0;s.sharpenMode=SharpenMode::Legacy;s.sharpen=0;s.palette=Palette::Custom;
+        s.gradient={{0,{0,0,1},.5},{1,{1,0,0},.5}};Profile p;p.low=0;p.high=1;
+        auto rgb=process(ramp,ramp,p,s,{},1);
+        require(rgb.p[2]==65535&&rgb.p[511*3]==65535&&rgb.p[511*3+2]==0,"custom RGB mapping ignored");
+    });
+    test("wavelet zero strengths are an identity",[&]{require(mae(ref,waveletSharpen(ref,1,0,12,0,0))==0,"disabled wavelets changed image");});
+    test("HF and LF wavelets select different spatial scales",[&]{
+        Image pattern(512,128);for(int y=0;y<pattern.h;++y)for(int x=0;x<pattern.w;++x)
+            pattern.at(x,y)=float(.5+.04*std::cos(2*3.141592653589793*x/8)+.04*std::cos(2*3.141592653589793*x/128));
+        auto hf=waveletSharpen(pattern,1,200,12,0,0),lf=waveletSharpen(pattern,1,0,12,200,0);
+        auto amplitude=[](const Image& a,int period){double v=0;for(int x=0;x<a.w;++x)v+=(a.at(x,64)-.5)*std::cos(2*3.141592653589793*x/period);return std::abs(v)*2/a.w;};
+        require(amplitude(hf,8)>amplitude(lf,8)*1.1,"HF did not isolate fine detail");
+        require(amplitude(lf,128)>amplitude(hf,128)*1.1,"LF did not isolate broad detail");
+    });
+    test("adaptive wavelet threshold avoids amplifying noise",[&]{
+        Image noise(240,200);std::mt19937 generator(91);std::normal_distribution<float> normal(0,.01f);
+        for(auto& v:noise.p)v=.5f+normal(generator);
+        auto raw=waveletSharpen(noise,1,200,12,0,0),protectedImage=waveletSharpen(noise,1,200,12,0,100);
+        auto variance=[](const Image& a){double sum=0;for(float v:a.p)sum+=(v-.5)*(v-.5);return sum/a.p.size();};
+        require(variance(protectedImage)<variance(raw)*.6,"adaptive threshold did not suppress noise amplification");
+    });
+    test("Wiener preserves DC and mirrored tile boundaries",[&]{
+        Image flat(500,390);std::fill(flat.p.begin(),flat.p.end(),.42f);
+        auto corrected=wienerDeconvolve(flat,3,1.4);double maximum=0;
+        for(float v:corrected.p)maximum=std::max(maximum,std::abs(double(v)-.42));
+        require(maximum<2e-5,"Wiener introduced bias or tile seams");
+        require(mae(flat,wienerDeconvolve(flat,0,1.4))==0,"disabled Wiener changed image");
+    });
+    test("Wiener reduces known Gaussian blur error",[&]{
+        Image truth(420,260);for(int y=0;y<truth.h;++y)for(int x=0;x<truth.w;++x)
+            truth.at(x,y)=float(.5+.15*std::cos(x*.35)+.10*std::cos(y*.27));
+        auto blurred=blur(truth,1.2),restored=wienerDeconvolve(blurred,2,1.2);
+        auto mse=[&](const Image& a){double error=0;size_t n=0;for(int y=32;y<a.h-32;++y)for(int x=32;x<a.w-32;++x){double d=a.at(x,y)-truth.at(x,y);error+=d*d;++n;}return error/n;};
+        std::cout<<"Wiener MSE "<<mse(blurred)<<" -> "<<mse(restored)<<'\n';
+        require(mse(restored)<mse(blurred)*.5,"Wiener did not recover known blur");
+    });
+    test("project v2 preserves gradient and deconvolution",[&]{
+        auto s=loadSequence(source);Settings config;config.palette=Palette::Custom;config.wienerStrength=2.5;config.hfStrength=200;config.lfSize=16;
+        config.gradient={{0,{0,0,0},.23},{.45,{.8,.1,0},.72},{1,{1,.9,.6},.5}};
+        saveProject(root/L"v2.sunproj",s,config);Sequence loaded;Settings restored;loadProject(root/L"v2.sunproj",loaded,restored);
+        require(restored.wienerStrength==2.5&&restored.hfStrength==200&&restored.gradient[1].midpoint==.72&&restored.palette==Palette::Custom,"project v2 lost new settings");
+        config.gradient[1].position=0;saveProject(root/L"bad-gradient.sunproj",s,config);bool refused=false;
+        try{loadProject(root/L"bad-gradient.sunproj",loaded,restored);}catch(...){refused=true;}
+        require(refused,"invalid duplicate gradient positions accepted");
+    });
+    test("native v1 project retains the legacy sharpening mode",[&]{
+        auto s=loadSequence(source);Settings config;config.palette=Palette::Mono;saveProject(root/L"new.sunproj",s,config);
+        std::ifstream in(root/L"new.sunproj");std::ofstream old(root/L"v1.sunproj");std::string line;
+        while(std::getline(in,line)){if(line.rfind("ENHANCEMENT ",0)==0||line.rfind("SOLAR ",0)==0||line.rfind("PLAYBACK ",0)==0)continue;if(line=="SOLARTIMELAB_NATIVE 4")line="SOLARTIMELAB_NATIVE 1";old<<line<<'\n';}old.close();
+        Sequence restored;Settings restoredSettings;loadProject(root/L"v1.sunproj",restored,restoredSettings);
+        require(restoredSettings.sharpenMode==SharpenMode::Legacy,"v1 project unexpectedly enabled new sharpening");
+    });
+    test("playback cache skips disabled frames and keeps source order",[&]{
+        auto s=loadSequence(source);s.frames[1].enabled=false;s.frames.back().enabled=false;Settings config;config.sharpenMode=SharpenMode::Legacy;config.sharpen=0;
+        auto cache=preparePlayback(s,config,160,false);require(cache->count()==2&&cache->sourceIndex(0)==0&&cache->sourceIndex(1)==2,"playback cache order incorrect");
+        auto frame=cache->read(1);require(frame.w==160&&frame.pixels.size()==size_t(frame.w)*frame.h,"playback cache pixel size mismatch");
+        bool outOfRange=false;try{cache->read(2);}catch(...){outOfRange=true;}require(outOfRange,"playback read beyond cache");
+    });
+    test("playback clock does not accumulate per-frame timer delay",[&]{
+        require(playbackOrdinal(60,25)==1500&&playbackOrdinal(3600,25)==90000,"playback clock drifted");
+        require(playbackOrdinal(.12,25)==3&&playbackOrdinal(.039,25)==0,"late tick did not follow timeline");
+        require(playbackOrdinal(-1,25)==0,"negative playback time wrapped");
+    });
+    test("cancelled playback preparation releases its temporary cache",[&]{
+        auto s=loadSequence(source);s.frames.back().enabled=false;Settings config;std::atomic_bool cancel=false;bool stopped=false;
+        try{preparePlayback(s,config,128,false,[&](size_t,size_t,const std::wstring&){cancel=true;},&cancel);}catch(const Cancelled&){stopped=true;}
+        require(stopped,"playback preparation ignored cancellation");
+    });
+    test("cancellation at the last playback frame does not start playback",[&]{
+        auto s=loadSequence(source);s.frames.back().enabled=false;Settings config;std::atomic_bool cancel=false;bool stopped=false;
+        try{preparePlayback(s,config,128,false,[&](size_t i,size_t n,const std::wstring&){if(i==n)cancel=true;},&cancel);}catch(const Cancelled&){stopped=true;}
+        require(stopped,"last-frame cancellation returned a playable cache");
+    });
+    test("STF identity endpoints and midtones transfer",[&]{
+        Settings s;for(double x:{0.,.01,.2,.5,.9,1.})require(std::abs(stfTransfer(x,s)-x)<1e-10,"neutral STF changed pixels");
+        s.stfShadows=.1;s.stfHighlights=.9;s.stfMidtones=.25;
+        require(stfTransfer(.05,s)==0&&stfTransfer(.95,s)==1&&std::abs(stfTransfer(.3,s)-.5)<1e-9,"STF clipping/midpoint failed");
+    });
+    test("STF preview export opt-in and full resolution",[&]{
+        Settings s;s.sharpenMode=SharpenMode::Legacy;s.sharpen=0;s.palette=Palette::Mono;s.match=0;s.stfEnabled=true;s.stfMidtones=.2;Profile p=profile(ref);
+        auto raw=process(ref,ref,p,s,{},1);s.stfEnabled=false;auto neutral=process(ref,ref,p,s,{},1);require(raw.p==neutral.p,"preview STF leaked into export");
+        s.stfEnabled=true;auto preview=renderPreview(ref,ref,p,s,{},1,0,false);s.stfExport=true;auto output=process(ref,ref,p,s,{},1);
+        require(preview.w==ref.w&&preview.pixels==bgra(output,ref.w),"STF preview/export differ");require(output.p!=raw.p,"export opt-in ignored");
+    });
+    test("auto STF reaches target median on a known disk",[&]{
+        Settings s;auto p=profile(ref);p.high=.8;autoSTF(ref,p,s);double value=std::clamp((.55-p.low)/(p.high-p.low),0.,1.);
+        require(s.stfEnabled&&s.stfShadows<s.stfHighlights&&std::abs(stfTransfer(value,s)-.25)<.03,"auto STF target not reached");
+        require(s.stfShadows==0,"auto STF clipped the solar limb despite a black sky background");
+    });
+    test("capture UTC parsing timezone rollover and missing timestamps",[&]{
+        auto modern=captureTime(L"2026-10-10_03-52-30_太阳_Hα_lapl.tif",480),old=captureTime(L"2026-07-14-0533_9-U-Sun_lapl.tif",0);
+        require(modern&&*modern=="2026-10-09T19:52:30Z"&&old&&*old=="2026-07-14T05:33:54Z","capture time wrong");
+        require(!captureTime(L"1.tif")&&!parseUtc("2026-02-30T12:00:00Z")&&!parseUtc("2026-10-01 25:00:00"),"invalid UTC accepted");
+        auto utc=parseUtc("2026-10-10 07:52:30");require(utc&&formatUtc(*utc)=="2026-10-10T07:52:30Z","UTC roundtrip failed");
+    });
+    test("solar ephemeris seasonal tilt and position angle",[&]{
+        auto autumn=solarEphemeris(*parseUtc("2026-09-07T00:00:00Z"));auto spring=solarEphemeris(*parseUtc("2026-03-07T00:00:00Z"));
+        require(autumn.b0Degrees>7&&autumn.b0Degrees<7.26&&spring.b0Degrees< -7&&std::abs(autumn.pAngleDegrees)<27,"solar ephemeris implausible");
+    });
+    test("solar anchor orientation and reflection recover known transforms",[&]{
+        Disk disk{205,170,130,true};for(auto [angle,mirror]:{std::pair{37.,false},std::pair{-52.,true}}){
+            // Invert the rectifying map to generate a camera-oriented local frame.
+            auto t=northTransform(disk,angle,mirror);double det=t.a*t.d-t.b*t.c;
+            Transform forward{t.d/det,-t.b/det,-t.c/det,t.a/det};forward.tx=disk.x-forward.a*disk.x-forward.b*disk.y;forward.ty=disk.y-forward.c*disk.x-forward.d*disk.y;
+            auto local=warp(ref,ref.w,ref.h,forward);auto result=estimateSolarOrientation(local,disk,ref,disk);
+            std::cout<<"orientation "<<angle<<" -> "<<result.angleDegrees<<" mirrored "<<result.mirrored<<" anchors "<<result.matchedAnchorCount<<" unique "<<result.anchorUniqueness<<" corr "<<result.score<<'\n';
+            require(result.accepted&&result.mirrored==mirror&&std::abs(signedDegrees(result.angleDegrees-angle))<1.,"solar orientation recovery failed");
+            require(mae(warp(local,ref.w,ref.h,northTransform(disk,result.angleDegrees,result.mirrored)),ref)<.006,"north-up rectification wrong");
+        }
+    });
+    test("featureless solar north is rejected and calibration cancels",[&]{
+        Image flat(256,256);for(int y=0;y<256;++y)for(int x=0;x<256;++x)flat.at(x,y)=std::hypot(x-127.5,y-127.5)<100?.5f:0;
+        auto r=estimateSolarOrientation(flat,{127.5,127.5,100,true},flat,{127.5,127.5,100,true});require(!r.accepted,"symmetric disk got absolute north");
+        std::atomic_bool cancel=true;bool stopped=false;try{estimateSolarOrientation(ref,{205,170,130,true},ref,{205,170,130,true},&cancel);}catch(const Cancelled&){stopped=true;}require(stopped,"orientation cancellation ignored");
+    });
+    test("project v3 preserves STF solar orientation and supports v2",[&]{
+        auto s=loadSequence(source);Settings config;config.palette=Palette::Mono;config.stfEnabled=true;config.stfExport=true;config.stfMidtones=.2;config.northAngle=37;config.northCalibrated=true;config.northUp=true;config.solarMirror=true;config.observationUtc="2026-10-10T07:52:30Z";config.gongUtc="2026-10-10T07:52:14Z";config.northReference="test";
+        saveProject(root/L"v3.sunproj",s,config);Sequence restored;Settings c;loadProject(root/L"v3.sunproj",restored,c);require(c.stfExport&&c.stfMidtones==.2&&c.northAngle==37&&c.solarMirror&&c.northUp&&c.observationUtc==config.observationUtc,"v3 settings lost");
+        std::ifstream in(root/L"v3.sunproj");std::ofstream old(root/L"v2-real.sunproj");std::string line;
+        while(std::getline(in,line)){if(line.rfind("SOLAR ",0)==0||line.rfind("PLAYBACK ",0)==0)continue;if(line=="SOLARTIMELAB_NATIVE 4")line="SOLARTIMELAB_NATIVE 2";old<<line<<'\n';}old.close();loadProject(root/L"v2-real.sunproj",restored,c);require(!c.stfEnabled&&!c.northCalibrated,"v2 gained new processing effects");
+    });
+    test("north-up correction reaches full-resolution processing and preview",[&]{
+        Settings s;s.palette=Palette::Mono;s.match=0;s.sharpenMode=SharpenMode::Legacy;s.sharpen=0;Profile p;p.disk={205,170,130,true};
+        auto neutral=process(ref,ref,p,s,{},1);s.northCalibrated=true;s.northUp=true;s.solarMirror=true;
+        auto mirrored=process(ref,ref,p,s,{},1);for(int y=20;y<330;y+=17)for(int x=20;x<390;x+=19)
+            require(std::abs(int(mirrored.p[(size_t(y)*ref.w+x)*3])-int(neutral.p[(size_t(y)*ref.w+410-x)*3]))<=1,"north-up reflection was not applied to output");
+        auto preview=renderPreview(ref,ref,p,s,{},1,0,false);require(preview.pixels==bgra(mirrored,ref.w),"north-up preview and output disagree");
+    });
+    test("stack frame ranges are inclusive and reject invalid steps",[&]{
+        require(stackFrameRange(20,1,11,3)==std::vector<size_t>({1,4,7,10}),"stack range or stride wrong");
+        require(stackFrameRange(4,3,3,1)==std::vector<size_t>({3}),"single frame range failed");
+        bool rejected=false;try{stackFrameRange(20,0,19,0);}catch(...){rejected=true;}require(rejected,"zero stack step accepted");
+        rejected=false;try{stackFrameRange(20,10,3,2);}catch(...){rejected=true;}require(rejected,"inverted stack range accepted");
+        rejected=false;try{stackFrameRange(20,0,20,1);}catch(...){rejected=true;}require(rejected,"range past last frame accepted");
+    });
+    test("all stack arithmetic modes match known pixel values",[&]{
+        std::vector<float> values{.1f,.2f,.4f,.8f};StackOptions o;
+        auto check=[&](StackMode mode,double expected){o.mode=mode;require(std::abs(stackSamples(values,o)-expected)<2e-6,"stack arithmetic incorrect");};
+        check(StackMode::Mean,.375);check(StackMode::Maximum,.8);check(StackMode::Minimum,.1);check(StackMode::Median,.3);
+        o.percentile=25;check(StackMode::Percentile,.175);o.trimPercent=25;check(StackMode::TrimmedMean,.3);
+        check(StackMode::RMS,std::sqrt(.85/4));check(StackMode::GeometricMean,std::pow(.0064,.25));check(StackMode::HarmonicMean,4/18.75);
+        check(StackMode::Sum,1);check(StackMode::Multiply,.0064);check(StackMode::Screen,1-.9*.8*.6*.2);check(StackMode::Range,.7);
+        check(StackMode::StandardDeviation,std::sqrt(.85/4-.375*.375));
+        o.trailThreshold=.05;check(StackMode::DarkTrail,.1);check(StackMode::LightTrail,.8);
+        o.mode=StackMode::SigmaClippedMean;o.sigma=1.5;std::vector<float> outliers{.5f,.5f,.5f,.5f,0,1};require(std::abs(stackSamples(outliers,o)-.5)<1e-6,"sigma clipping failed");
+    });
+    test("stack missing coverage is ignored while real black pixels survive",[&]{
+        StackOptions o;o.mode=StackMode::Minimum;std::vector<float> v{.6f,std::numeric_limits<float>::quiet_NaN(),.4f};require(std::abs(stackSamples(v,o)-.4)<1e-6,"missing coverage became black");v.push_back(0);require(stackSamples(v,o)==0,"real black silhouette was excluded");
+        for(auto m:{StackMode::GeometricMean,StackMode::HarmonicMean,StackMode::Multiply}){o.mode=m;require(stackSamples(v,o)==0,"zero did not propagate to multiplicative mean");}
+        o.mode=StackMode::Median;std::vector<float> empty{std::numeric_limits<float>::quiet_NaN()};require(std::isnan(stackSamples(empty,o)),"empty coverage invented a pixel");
+    });
+    test("trail modes suppress small variation without losing moving silhouettes",[&]{
+        StackOptions o;o.mode=StackMode::DarkTrail;o.trailThreshold=.05;std::vector<float> noise{.49f,.5f,.51f};require(std::abs(stackSamples(noise,o)-.5)<1e-6,"dark trail retained low-amplitude noise");
+        std::vector<float> dark{.5f,.5f,0};require(stackSamples(dark,o)==0,"dark trail lost the transit");o.mode=StackMode::LightTrail;std::vector<float> bright{.5f,.5f,1};require(stackSamples(bright,o)==1,"light trail lost a bright target");
+    });
+    test("minimum stack builds a spaced moving-target trajectory",[&]{
+        auto dir=root/L"transit";fs::create_directory(dir);for(int i=0;i<7;++i){Image frame(64,48);std::fill(frame.p.begin(),frame.p.end(),.7f);for(int y=20;y<24;++y)for(int x=8+i*6;x<12+i*6;++x)frame.at(x,y)=.05f;writeGray16(dir/(L"transit_"+std::to_wstring(i)+L".tif"),frame);}
+        auto seq=loadSequence(dir);auto before=analysisSignature(seq,Settings{});StackOptions o;o.alignment=StackAlignment::None;o.normalizeBrightness=false;
+        auto indices=stackFrameRange(7,0,6,2);auto stack=stackSequence(seq,Settings{},indices,o);
+        require(stack.sources.size()==4&&stack.image.w==64&&stack.image.h==48&&!seq.analyzed&&analysisSignature(seq,Settings{})==before,"stack mutated sequence or selected wrong frames");
+        for(int i=0;i<7;++i)require(std::abs(stack.image.at(9+i*6,21)-(i%2==0?.05:.7))<2e-5,"trajectory sampling incorrect");
+        o.mode=StackMode::Median;auto median=stackSequence(seq,Settings{},indices,o);require(std::abs(median.image.at(9,21)-.7)<2e-5,"median should remove sparse moving target");
+        o.mode=StackMode::DarkTrail;auto dark=stackSequence(seq,Settings{},indices,o);require(mae(dark.image,stack.image)<2e-5,"dark trail differs from known noise-free silhouette");
+        Settings s;s.palette=Palette::Mono;s.sharpenMode=SharpenMode::Legacy;s.sharpen=0;auto out=exportStack(stack,s,root/L"stack-out");
+        require(fs::exists(out/L"trajectory.tif")&&fs::exists(out/L"trajectory.png"),"stack TIFF/PNG missing");auto linear=readImage(out/L"stack_linear.fits");require(mae(linear,stack.image)<1e-7,"linear float stack changed orientation or precision");
+        std::ifstream manifest(out/L"stack.json");std::string json((std::istreambuf_iterator<char>(manifest)),{});require(json.find("\"complete\":true")!=std::string::npos&&json.find("\"index\":7")!=std::string::npos,"stack manifest missing selected source indices");
+        bool refused=false;try{exportStack(stack,s,dir);}catch(...){refused=true;}require(refused,"stack allowed source folder output");
+    });
+    test("stack geometry masks padded borders and normalizes brightness",[&]{
+        auto dir=root/L"coverage";fs::create_directory(dir);Image big(50,40),small(30,20);std::fill(big.p.begin(),big.p.end(),.8f);std::fill(small.p.begin(),small.p.end(),.4f);writeGray16(dir/L"1.tif",big);writeGray16(dir/L"2.tif",small);
+        auto seq=loadSequence(dir);StackOptions o;o.alignment=StackAlignment::None;o.normalizeBrightness=true;auto stack=stackSequence(seq,Settings{},std::vector<size_t>{0,1},o);
+        require(std::abs(stack.image.at(0,0)-.8)<2e-5&&std::abs(stack.image.at(20,20)-.8)<2e-5,"padding entered minimum or brightness mismatch persisted");
+        o.normalizeBrightness=false;stack=stackSequence(seq,Settings{},std::vector<size_t>{0,1},o);require(std::abs(stack.image.at(0,0)-.8)<2e-5&&std::abs(stack.image.at(20,20)-.4)<2e-5,"no-normalization mode wrong");
+    });
+    test("streaming and cached stack modes agree with the pixel reducer",[&]{
+        auto dir=root/L"stack-modes";fs::create_directory(dir);for(int i=0;i<5;++i){Image frame(24,20);for(size_t p=0;p<frame.p.size();++p)frame.p[p]=float(.1+.13*i+.04*std::sin(p*.17));writeGray16(dir/(std::to_wstring(i)+L".tif"),frame);}
+        auto seq=loadSequence(dir);Settings s;auto p=profile(readImage(seq.frames[0].path),s.black,s.white);double span=p.high-p.low;
+        for(int mode=0;mode<=int(StackMode::LightTrail);++mode){StackOptions o;o.mode=StackMode(mode);o.alignment=StackAlignment::None;o.normalizeBrightness=false;auto stack=stackSequence(seq,s,{0,1,2,3,4},o);std::vector<float> values;
+            for(auto& frame:seq.frames)values.push_back(float((readImage(frame.path).p[180]-p.low)/span));double expected=p.low+span*stackSamples(values,o);require(std::abs(stack.image.p[180]-expected)<2e-5,"streaming and statistical reducers disagree");}
+    });
+    test("stack cancellation and duplicate selection are rejected safely",[&]{
+        auto seq=loadSequence(source);StackOptions o;o.alignment=StackAlignment::None;std::atomic_bool stop=true;bool cancelled=false;
+        try{stackSequence(seq,Settings{},{0,1},o,{},&stop);}catch(const Cancelled&){cancelled=true;}require(cancelled,"stack ignored early cancellation");
+        bool refused=false;try{stackSequence(seq,Settings{},{0,0},o);}catch(...){refused=true;}require(refused,"duplicate stack source accepted");
+        o.mode=StackMode::Median;stop=false;cancelled=false;try{stackSequence(seq,Settings{},{0,1},o,[&](size_t,size_t,const std::wstring&){stop=true;},&stop);}catch(const Cancelled&){cancelled=true;}require(cancelled,"statistical stack ignored cancellation");
+    });
+    test("project preserves stack recipe separately from playback selection",[&]{
+        auto seq=loadSequence(source);seq.frames[1].enabled=false;Settings config;config.hasStackRecipe=true;config.stackOptions.mode=StackMode::DarkTrail;config.stackOptions.trailThreshold=.07;config.stackIndices={1,2};
+        saveProject(root/L"stack-recipe.sunproj",seq,config);Sequence loaded;Settings restored;loadProject(root/L"stack-recipe.sunproj",loaded,restored);
+        require(!loaded.frames[1].enabled&&restored.hasStackRecipe&&restored.stackIndices==config.stackIndices&&restored.stackOptions.mode==StackMode::DarkTrail&&restored.stackOptions.trailThreshold==.07,"stack recipe changed playback checks or was not restored");
+        config.stackIndices={1,1};saveProject(root/L"bad-stack-recipe.sunproj",seq,config);bool refused=false;try{loadProject(root/L"bad-stack-recipe.sunproj",loaded,restored);}catch(...){refused=true;}require(refused,"duplicate stack recipe indices accepted");
+    });
+    RGB colorFixture{48,32,std::vector<uint16_t>(48*32*3)};
+    for(int y=0;y<32;++y)for(int x=0;x<48;++x){size_t i=(size_t(y)*48+x)*3;colorFixture.p[i]=uint16_t(5000+x*900);colorFixture.p[i+1]=uint16_t(3000+y*1100);colorFixture.p[i+2]=uint16_t(1500+(x+y)*300);}
+    auto neutral=[](){Settings s;s.palette=Palette::Original;s.match=0;s.sharpenMode=SharpenMode::Legacy;s.sharpen=0;return s;};
+    test("RGB TIFF16 and PNG8 preserve independent channels",[&]{
+        for(bool tiff:{true,false}){auto path=root/(tiff?L"rgb.tif":L"rgb.png");writeRGB(path,colorFixture,tiff);auto image=readImage(path);require(image.color(),"RGB was converted to monochrome");
+            double error=0;for(size_t i=0;i<image.rgb.size();++i)error=std::max(error,std::abs(image.rgb[i]-colorFixture.p[i]/65535.));require(error<(tiff?1e-7:1./255),"channel order or source depth changed");}
+    });
+    test("native colour identity, luminance sharpening and saturation",[&]{
+        auto image=readImage(root/L"rgb.tif");auto s=neutral();Profile p;auto rgb=process(image,image,p,s,{},1);int error=0;
+        for(size_t i=0;i<rgb.p.size();++i)error=std::max(error,std::abs(int(rgb.p[i])-int(colorFixture.p[i])));require(error<=4,"native colour changed in neutral processing");
+        s.exposure=6;auto bright=process(image,image,p,s,{},1);require(bright.p[150]>bright.p[151]&&bright.p[151]>bright.p[152],"stretched bright solar colour became white");s.exposure=0;
+        s.gamma=1.4;s.stfEnabled=s.stfExport=true;s.stfMidtones=.35;s.sharpenMode=SharpenMode::WaveletsWiener;s.hfStrength=100;
+        auto sharp=process(image,image,p,s,{},1);require(sharp.p[150]>sharp.p[152],"native hue lost with STF/sharpening");
+        s.saturation=0;auto gray=process(image,image,p,s,{},1);for(size_t i=0;i<gray.p.size();i+=3)require(gray.p[i]==gray.p[i+1]&&gray.p[i]==gray.p[i+2],"zero saturation is coloured");
+        s.palette=Palette::Custom;s.gradient={{0,{0,0,0},.5},{1,{0,0,1},.5}};s.saturation=1;auto mapped=process(image,image,p,s,{},1);require(mapped.p[0]==0&&mapped.p[1]==0&&mapped.p[2]>0,"gradient cannot replace original colour");
+    });
+    test("RGB registration resize north-up and preview share channel geometry",[&]{
+        auto image=readImage(root/L"rgb.tif");auto small=resize(image,24,16);require(small.color(),"resize discarded colour");Transform shift;shift.tx=2;auto moved=warp(image,48,32,shift);require(moved.rgb[(5*48+10)*3]==image.rgb[(5*48+8)*3]&&moved.rgb[0]==0,"channel geometry differs");
+        auto s=neutral();s.northUp=s.northCalibrated=s.solarMirror=true;Profile p;auto rgb=process(image,image,p,s,{},1);
+        for(int c=0;c<3;++c)require(std::abs(int(rgb.p[(5*48+10)*3+c])-int(colorFixture.p[(5*48+37)*3+c]))<=4,"north-up colour channels not mirrored together");
+        auto preview=renderPreview(image,image,p,s,{},1,0,false);require(preview.pixels==bgra(rgb,48),"native colour preview differs from export");
+    });
+    test("all seventeen RGB stacking modes retain channels and float FITS roundtrip",[&]{
+        auto dir=root/L"rgb-stack";fs::create_directory(dir);for(int i=0;i<3;++i){auto rgb=colorFixture;for(size_t j=0;j<rgb.p.size();++j)rgb.p[j]=uint16_t(rgb.p[j]*(.6+.15*i));writeRGB(dir/(std::to_wstring(i)+L".tif"),rgb,true);}
+        auto seq=loadSequence(dir);auto s=neutral();auto p=profile(readImage(seq.frames[0].path));double span=p.high-p.low;StackResult last;
+        for(int mode=0;mode<=int(StackMode::LightTrail);++mode){StackOptions o;o.mode=StackMode(mode);o.alignment=StackAlignment::None;o.normalizeBrightness=false;last=stackSequence(seq,s,{0,1,2},o);require(last.image.color(),"stack lost RGB");
+            for(int c=0;c<3;++c){std::vector<float> v;size_t j=155*3+c;for(auto& f:seq.frames)v.push_back(float((readImage(f.path).rgb[j]-p.low)/span));double expected=p.low+span*stackSamples(v,o);require(std::abs(last.image.rgb[j]-expected)<2e-6,"RGB reducer channel mismatch");}}
+        auto exported=exportStack(last,s,root/L"rgb-export");auto restored=readImage(exported/L"stack_linear.fits");require(restored.color()&&restored.rgb==last.image.rgb&&restored.p==last.image.p,"RGB FITS planes lost precision or row direction");
+        auto restoredTif=readImage(exported/L"trajectory.tif");require(restoredTif.color()&&restoredTif.rgb[150]!=restoredTif.rgb[152],"colour composite TIFF became gray");
+    });
+    test("mixed RGB and grayscale stacks are explicitly rejected",[&]{
+        auto dir=root/L"mixed-stack";fs::create_directory(dir);writeRGB(dir/L"1.tif",colorFixture,true);Image gray(48,32);writeGray16(dir/L"2.tif",gray);auto seq=loadSequence(dir);StackOptions o;o.alignment=StackAlignment::None;bool rejected=false;try{stackSequence(seq,neutral(),{0,1},o);}catch(...){rejected=true;}require(rejected,"mixed sources silently discarded colour");
+    });
+    test("exact stack count includes endpoints without duplicates",[&]{
+        for(size_t n=1;n<=181;++n){auto indices=stackFrameCount(200,7,187,n);require(indices.size()==n&&indices.front()==7&&(n==1||indices.back()==187),"wrong exact count or endpoints");for(size_t i=1;i<n;++i)require(indices[i]>indices[i-1],"duplicate exact-count frame");}
+        bool rejected=false;try{stackFrameCount(20,1,10,11);}catch(...){rejected=true;}require(rejected,"impossible count accepted");
+    });
+    test("v4 project preserves source colour and fractional fps with v3 compatibility",[&]{
+        auto seq=loadSequence(source);Settings s;s.palette=Palette::Original;s.fps=29.97;saveProject(root/L"v4.sunproj",seq,s);Sequence restored;Settings c;loadProject(root/L"v4.sunproj",restored,c);require(c.fps==29.97&&c.palette==Palette::Original,"v4 settings lost");
+        s.palette=Palette::Halpha;saveProject(root/L"v4.sunproj",seq,s);std::ifstream in(root/L"v4.sunproj");std::ofstream old(root/L"v3-real.sunproj");std::string line;while(std::getline(in,line)){if(line.rfind("PLAYBACK ",0)==0)continue;if(line=="SOLARTIMELAB_NATIVE 4")line="SOLARTIMELAB_NATIVE 3";old<<line<<'\n';}old.close();loadProject(root/L"v3-real.sunproj",restored,c);require(c.fps==10&&c.palette==Palette::Halpha,"v3 palette changed");
+        require(playbackOrdinal(100,29.97)==2997&&playbackOrdinal(2,.5)==1&&playbackOrdinal(1,120)==120,"fractional playback clock rounded FPS");
+    });
+    if(argc==3&&std::string(argv[1])=="--fixtures"){
+        auto dir=fs::absolute(argv[2]);fs::create_directories(dir);for(int f=0;f<24;++f){RGB rgb{ref.w,ref.h,std::vector<uint16_t>(ref.p.size()*3)};
+            for(int y=0;y<ref.h;++y)for(int x=0;x<ref.w;++x){size_t i=size_t(y)*ref.w+x;double v=ref.p[i];if(std::hypot(x-(100+f*8),y-170)<9)v*=.08;
+                rgb.p[i*3]=uint16_t(std::clamp(v*(.95+.35*x/ref.w),0.,1.)*65535);rgb.p[i*3+1]=uint16_t(v*.70*65535);rgb.p[i*3+2]=uint16_t(v*(.35+.30*y/ref.h)*65535);}
+            writeRGB(dir/(L"frame_"+std::to_wstring(f+1)+L".tif"),rgb,true);}
+    }
+    std::cout<<passed<<" passed, "<<failed<<" failed\n";
+    // Only delete the dedicated test directory that this process created.
+    if(root.parent_path()==fs::temp_directory_path()&&root.filename().wstring().find(L"太阳 Native 测试_")==0)fs::remove_all(root);
+    return failed?1:0;
+}

@@ -1,0 +1,138 @@
+#include "workspace.h"
+#include "workspace_state.h"
+#include "image_view.h"
+#include <QComboBox>
+#include <QDir>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QMdiArea>
+#include <QSaveFile>
+#include <QSpinBox>
+
+namespace {
+// Keep project-local assets movable with their workspace. Observing drives can
+// be mounted independently, so leave paths outside the project directory absolute.
+QString storedPath(const QDir& base,const QString& path,bool reading){
+    if(path.trimmed().isEmpty())return {};
+    if(reading)return QDir::cleanPath(base.absoluteFilePath(path));
+    const auto absolute=QFileInfo(path).absoluteFilePath(),relative=base.relativeFilePath(absolute);
+    return relative==".."||relative.startsWith("../")?absolute:relative;
+}
+QVariantMap mapParameters(const Tool& tool,QVariantMap params,const QDir& base,bool reading){
+    for(const auto& f:tool.fields)if(f.file&&params.contains(f.key))params[f.key]=storedPath(base,params[f.key].toString(),reading);
+    if(tool.id=="image-container"){
+        auto images=params.value("images").toList();
+        for(auto& item:images){auto row=item.toMap();row["path"]=storedPath(base,row.value("path").toString(),reading);item=row;}
+        params["images"]=images;
+    }else if(tool.id=="process-container"){
+        auto steps=params.value("steps").toList();
+        for(auto& item:steps){
+            auto row=item.toMap();const auto* step=findTool(row.value("id").toString());
+            if(step&&!step->command.isEmpty())row["values"]=mapParameters(*step,row.value("values").toMap(),base,reading);
+            item=row;
+        }
+        params["steps"]=steps;
+    }
+    return params;
+}
+QVariantList mapPins(QVariantList pins,const QDir& base,bool reading){
+    for(auto& item:pins){auto p=item.toMap();if(auto* t=findTool(p.value("id").toString()))p["params"]=mapParameters(*t,p.value("params").toMap(),base,reading);item=p;}
+    return pins;
+}
+QVariantMap captureWindow(QMdiSubWindow* w,const QDir& base){
+    if(const auto* doc=dynamic_cast<AssetWindow*>(w)){
+        QVariantList revisions;const auto frame=doc->findChild<QSpinBox*>("frameNumber")->value();
+        for(int i=0;i<doc->history.size();++i){const auto& r=doc->history[i];
+            revisions<<QVariantMap{{"path",storedPath(base,r.path,false)},{"title",r.title},{"frame",i==doc->revision?frame:r.frame}};
+        }
+        const auto* picture=static_cast<ImageView*>(doc->findChild<QWidget*>("picture"));
+        return {{"kind","image"},{"original",doc->property("originalName")},{"revisions",revisions},{"revision",doc->revision},
+            {"view",doc->property("pendingView").isValid()?doc->property("pendingView"):picture->viewState()}};
+    }
+    for(const auto* child:w->children())if(const auto* form=dynamic_cast<const FormState*>(child)){
+        const auto* selector=w->findChild<QComboBox*>("input");
+        return {{"kind","process"},{"id",form->id},{"params",mapParameters(*findTool(form->id),form->capture(),base,false)},
+            {"input",storedPath(base,selector?selector->currentText():QString(),false)}};
+    }
+    for(const auto* key:{"rankingReport","segmentPlan","measurementPath"})if(w->property(key).isValid())
+        return {{"kind",key},{"path",storedPath(base,w->property(key).toString(),false)}};
+    return {};
+}
+void placeWindow(QMdiSubWindow* w,const QVariantMap& entry,QSize available){
+    const auto geo=entry.value("rect").toList();
+    if(geo.size()==4){
+        const int width=std::clamp(geo[2].toInt(),1,qMax(1,available.width())),height=std::clamp(geo[3].toInt(),1,qMax(1,available.height()));
+        const int x=std::clamp(geo[0].toInt(),0,qMax(0,available.width()-width)),y=std::clamp(geo[1].toInt(),0,qMax(0,available.height()-height));
+        w->setGeometry(x,y,width,height);
+    }
+    if(entry.value("display")=="minimized")w->showMinimized();
+    else if(entry.value("display")=="maximized")w->showMaximized();
+}
+}
+
+bool Workspace::saveWorkspace(const QString& path,QString& error){
+    const auto base=QFileInfo(path).absoluteDir();QVariantList windows;
+    for(auto* w:area->subWindowList(QMdiArea::StackingOrder)){
+        auto entry=captureWindow(w,base);if(entry.isEmpty())continue;
+        auto rect=w->geometry();if((w->isMinimized()||w->isMaximized())&&w->normalGeometry().isValid())rect=w->normalGeometry();
+        entry["rect"]=QVariantList{rect.x(),rect.y(),rect.width(),rect.height()};
+        entry["display"]=w->isMinimized()?"minimized":w->isMaximized()?"maximized":"normal";
+        entry["active"]=w==area->activeSubWindow();windows<<entry;
+    }
+    const auto bytes=QJsonDocument::fromVariant(QVariantMap{{"format","PlanetProcessing workspace"},{"version",1},{"windows",windows},
+        {"lastAsset",storedPath(base,selectedAsset(),false)},{"pins",mapPins(pinStates(),base,false)}}).toJson(QJsonDocument::Indented);
+    QSaveFile f(path);
+    if(!f.open(QIODevice::WriteOnly)||f.write(bytes)!=bytes.size()||!f.commit()){error=f.errorString();return false;}
+    return true;
+}
+
+bool Workspace::loadWorkspace(const QString& path,QString& message){
+    QFile file(path);if(!file.open(QIODevice::ReadOnly)){message=file.errorString();return false;}
+    QJsonParseError why;const auto data=QJsonDocument::fromJson(file.readAll(),&why).object();
+    if(why.error!=QJsonParseError::NoError||data["format"]!="PlanetProcessing workspace"||data["version"].toInt()!=1||!data["windows"].isArray()){
+        message="工作区格式或版本无效  "+path;return false;
+    }
+    const auto base=QFileInfo(path).absoluteDir();QPointer<QMdiSubWindow> active;
+    int opened=0;QStringList missing;
+    auto resolve=[&](const QVariant& p){return storedPath(base,p.toString(),true);};
+    auto available=[&](const QString& p){if(QFileInfo::exists(p))return true;if(!p.isEmpty()&&!missing.contains(p))missing<<p;return false;};
+    for(const auto& row:data["windows"].toArray()){
+        const auto entry=row.toObject().toVariantMap();const auto kind=entry.value("kind").toString();QMdiSubWindow* w=nullptr;
+        if(kind=="image"){
+            const auto revisions=entry.value("revisions").toList();QVector<AssetWindow::Revision> valid;int current=0;
+            for(int i=0;i<revisions.size();++i){
+                const auto r=revisions[i].toMap();const auto p=resolve(r.value("path"));
+                if(!available(p)||(!isImage(p)&&!accepts(*findTool("extract-frame"),p)))continue;
+                if(i<=entry.value("revision").toInt())current=int(valid.size());
+                valid.push_back({p,r.value("title",QFileInfo(p).fileName()).toString(),std::max(1,r.value("frame",1).toInt())});
+            }
+            if(valid.isEmpty())continue;
+            const auto& rev=valid[current];w=assetWindow(rev.path);
+            if(!w){
+                openAsset(rev.path);auto* doc=dynamic_cast<AssetWindow*>(assetWindow(rev.path));if(!doc)continue;
+                doc->history=valid;doc->revision=current;doc->setWindowTitle(rev.title);doc->setProperty("originalName",entry.value("original"));
+                doc->setProperty("pendingView",entry.value("view"));if(rev.frame!=1)doc->display(rev.path,rev.frame);w=doc;
+            }
+        }else if(kind=="process"){
+            auto params=entry.value("params").toMap();const auto input=resolve(entry.value("input"));
+            const auto* t=restoreTool(entry.value("id").toString(),params,input);if(!t)continue;
+            w=openTool(*t,mapParameters(*t,params,base,true),input);
+            if(auto* selector=w->findChild<QComboBox*>("input"))selector->setCurrentText(input);
+        }else if(kind=="rankingReport"||kind=="segmentPlan"||kind=="measurementPath"){
+            const auto p=resolve(entry.value("path"));if(!available(p))continue;
+            if(kind=="rankingReport")analysisPlot(p);else if(kind=="segmentPlan")segmentTable(p);else showMeasurementTable(p);
+            for(auto* existing:area->subWindowList())if(existing->property(kind.toLatin1().constData())==p){w=existing;break;}
+        }
+        if(!w)continue;
+        placeWindow(w,entry,area->viewport()->size());w->raise();++opened;
+        if(entry.value("active").toBool())active=w;
+    }
+    if(auto* doc=assetWindow(resolve(data["lastAsset"].toString())))lastAsset=doc;
+    if(active)area->setActiveSubWindow(active);updateHistoryActions();
+    importPins(mapPins(data["pins"].toArray().toVariantList(),base,true));
+    message=QString("已打开工作区 · %1 个窗口").arg(opened);
+    if(!missing.isEmpty())message+=QString("\n有 %1 个素材路径无法读取\n").arg(missing.size())+missing.join('\n');
+    return true;
+}

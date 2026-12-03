@@ -1,0 +1,55 @@
+#pragma once
+#include <QImage>
+#include <QWidget>
+#include <QVariantMap>
+#include <functional>
+
+class ImageView : public QWidget {
+public:
+    ImageView();
+    void setFrame(QImage frame,QSize originalSize);
+    void setComparison(QImage original,double fraction);
+    void setInspectionRegion(QRect value);
+    std::function<void(QRect)> regionSelected;
+    bool needsDetail() const;
+    double zoom() const;
+    QRectF imageRect() const;
+    void zoomBy(double factor,QPointF anchor);
+    void actualSize();
+    void fit();
+    QVariantMap viewState() const;
+    void restoreView(const QVariantMap& state);
+    void setLandmarks(QVector<QRect> boxes);
+    std::function<void(QPoint,Qt::MouseButton)> pointPicked;
+    bool fitting() const {return fitToWindow;}
+    std::function<void()> viewChanged;
+protected:
+    void paintEvent(QPaintEvent*) override;
+    void resizeEvent(QResizeEvent*) override;
+    void wheelEvent(QWheelEvent*) override;
+    void mousePressEvent(QMouseEvent*) override;
+    void mouseMoveEvent(QMouseEvent*) override;
+    void mouseReleaseEvent(QMouseEvent*) override;
+    void mouseDoubleClickEvent(QMouseEvent*) override;
+    void keyPressEvent(QKeyEvent*) override;
+    void keyReleaseEvent(QKeyEvent*) override;
+    void focusOutEvent(QFocusEvent*) override;
+private:
+    QImage image,comparison;
+    double split=.5;
+    bool holdOriginal=false;
+    QSize sourceSize;
+    bool fitToWindow=true;
+    double manualZoom=1;
+    QPointF pan,press;
+    QRect region;
+    QPoint regionStart;
+    bool selecting=false;
+    QVector<QRect> landmarks;
+    QPointF pointOrigin;
+    bool pointArmed=false;
+    QPoint sourcePixel(QPointF position) const;
+    void setZoom(double value,QPointF anchor);
+    void constrainPan();
+    void refresh();
+};

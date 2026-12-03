@@ -1,0 +1,17 @@
+add_library(stack_core src/image.cpp src/ser.cpp src/sequence.cpp src/media.cpp src/capture_metadata.cpp src/observation.cpp src/indexed_avi.cpp
+  src/session.cpp src/workflow.cpp src/fits.cpp src/fft.cpp src/registration.cpp src/rigid.cpp
+  src/pipeline.cpp src/speckle.cpp src/fourier.cpp src/io.cpp)
+target_include_directories(stack_core PUBLIC src)
+target_link_libraries(stack_core PUBLIC OpenMP::OpenMP_CXX windowscodecs ole32 vfw32 runtimeobject)
+add_executable(sms_cli src/cli.cpp)
+target_link_libraries(sms_cli PRIVATE stack_core shell32)
+if(BUILD_TESTING)
+  foreach(suite core features resampling precision fourier tracking_cache as4_workflow)
+    add_executable(stack_${suite}_tests tests/${suite}_tests.cpp)
+    target_link_libraries(stack_${suite}_tests PRIVATE stack_core)
+    add_test(NAME stack_${suite} COMMAND stack_${suite}_tests)
+  endforeach()
+  add_executable(stack_grid_test src/grid_probe.cpp)
+  target_link_libraries(stack_grid_test PRIVATE stack_core)
+  add_test(NAME stack_grid COMMAND stack_grid_test)
+endif()

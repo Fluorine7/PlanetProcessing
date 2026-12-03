@@ -1,0 +1,189 @@
+{
+    "format": "PlanetProcessing workspace",
+    "lastAsset": "木星_681帧.tif",
+    "pins": [
+        {
+            "id": "analyze",
+            "label": "帧质量分析",
+            "params": {
+            },
+            "x": 18,
+            "y": 18
+        },
+        {
+            "id": "stack",
+            "label": "多点择优叠加",
+            "params": {
+            },
+            "x": 18,
+            "y": 102
+        },
+        {
+            "id": "wavelet",
+            "label": "小波锐化",
+            "params": {
+            },
+            "x": 18,
+            "y": 186
+        },
+        {
+            "id": "wiener",
+            "label": "Wiener 反卷积",
+            "params": {
+            },
+            "x": 163,
+            "y": 18
+        },
+        {
+            "id": "rgbalign",
+            "label": "RGB 通道对齐",
+            "params": {
+            },
+            "x": 163,
+            "y": 102
+        },
+        {
+            "id": "stretch",
+            "label": "中间调拉伸",
+            "params": {
+            },
+            "x": 163,
+            "y": 186
+        },
+        {
+            "id": "process-container",
+            "label": "木星 · 六层小波与 USM",
+            "params": {
+                "createCopy": true,
+                "steps": [
+                    {
+                        "copy": true,
+                        "id": "wavelet-layers",
+                        "values": {
+                            "layer-1": 65,
+                            "layer-2": 35,
+                            "layer-3": 15
+                        }
+                    },
+                    {
+                        "copy": true,
+                        "id": "unsharp",
+                        "values": {
+                            "amount": 0.3
+                        }
+                    }
+                ]
+            },
+            "x": 980,
+            "y": 20
+        }
+    ],
+    "version": 1,
+    "windows": [
+        {
+            "active": false,
+            "display": "normal",
+            "kind": "image",
+            "original": "木星_170帧.tif",
+            "rect": [
+                12,
+                12,
+                470,
+                390
+            ],
+            "revision": 0,
+            "revisions": [
+                {
+                    "frame": 1,
+                    "path": "木星_170帧.tif",
+                    "title": "木星_170帧.tif"
+                }
+            ],
+            "view": {
+                "fit": true
+            }
+        },
+        {
+            "active": false,
+            "display": "normal",
+            "kind": "image",
+            "original": "木星_681帧.tif",
+            "rect": [
+                490,
+                12,
+                470,
+                390
+            ],
+            "revision": 0,
+            "revisions": [
+                {
+                    "frame": 1,
+                    "path": "木星_681帧.tif",
+                    "title": "木星_681帧.tif"
+                }
+            ],
+            "view": {
+                "fit": true
+            }
+        },
+        {
+            "active": false,
+            "display": "normal",
+            "id": "image-container",
+            "input": "",
+            "kind": "process",
+            "params": {
+                "images": [
+                    {
+                        "label": "木星 · 170 帧叠加",
+                        "path": "木星_170帧.tif"
+                    },
+                    {
+                        "label": "木星 · 681 帧叠加",
+                        "path": "木星_681帧.tif"
+                    }
+                ]
+            },
+            "rect": [
+                12,
+                414,
+                470,
+                330
+            ]
+        },
+        {
+            "active": true,
+            "display": "normal",
+            "id": "process-container",
+            "input": "",
+            "kind": "process",
+            "params": {
+                "createCopy": true,
+                "steps": [
+                    {
+                        "copy": true,
+                        "id": "wavelet-layers",
+                        "values": {
+                            "layer-1": 65,
+                            "layer-2": 35,
+                            "layer-3": 15
+                        }
+                    },
+                    {
+                        "copy": true,
+                        "id": "unsharp",
+                        "values": {
+                            "amount": 0.3
+                        }
+                    }
+                ]
+            },
+            "rect": [
+                490,
+                414,
+                470,
+                330
+            ]
+        }
+    ]
+}
