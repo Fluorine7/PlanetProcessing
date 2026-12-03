@@ -34,7 +34,7 @@ if ($LASTEXITCODE) { throw 'Qt deployment failed.' }
 Copy-Item -LiteralPath "$QtRoot\plugins\platforms\qoffscreen.dll" -Destination "$dist\platforms" -Force
 $redist = Join-Path $env:VCToolsRedistDir 'x64'
 Copy-Item -Path "$redist\Microsoft.VC143.CRT\*.dll","$redist\Microsoft.VC143.OpenMP\vcomp140.dll" -Destination $dist -Force
-Copy-Item -LiteralPath 'README.md','THIRD_PARTY.md' -Destination $dist -Force
+Copy-Item -LiteralPath 'README.md','LICENSE','THIRD_PARTY.md' -Destination $dist -Force
 foreach ($dir in 'licenses','docs') {
     $target = Join-Path $dist $dir
     New-Item -ItemType Directory -Path $target -Force | Out-Null
