@@ -46,7 +46,7 @@ private:
 }
 
 void Workspace::showMeasurementTable(const QString& path){
-    for(auto* w:area->subWindowList())if(w->property("measurementPath")==path){area->setActiveSubWindow(w);return;}
+    for(auto* w:area->subWindowList())if(w->property("measurementPath")==path){revealWindow(w);area->setActiveSubWindow(w);return;}
     QFile file(path);
     if(!file.open(QIODevice::ReadOnly)){note(file.errorString());return;}
     const auto data=QJsonDocument::fromJson(file.readAll()).object();
@@ -121,6 +121,6 @@ void Workspace::showMeasurementTable(const QString& path){
     }
     actions->addStretch();auto* copy=new QPushButton("复制测量表");actions->addWidget(copy);
     connect(copy,&QPushButton::clicked,pane,[rows]{QApplication::clipboard()->setText(rows.join('\n'));});
-    auto* w=area->addSubWindow(pane);w->setAttribute(Qt::WA_DeleteOnClose);w->setProperty("measurementPath",path);
+    auto* w=addWorkspaceWindow(pane);w->setAttribute(Qt::WA_DeleteOnClose);w->setProperty("measurementPath",path);
     w->setWindowTitle(title+" · "+QFileInfo(path).completeBaseName());w->resize(610,profile?450:275);w->show();
 }

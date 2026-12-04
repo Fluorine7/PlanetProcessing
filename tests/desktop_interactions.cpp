@@ -53,6 +53,43 @@ static QMdiSubWindow* asset(Workspace& host,const QString& path) {
     return nullptr;
 }
 
+static void clickTitleBar(QMdiSubWindow* window,QStyle::SubControl control,bool doubleClick=false) {
+    QStyleOptionTitleBar title;
+    title.initFrom(window);
+    title.titleBarFlags=window->windowFlags();
+    title.titleBarState=window->windowState();
+    title.subControls=QStyle::SC_All;
+    title.rect=QRect(0,0,window->width(),window->contentsMargins().top());
+    const auto target=window->style()->subControlRect(QStyle::CC_TitleBar,&title,control,window);
+    require(target.isValid(),"subwindow title-bar control is missing");
+    const QPoint pos=target.center();
+    QMouseEvent hover(QEvent::MouseMove,pos,window->mapToGlobal(pos),Qt::NoButton,Qt::NoButton,Qt::NoModifier);
+    QApplication::sendEvent(window,&hover);
+    auto send=[&](QEvent::Type type,Qt::MouseButtons buttons) {
+        QMouseEvent event(type,pos,window->mapToGlobal(pos),Qt::LeftButton,buttons,Qt::NoModifier);
+        QApplication::sendEvent(window,&event);
+    };
+    send(doubleClick?QEvent::MouseButtonDblClick:QEvent::MouseButtonPress,Qt::LeftButton);
+    send(QEvent::MouseButtonRelease,Qt::NoButton);
+    QApplication::processEvents();
+}
+
+static void checkInPlaceCollapse(QMdiSubWindow* window) {
+    const auto before=window->geometry();
+    clickTitleBar(window,QStyle::SC_TitleBarShadeButton);
+    require(window->isShaded() && window->pos()==before.topLeft() && window->height()<before.height() &&
+        !window->widget()->isVisible(),"subwindow did not fold in its original position");
+    clickTitleBar(window,QStyle::SC_TitleBarLabel,true);
+    // A recording can have a larger minimum width once its controls are laid out.
+    if (window->isShaded() || window->pos()!=before.topLeft() || window->width()<before.width() ||
+        window->height()<before.height() || !window->widget()->isVisible()) {
+        const auto actual=window->geometry();
+        throw std::runtime_error(QString("Double-click restore: folded %1, body %2, expected %3/%4 %5x%6, actual %7/%8 %9x%10")
+            .arg(window->isShaded()).arg(window->widget()->isVisible()).arg(before.x()).arg(before.y()).arg(before.width()).arg(before.height())
+            .arg(actual.x()).arg(actual.y()).arg(actual.width()).arg(actual.height()).toStdString());
+    }
+}
+
 static bool dropAt(const QMimeData* request,QWidget* picture) {
     QPoint position=picture->rect().center();
     QDragEnterEvent enter(position,Qt::CopyAction,request,Qt::LeftButton,Qt::NoModifier);
@@ -486,6 +523,8 @@ static void checkFramewiseSequence(Workspace& host,const QDir& dir){
     for(int frame=0;frame<4;++frame)data<<quint64(first+frame*1000000);
     raw.close();
     host.show();host.openAsset(source);auto* recording=asset(host,source);
+    until([&]{return recording&&recording->property("loaded").toBool();});
+    checkInPlaceCollapse(recording);
     auto* crop=host.openTool(*findTool("crop"),{{"crop-width",42},{"crop-height",34},{"createCopy",false}},source);
     require(crop->findChild<AssetInput*>("input")->path()==source,"video not selectable in common image tools");
     auto* toggled=crop->findChild<QPushButton*>("previewButton");toggled->click();
@@ -901,6 +940,44 @@ int main(int argc,char** argv) {
             size({56, 40});
             require(preview->property("source") == otherRed && previewColor().red() > previewColor().green(),
                 "changing the explicitly selected R did not update the joint LRGB preview");
+
+            auto restoreFromMenu = [&] {
+                QMenu* switcher = nullptr;
+                for (auto* menu : host.findChildren<QMenu*>()) {
+                    if (menu->title() == "切换到已打开窗口") switcher = menu;
+                }
+                require(switcher && QMetaObject::invokeMethod(switcher, "aboutToShow"), "could not open window switcher");
+                for (auto* entry : switcher->actions()) {
+                    if (entry->text() == preview->windowTitle()) {
+                        entry->trigger();
+                        return;
+                    }
+                }
+                throw std::runtime_error("preview is missing from window switcher");
+            };
+            preview->showMinimized();
+            require(preview->isMinimized() && !preview->widget()->isVisible(), "preview did not minimize");
+            restoreFromMenu();
+            QApplication::processEvents();
+            if (preview->isMinimized() || !preview->widget()->isVisible() || previewColor().red() <= previewColor().green()) {
+                const auto sample = previewColor();
+                throw std::runtime_error(QString("Window switcher did not restore the rendered image (minimized=%1, body visible=%2, loaded=%3, RGB=%4/%5/%6)")
+                    .arg(preview->isMinimized()).arg(preview->widget()->isVisible()).arg(preview->property("loaded").toBool())
+                    .arg(sample.red()).arg(sample.green()).arg(sample.blue()).toStdString());
+            }
+
+            redInput->setPath(red, true);
+            require(!preview->property("loaded").toBool(), "expected a pending preview update");
+            host.hide();
+            require(!preview->isVisible(), "preview should be hidden with the workbench");
+            size({56, 40});
+            host.show();
+            restoreFromMenu();
+            require(preview->widget()->isVisible() && previewColor().red() < previewColor().green(),
+                "restored window lost the frame rendered while hidden");
+            checkInPlaceCollapse(preview);
+            checkInPlaceCollapse(assembly);
+            checkInPlaceCollapse(asset(host,red));
             return 0;
         }
         if(app.arguments().value(1)=="--follow-image"){
@@ -1151,12 +1228,18 @@ int main(int argc,char** argv) {
             host.openTool(*findTool("image-container"),{{"images",QVariantList{QVariantMap{{"path",b},{"label","比较图"}}}},
                 {"results",QVariantList{QVariantMap{{"path",processed},{"label","已有结果"}}}},{"showResults",true}});
             host.pin(*findTool("process-container"),{{"steps",steps}},"月面流程",{30,115});
+            const QRect originalBGeometry(80,85,560,330);
+            originalB->setGeometry(originalBGeometry);
+            originalB->showShaded();
+            host.findChild<QMdiArea*>()->setActiveSubWindow(originalA);
             const auto path=dir.filePath("观测.ppworkspace");QString msg;require(host.saveWorkspace(path,msg),"save workspace");
             QFile saved(path);require(saved.open(QIODevice::ReadOnly),"read stored workspace");
             auto bytes=saved.readAll();require(!bytes.contains(a.toUtf8())&&bytes.contains("A.png"),"project-local path was not relative");
             Workspace restored(dir.filePath("second.ini"));restored.resultsDir=dir.filePath("restored-jobs");restored.setAttribute(Qt::WA_DontShowOnScreen);restored.show();
             require(restored.loadWorkspace(path,msg),"could not load workspace");auto* restoredImage=asset(restored,processed);
             require(restoredImage&&restored.assets().size()==2,"missing documents");
+            auto* foldedImage=asset(restored,b);
+            require(foldedImage&&foldedImage->isShaded()&&foldedImage->pos()==originalBGeometry.topLeft(),"folded image position did not round-trip");
             until([&]{return restoredImage->property("loaded").toBool();});
             auto* restoredView=static_cast<ImageView*>(restoredImage->findChild<QWidget*>("picture"));
             require(restoredView->viewState()["zoom"]==before["zoom"]&&restoredImage->geometry().size()==QSize(420,315),"view geometry/zoom");
@@ -1179,6 +1262,9 @@ int main(int argc,char** argv) {
             require(std::count_if(buttons.cbegin(),buttons.cend(),[](auto* b){return b->text()=="月面流程";})==1,"custom desktop icon not restored");
             QFile invalid(dir.filePath("bad.ppworkspace"));require(invalid.open(QIODevice::WriteOnly),"invalid fixture");invalid.write("{}");invalid.close();
             const auto n=desk->subWindowList().size();require(!restored.loadWorkspace(invalid.fileName(),msg)&&desk->subWindowList().size()==n,"invalid workspace modified desktop");
+            restored.openAsset(b);
+            require(!foldedImage->isShaded()&&foldedImage->geometry()==originalBGeometry&&foldedImage->widget()->isVisible(),
+                "reopening a folded image lost its saved expanded size or content");
             return 0;
         }
         if(app.arguments().contains("--ordered-list")){

@@ -42,6 +42,9 @@ signals:
     void assetSelectionChanged(const QStringList& openPaths,const QString& current);
 private:
     QMdiArea* area;
+    QMdiSubWindow* addWorkspaceWindow(QWidget*,Qt::WindowFlags extraFlags={});
+    QMdiSubWindow* openSubWindow(QWidget*,const QString& title,QSize size);
+    static void revealWindow(QMdiSubWindow*);
     QTreeWidget* library;
     QPlainTextEdit* log;
     QSettings settings;

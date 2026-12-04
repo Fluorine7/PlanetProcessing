@@ -117,7 +117,7 @@ private:
 void Workspace::editSamplePoints(const QString& source,int size,FileParameter* destination,bool background,ParameterControl* edgePoints){
     auto* editor=new SampleEditor(resultsDir,destination,size,background,edgePoints);editor->source=source;editor->setObjectName(background?"backgroundSampleEditor":"pointEditor");
     editor->frame=frameForPreview(source);
-    auto* w=area->addSubWindow(editor);w->setAttribute(Qt::WA_DeleteOnClose);w->setWindowTitle(background?"背景取样":"手工对齐点");w->resize(420,345);w->show();
+    auto* w=addWorkspaceWindow(editor);w->setAttribute(Qt::WA_DeleteOnClose);w->setWindowTitle(background?"背景取样":"手工对齐点");w->resize(420,345);w->show();
     connect(destination,&QObject::destroyed,w,&QWidget::close);
     editor->showImage=[this,editor](const QString& p,int frame){showPreview(p,nullptr,{},editor,false,frame);editor->preview=preview;};
     editor->showCurrent();

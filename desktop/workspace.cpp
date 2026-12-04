@@ -91,6 +91,28 @@ public:
     std::function<void(QString)> open;
     Desk() { setAcceptDrops(true); setBackground(QColor("#18212d")); }
 protected:
+    bool eventFilter(QObject* watched,QEvent* event) override {
+        if (event->type() != QEvent::WindowStateChange) return QMdiArea::eventFilter(watched,event);
+        auto* window = qobject_cast<QMdiSubWindow*>(watched);
+        if (!window) return QMdiArea::eventFilter(watched,event);
+
+        const auto previous = static_cast<QWindowStateChangeEvent*>(event)->oldState();
+        const auto current = window->windowState();
+        const auto compactOrMaximized = Qt::WindowMinimized | Qt::WindowMaximized;
+        // Shading changes the state before shrinking the frame.
+        if (!(previous & compactOrMaximized) && (current & compactOrMaximized)) {
+            window->setProperty("expandedGeometry",window->geometry());
+        }
+        if (previous.testFlag(Qt::WindowMinimized) && !current.testFlag(Qt::WindowMinimized)) {
+            // Qt can leave the embedded pane hidden after restoring the frame.
+            QTimer::singleShot(0,window,[window]{
+                if (window->isVisible() && !window->isMinimized() && !window->isShaded() && window->widget()) {
+                    window->widget()->show();
+                }
+            });
+        }
+        return QMdiArea::eventFilter(watched,event);
+    }
     void checkDrag(QDragMoveEvent* e) {
         if(!e->mimeData()->hasFormat(assetDragMime)&&(e->mimeData()->hasFormat(mimePin)||e->mimeData()->hasUrls()))
             e->acceptProposedAction();else e->ignore();
@@ -234,8 +256,18 @@ protected:
         }
     }
 };
-static QMdiSubWindow* sub(QMdiArea* area,QWidget* view,const QString& title,QSize size) {
-    auto* window=area->addSubWindow(view);
+QMdiSubWindow* Workspace::addWorkspaceWindow(QWidget* view,Qt::WindowFlags extraFlags) {
+    const auto controls = Qt::SubWindow | Qt::CustomizeWindowHint | Qt::WindowTitleHint | Qt::WindowSystemMenuHint |
+        Qt::WindowShadeButtonHint | Qt::WindowMaximizeButtonHint | Qt::WindowCloseButtonHint;
+    return area->addSubWindow(view, controls | extraFlags);
+}
+void Workspace::revealWindow(QMdiSubWindow* window) {
+    if (window->isMinimized() || window->isShaded()) window->showNormal();
+    else window->show();
+    if (window->widget() && window->widget()->isHidden()) window->widget()->show();
+}
+QMdiSubWindow* Workspace::openSubWindow(QWidget* view,const QString& title,QSize size) {
+    auto* window=addWorkspaceWindow(view);
     window->setAttribute(Qt::WA_DeleteOnClose);
     window->setWindowTitle(title);window->resize(size);window->show();return window;
 }
@@ -319,7 +351,7 @@ Workspace::Workspace(const QString& settingsPath) : settings(settingsPath,QSetti
         for(auto* w:area->subWindowList(QMdiArea::ActivationHistoryOrder)){
             if(!w->isVisible())continue;
             auto* entry=switcher->addAction(w->windowTitle());entry->setCheckable(true);entry->setChecked(w==area->activeSubWindow());
-            connect(entry,&QAction::triggered,w,[this,w]{if(w->isMinimized())w->showNormal();area->setActiveSubWindow(w);w->raise();});
+            connect(entry,&QAction::triggered,w,[this,w]{revealWindow(w);area->setActiveSubWindow(w);w->raise();});
         }
     });
     auto* help=menuBar()->addMenu("帮助");
@@ -466,11 +498,11 @@ void Workspace::showPreview(const QString& path,const Tool* tool,const QVariantM
                 for(auto i=values.begin();i!=values.end();++i)owner->findChild<QDoubleSpinBox*>("value_"+i.key())->setValue(i.value().toDouble());
             }else openTool(*findTool("crop"),values,path);
         };
-        area->addSubWindow(preview,Qt::SubWindow|Qt::WindowStaysOnTopHint);
+        addWorkspaceWindow(preview,Qt::WindowStaysOnTopHint);
         preview->move(qMax(0,area->viewport()->width()-preview->width()-12),12);
     }
     if(!debounce){
-        if(preview->isMinimized())preview->showNormal();else preview->show();
+        revealWindow(preview);
         preview->raise();
     }
     if(recipe.isEmpty())preview->request(path,tool,params,source,debounce,sequenceFrame);
@@ -625,7 +657,7 @@ void Workspace::openAsset(const QString& path){
         analysisPlot(path);return;
     }
     const QString source=QFileInfo(path).absoluteFilePath();
-    for(auto* child:area->subWindowList())if(child->property("asset")==source){area->setActiveSubWindow(child);return;}
+    for(auto* child:area->subWindowList())if(child->property("asset")==source){revealWindow(child);area->setActiveSubWindow(child);return;}
     auto* pane=new QWidget;auto* box=new QVBoxLayout(pane);box->setContentsMargins(4,4,4,4);
     pane->setProperty("documentPreview",true);
     auto* picture=new Picture;box->addWidget(picture,1);pane->setFocusProxy(picture);
@@ -679,7 +711,7 @@ void Workspace::openAsset(const QString& path){
     info->path=[window]{return window->property("asset").toString();};
     info->setObjectName("assetLabel");
     info->setToolTip("拖入兼容的素材参数或图像容器");
-    window->setAttribute(Qt::WA_DeleteOnClose);window->setWidget(pane);area->addSubWindow(window);
+    window->setAttribute(Qt::WA_DeleteOnClose);window->setWidget(pane);addWorkspaceWindow(window);
     if(auto* menu=window->systemMenu()){
         auto* rename=new QAction("重命名素材…",menu);rename->setObjectName("renameAssetMenu");
         connect(rename,&QAction::triggered,window,[window]{window->renameRequested();});
@@ -1187,7 +1219,7 @@ QMdiSubWindow* Workspace::openTool(const Tool& tool,const QVariantMap& preset,co
             refreshJointPreview();
         }
     });
-    auto* window=sub(area,pane,tool.name,qualityReview?QSize(635,490):
+    auto* window=openSubWindow(pane,tool.name,qualityReview?QSize(635,490):
         QSize(tool.fields.size()>7?540:480,qBound(276,234+int(tool.fields.size())*36,600)));
     auto loadRanking=[=](const QString& path){
         window->setProperty("loaded",false);window->setProperty("rankingReport",QFileInfo(path).absoluteFilePath());
@@ -1427,7 +1459,7 @@ void Workspace::addResult(const Tool& tool,const QString& output,const QByteArra
         auto* pane=new QWidget;auto* box=new QVBoxLayout(pane);auto* label=new QLabel(path);label->setTextFormat(Qt::PlainText);label->setWordWrap(true);
         label->setTextInteractionFlags(Qt::TextSelectableByMouse);box->addWidget(label);
         auto* go=new QPushButton("打开输出目录");box->addWidget(go);connect(go,&QPushButton::clicked,pane,[path]{QDesktopServices::openUrl(QUrl::fromLocalFile(path));});
-        sub(area,pane,tool.name+" · 结果",{400,145});
+        openSubWindow(pane,tool.name+" · 结果",{400,145});
     }
 }
 void Workspace::exportImage(){

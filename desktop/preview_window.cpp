@@ -11,9 +11,9 @@ PreviewWindow::PreviewWindow(){
     setObjectName("sharedPreview");
     auto* pane=new QWidget;auto* layout=new QVBoxLayout(pane);layout->setContentsMargins(5,5,5,5);
     pages=new QStackedWidget;view=new ImageView;view->setObjectName("previewPicture");
-    message=new QLabel;message->setAlignment(Qt::AlignCenter);message->setTextFormat(Qt::PlainText);message->setWordWrap(true);
+    message=new QLabel("等待预览…");message->setAlignment(Qt::AlignCenter);message->setTextFormat(Qt::PlainText);message->setWordWrap(true);
     message->setObjectName("previewMessage");
-    pages->addWidget(view);pages->addWidget(message);layout->addWidget(pages,1);
+    pages->addWidget(view);pages->addWidget(message);pages->setCurrentWidget(message);layout->addWidget(pages,1);
     caption=new QLabel;caption->setTextFormat(Qt::PlainText);caption->setWordWrap(true);layout->addWidget(caption);
     outputControls=new QWidget;auto* outputRow=new QHBoxLayout(outputControls);outputRow->setContentsMargins(0,0,0,0);
     outputRow->addWidget(new QLabel("预览结果"));previewOutputs=new QComboBox;previewOutputs->setObjectName("previewOutputs");
@@ -85,13 +85,18 @@ PreviewWindow::PreviewWindow(){
     connect(&process,&QProcess::started,this,[this]{if(running!=requested)process.kill();});
     connect(&process,&QProcess::errorOccurred,this,[this](QProcess::ProcessError error){
         if(error!=QProcess::FailedToStart)return;
-        if(running==requested)message->setText("无法启动预览："+process.errorString());
+        if (running==requested) {
+            message->setText("无法启动预览："+process.errorString());
+            pages->setCurrentWidget(message);
+        }
         startPending();
     });
     connect(&process,&QProcess::finished,this,[this](int code,QProcess::ExitStatus status){
         auto errors=QString::fromUtf8(process.readAllStandardError()).trimmed();
         const auto metadata=QJsonDocument::fromJson(process.readAllStandardOutput()).object();
-        if(running==requested && isVisible()){
+        // A valid render still belongs to this preview when the workspace is hidden.
+        // Closing the preview or replacing its input invalidates the request number.
+        if(running==requested){
             QImage raster;
             if(!code && status==QProcess::NormalExit)raster.load(directory.filePath("frame.bmp"));
             if(raster.isNull()){message->setText("预览失败："+(errors.isEmpty()?QString("无法读取图像"):errors));pages->setCurrentWidget(message);}

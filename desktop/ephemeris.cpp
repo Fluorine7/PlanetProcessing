@@ -99,7 +99,7 @@ QMdiSubWindow* Workspace::openEphemeris(const QVariantMap& preset,bool timeline)
     auto* stop=new QPushButton("停止");stop->setObjectName("wjStop");stop->setEnabled(false);
     row->addWidget(stop);
     auto* run=new QPushButton;run->setObjectName("wjRun");row->addWidget(run);
-    auto* w=area->addSubWindow(pane);w->setAttribute(Qt::WA_DeleteOnClose);w->setWindowTitle(ephemerisTool().name);
+    auto* w=addWorkspaceWindow(pane);w->setAttribute(Qt::WA_DeleteOnClose);w->setWindowTitle(ephemerisTool().name);
     auto updateMode=[=](int index){
         const bool multiple=index==1;
         form->setRowVisible(count,multiple);form->setRowVisible(seconds,multiple);

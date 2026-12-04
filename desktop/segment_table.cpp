@@ -36,7 +36,7 @@ public:
 }
 void Workspace::segmentTable(const QString& path){
     const QString absolute=QFileInfo(path).absoluteFilePath();
-    for(auto* doc:area->subWindowList())if(doc->property("segmentPlan")==absolute){area->setActiveSubWindow(doc);return;}
+    for(auto* doc:area->subWindowList())if(doc->property("segmentPlan")==absolute){revealWindow(doc);area->setActiveSubWindow(doc);return;}
     auto* pane=new QWidget;auto* layout=new QVBoxLayout(pane);
     auto* summary=new QLabel("正在读取分段表…");summary->setTextFormat(Qt::PlainText);summary->setWordWrap(true);layout->addWidget(summary);
     auto* table=new QTableView;table->setObjectName("segmentTable");table->setAlternatingRowColors(true);
@@ -57,7 +57,7 @@ void Workspace::segmentTable(const QString& path){
     connect(stop,&QPushButton::clicked,runner,&ContainerRun::cancel);
     connect(folder,&QPushButton::clicked,pane,[folder]{QDesktopServices::openUrl(QUrl::fromLocalFile(folder->property("path").toString()));});
     for(auto* button:{previewButton,ephemerisButton,rotationButton,exportButton})button->setEnabled(false);
-    auto* doc=area->addSubWindow(pane);doc->setAttribute(Qt::WA_DeleteOnClose);doc->setProperty("segmentPlan",absolute);
+    auto* doc=addWorkspaceWindow(pane);doc->setAttribute(Qt::WA_DeleteOnClose);doc->setProperty("segmentPlan",absolute);
     doc->setWindowTitle("录像分段表");doc->resize(770,350);doc->show();
     auto* watcher=new QFutureWatcher<std::shared_ptr<SegmentPlan>>(pane);
     connect(watcher,&QFutureWatcherBase::finished,pane,[=,this]{

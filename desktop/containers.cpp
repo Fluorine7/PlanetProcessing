@@ -459,7 +459,7 @@ QMdiSubWindow* Workspace::openContainer(const Tool& tool,const QVariantMap& pres
         if(auto* doc=assetWindow(target))area->setActiveSubWindow(doc);
         pane=new ProgramContainer(*this,tool,preset);
     }
-    pane->setObjectName(tool.id);auto* w=area->addSubWindow(pane);w->setAttribute(Qt::WA_DeleteOnClose);
+    pane->setObjectName(tool.id);auto* w=addWorkspaceWindow(pane);w->setAttribute(Qt::WA_DeleteOnClose);
     new FormState(w,tool.id,[pane]{return pane->currentPreset();});
     w->setWindowTitle(tool.name);w->resize(485,370);w->show();return w;
 }

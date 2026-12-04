@@ -11,7 +11,7 @@ void Workspace::locateByUtc(QMdiSubWindow* document){
     mode->addItem("最接近的帧","nearest");mode->addItem("该时刻或之前","before");mode->addItem("该时刻或之后","after");form->addRow("查找方式",mode);
     auto* status=new QLabel(QFileInfo(path).fileName());status->setTextFormat(Qt::PlainText);status->setWordWrap(true);status->setTextInteractionFlags(Qt::TextSelectableByMouse);layout->addWidget(status);
     auto* search=new QPushButton("跳到匹配帧");search->setObjectName("lookupRun");layout->addWidget(search);
-    auto* w=area->addSubWindow(pane);w->setAttribute(Qt::WA_DeleteOnClose);w->setProperty("utcLookupSource",path);
+    auto* w=addWorkspaceWindow(pane);w->setAttribute(Qt::WA_DeleteOnClose);w->setProperty("utcLookupSource",path);
     w->setWindowTitle("按拍摄 UTC 跳帧");w->resize(425,185);w->show();
     auto* process=new QProcess(pane);connect(document,&QObject::destroyed,w,&QWidget::close);
     auto enable=[=](bool on){input->setEnabled(on);mode->setEnabled(on);search->setEnabled(on);};

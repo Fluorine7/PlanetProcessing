@@ -70,7 +70,7 @@ void placeWindow(QMdiSubWindow* w,const QVariantMap& entry,QSize available){
         const int x=std::clamp(geo[0].toInt(),0,qMax(0,available.width()-width)),y=std::clamp(geo[1].toInt(),0,qMax(0,available.height()-height));
         w->setGeometry(x,y,width,height);
     }
-    if(entry.value("display")=="minimized")w->showMinimized();
+    if(entry.value("display")=="minimized")w->showShaded();
     else if(entry.value("display")=="maximized")w->showMaximized();
 }
 }
@@ -79,9 +79,15 @@ bool Workspace::saveWorkspace(const QString& path,QString& error){
     const auto base=QFileInfo(path).absoluteDir();QVariantList windows;
     for(auto* w:area->subWindowList(QMdiArea::StackingOrder)){
         auto entry=captureWindow(w,base);if(entry.isEmpty())continue;
-        auto rect=w->geometry();if((w->isMinimized()||w->isMaximized())&&w->normalGeometry().isValid())rect=w->normalGeometry();
+        auto rect=w->geometry();
+        if (w->isMinimized() || w->isShaded() || w->isMaximized()) {
+            const auto expanded = w->property("expandedGeometry").toRect();
+            if (expanded.isValid()) rect = expanded;
+            else if (w->normalGeometry().isValid()) rect = w->normalGeometry();
+            if (w->isShaded()) rect.moveTopLeft(w->pos());
+        }
         entry["rect"]=QVariantList{rect.x(),rect.y(),rect.width(),rect.height()};
-        entry["display"]=w->isMinimized()?"minimized":w->isMaximized()?"maximized":"normal";
+        entry["display"]=w->isMinimized()||w->isShaded()?"minimized":w->isMaximized()?"maximized":"normal";
         entry["active"]=w==area->activeSubWindow();windows<<entry;
     }
     const auto bytes=QJsonDocument::fromVariant(QVariantMap{{"format","PlanetProcessing workspace"},{"version",1},{"windows",windows},
