@@ -881,6 +881,7 @@ std::vector<StackResult> Pipeline::run(const Analysis* existing){
             if(custom!=name)sharpened=std::move(custom);
         }
         auto r=stack(a,count);
+        r.requestedPercent=percent;
         fs::create_directories(folder);
         auto saveImages=[&](const std::wstring& stem,const Image& image){
             if(opt.outputTiff)writeTiff(folder/(stem+L".tif"),image,opt.tiffCompression);

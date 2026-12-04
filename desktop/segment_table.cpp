@@ -50,12 +50,15 @@ void Workspace::segmentTable(const QString& path){
     auto* rotationButton=new QPushButton("当前段自转叠加…");rotationButton->setObjectName("segmentRotation");actions->addWidget(rotationButton);
     auto* delivery=new QHBoxLayout;layout->addLayout(delivery);delivery->addStretch();
     auto* folder=new QPushButton("打开输出目录");folder->hide();delivery->addWidget(folder);
+    auto* intoContainer=new QPushButton("加入图像容器");intoContainer->setObjectName("segmentTableToContainer");
+    intoContainer->hide();delivery->addWidget(intoContainer);
     auto* copy=new QCheckBox("生成副本");copy->setChecked(true);delivery->addWidget(copy);
     auto* stop=new QPushButton("停止");stop->setEnabled(false);delivery->addWidget(stop);
     auto* exportButton=new QPushButton("导出所选片段");exportButton->setObjectName("segmentExport");delivery->addWidget(exportButton);
     auto* runner=new ContainerRun(pane);
     connect(stop,&QPushButton::clicked,runner,&ContainerRun::cancel);
     connect(folder,&QPushButton::clicked,pane,[folder]{QDesktopServices::openUrl(QUrl::fromLocalFile(folder->property("path").toString()));});
+    connect(intoContainer,&QPushButton::clicked,pane,[this,intoContainer]{openSegmentContainer(intoContainer->property("paths").toStringList());});
     for(auto* button:{previewButton,ephemerisButton,rotationButton,exportButton})button->setEnabled(false);
     auto* doc=addWorkspaceWindow(pane);doc->setAttribute(Qt::WA_DeleteOnClose);doc->setProperty("segmentPlan",absolute);
     doc->setWindowTitle("录像分段表");doc->resize(770,350);doc->show();
@@ -112,6 +115,8 @@ void Workspace::segmentTable(const QString& path){
         runner->publish=[=,this](const JobTarget& target,const Tool& tool,const QString& output,const QByteArray& reply,bool makeCopy){
             addResult(tool,output,reply,target.window,target.path,makeCopy);
             folder->setProperty("path",output);folder->show();
+            const auto files=exportedSegments(output,reply);
+            intoContainer->setProperty("paths",files);intoContainer->setVisible(!files.isEmpty());
         };
         runner->finished=[=,this](int,int errors,bool stopped){
             stop->setEnabled(false);refreshActions();
@@ -119,7 +124,7 @@ void Workspace::segmentTable(const QString& path){
             doc->setProperty("completed",!errors&&!stopped);
         };
         connect(exportButton,&QPushButton::clicked,pane,[=,this]{
-            doc->setProperty("completed",false);stop->setEnabled(true);folder->hide();
+            doc->setProperty("completed",false);stop->setEnabled(true);folder->hide();intoContainer->hide();
             runner->start({{plan->source,assetWindow(plan->source)}},{{findTool("segment-export"),parameters()}},copy->isChecked(),resultsDir);
             refreshActions();
         });

@@ -55,7 +55,7 @@ private:
     std::unique_ptr<ContainerRun> jobRunner;
     std::unique_ptr<PreviewPlayback> playback;
     QVector<ProcessStep> jobSteps;
-    QString jobCaption;
+    QString jobCaption,jobSampling;
     bool jobPublished=false;
     QProcess process;
     QTimer delay;

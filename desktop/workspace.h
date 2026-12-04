@@ -79,7 +79,10 @@ private:
     void addResult(const Tool&,const QString& output,const QByteArray& data,
                    QMdiSubWindow* target,const QString& input,bool copy,bool openAnalysis=true);
     void analysisPlot(const QString& path);
+    void showStackResults(const QStringList& paths);
+    void compareStackResults(const QString& left,const QString& right);
     void segmentTable(const QString& path);
+    void openSegmentContainer(const QStringList& files);
     void showMeasurementTable(const QString& path);
     void locateByUtc(QMdiSubWindow* document);
     void editSamplePoints(const QString& source,int size,FileParameter* destination,bool background,

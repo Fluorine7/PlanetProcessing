@@ -4,7 +4,15 @@ StackScriptPanel::StackScriptPanel(QWidget* parent):QWidget(parent){
     auto* layout=new QVBoxLayout(this);layout->setContentsMargins(0,0,0,0);
     auto* row=new QHBoxLayout;layout->addLayout(row);
     auto* presets=new QToolButton;presets->setText("载入预设");presets->setPopupMode(QToolButton::InstantPopup);
-    auto* menu=new QMenu(presets);presets->setMenu(menu);row->addWidget(presets);row->addStretch();
+    auto* menu=new QMenu(presets);presets->setMenu(menu);
+    auto* quick=new QPushButton("快速彩色叠加");quick->setObjectName("quickColorStack");
+    quick->setToolTip("用原始 Bayer／彩色录像直接叠加，无需拆 LRGB。按对齐点保留 20%，输出浮点 FITS。");
+    row->addWidget(quick);row->addWidget(presets);row->addStretch();
+    connect(quick,&QPushButton::clicked,this,[this]{
+        loadPreset({{"target","planet"},{"selection","对齐点局部择优"},{"percent",20},{"ap-size",48},{"scale","1"},
+                    {"stack-output","浮点 FITS（含可用 UTC）"},{"top",0},{"aps",QString()},{"ranking",QString()},
+                    {"edge-aps","启用"},{"expand","关闭"},{"quality","gradient"},{"noise",4},{"preview-range","自动抽样"}});
+    });
     analyze=new QPushButton("仅分析帧质量");analyze->setObjectName("scriptAnalyze");row->addWidget(analyze);
     auto preset=[this,menu](QString title,QString target,QString selection,int percent,int ap,QString scale){
         menu->addAction(title,this,[=,this]{
@@ -23,7 +31,7 @@ StackScriptPanel::StackScriptPanel(QWidget* parent):QWidget(parent){
     source=tab("素材与帧范围");quality=tab("帧质量与择优");stack=tab("对齐与叠加");
 }
 QFormLayout* StackScriptPanel::section(const QString& key) const{
-    if(QStringList{"target","first","last","step"}.contains(key))return source;
+    if(QStringList{"target","first","last","step","preview-range"}.contains(key))return source;
     if(QStringList{"selection","quality","noise","ranking","percent","top"}.contains(key))return quality;
     return stack;
 }

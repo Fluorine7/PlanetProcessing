@@ -10,6 +10,8 @@
 #include "quality_review.h"
 #include "quality_ranking.h"
 #include "parameter_control.h"
+#include "core.h"
+#include "observation.h"
 #include <QtWidgets>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -802,6 +804,7 @@ void Workspace::openAsset(const QString& path){
             window->setProperty("previewScale",qMin(double(frame.width())/sourceSize.width(),double(frame.height())/sourceSize.height()));
         }
         window->setProperty("loaded",currentFrame);
+        window->setProperty("rasterSize",sourceSize);
         window->setProperty("channels",meta["channels"].toInt());
         window->setProperty("sourceChannels",meta["source_channels"].toInt(meta["channels"].toInt()));
         slider->setRange(1,count);frameNumber->setRange(1,count);
@@ -995,6 +998,35 @@ QMdiSubWindow* Workspace::openTool(const Tool& tool,const QVariantMap& preset,co
             const auto setter=setters.constFind(it.key());if(setter!=setters.cend())setter.value()(it.value());
         }
     };
+    if(auto* outputFormat=fieldControls.value("stack-output")){
+        auto* useUtc=new QPushButton(pane);
+        useUtc->setObjectName("stackUtcHint");
+        useUtc->setToolTip("使用浮点 FITS 保留有效的拍摄中点，方便随后自转校正。没有 UTC 的素材不会被补写时间。");
+        form->addRow("",useUtc);
+        auto timed=std::make_shared<bool>(false);
+        auto updateHint=[=]{
+            const bool fits=outputFormat->value()=="浮点 FITS（含可用 UTC）";
+            form->setRowVisible(useUtc,*timed);
+            useUtc->setText(fits?"检测到 UTC · FITS 将保存拍摄中点":"检测到 UTC · 改用 FITS 保留拍摄中点");
+            useUtc->setEnabled(!fits);
+        };
+        auto inspectTime=[=](const QString& path){
+            *timed=false;
+            const auto info=QFileInfo(path);const auto suffix=info.suffix().toLower();
+            if(isSequence(path)&&(suffix=="ser"||suffix=="smslist"||info.isDir()))try{
+                const sms::SerReader reader(path.toStdWString(),nullptr,sms::SequenceMetadata::Preview);
+                if(reader.info.frames){
+                    if(reader.info.hasTimestamps)*timed=reader.timestamp(reader.info.frames/2)>0;
+                    else *timed=sms::readObservation(reader.imagePath(0)).ticks>0;
+                }
+            }catch(const std::exception&){}
+            updateHint();
+        };
+        connect(input,&AssetInput::pathChanged,pane,inspectTime);
+        connect(outputFormat,&ParameterControl::valueChanged,pane,updateHint);
+        connect(useUtc,&QPushButton::clicked,pane,[=]{outputFormat->setValue("浮点 FITS（含可用 UTC）");});
+        inspectTime(input->path());
+    }
     if(scriptPanel){
         scriptPanel->loadPreset=setParameters;
         auto* selection=fieldControls.value("selection");
@@ -1029,39 +1061,59 @@ QMdiSubWindow* Workspace::openTool(const Tool& tool,const QVariantMap& preset,co
     if(tool.id=="rgb-combine"||tool.id=="lrgb"){
         const bool split=tool.id=="rgb-combine";
         auto* loadGroup=new QPushButton(split?"载入同组 LRGB":"载入同组 L");loadGroup->setObjectName("loadChannelGroup");
-        loadGroup->setToolTip(split?"按 _R、_G、_B、_L 后缀匹配同目录和已打开的素材":"按同组的 _L 后缀匹配亮度图或录像");
+        loadGroup->setToolTip("按拍摄组与处理版本匹配同目录和已打开的素材；如有多个候选会列出供选择。");
         choose->addWidget(loadGroup);
         connect(loadGroup,&QPushButton::clicked,pane,[=,this]{
             const auto selected=input->path().isEmpty()?selectedAsset():input->path();
-            const QFileInfo origin(selected);const auto stem=origin.completeBaseName();
-            const auto channel=channelSuffix(stem);
-            const auto group=split?(channel.isEmpty()?QString():stem.chopped(2)):
-                (stem.endsWith("_RGB",Qt::CaseInsensitive)?stem.chopped(4):stem);
-            if(group.isEmpty()){state->setText("请先选择一个带 _R、_G、_B 或 _L 后缀的素材");return;}
-            auto match=[&](const QString& letter){
-                const auto target=group+"_"+letter;
-                auto compatible=[&](const QString& path){
-                    return QFileInfo(path).completeBaseName().compare(target,Qt::CaseInsensitive)==0&&
-                        (isSequence(selected)?isSequence(path):isImage(path));
-                };
-                if(compatible(selected))return selected;
-                const auto sibling=origin.dir().absoluteFilePath(target+"."+origin.suffix());
-                if(compatible(sibling))return sibling;
-                for(const auto& path:assets())if(compatible(path))return path;
-                for(const auto& name:origin.dir().entryList({target+".*"},QDir::Files)){
-                    const auto path=origin.dir().absoluteFilePath(name);if(compatible(path))return path;
-                }
-                return QString();
+            const QFileInfo origin(selected);
+            auto anchor=channelIdentity(selected);
+            if(!split&&anchor.group.isEmpty()&&origin.isFile())
+                anchor.group=origin.dir().absoluteFilePath(origin.completeBaseName()).toCaseFolded();
+            if(anchor.group.isEmpty()){state->setText("请先选择一个带 L/R/G/B 后缀或含通道来源记录的素材");return;}
+            auto candidates=assets();
+            for(const auto& name:origin.dir().entryList(QDir::Files)){
+                const auto path=origin.dir().absoluteFilePath(name);
+                if(isImage(path)||isSequence(path))candidates<<path;
+            }
+            candidates.removeDuplicates();
+            QMap<QString,QStringList> matches;
+            const auto* anchorWindow=assetWindow(selected);
+            const auto size=anchorWindow?anchorWindow->property("rasterSize").toSize():QSize();
+            for(const auto& path:candidates){
+                if(!(isSequence(selected)?isSequence(path):isImage(path)))continue;
+                const auto id=channelIdentity(path);
+                if(id.letter.size()!=1||id.group!=anchor.group||id.version!=anchor.version)continue;
+                const auto* other=assetWindow(path);
+                const auto otherSize=other?other->property("rasterSize").toSize():QSize();
+                if(size.isValid()&&otherSize.isValid()&&otherSize!=size)continue;
+                matches[id.letter]<<path;
+            }
+            bool cancelled=false;
+            auto match=[&](const QString& letter)->QString {
+                if(anchor.letter==letter)return selected;
+                const auto choices=matches.value(letter);
+                if(choices.size()<2)return choices.value(0);
+                QStringList readable;
+                for(const auto& choice:choices)readable<<assetName(choice)+" · "+QDir::toNativeSeparators(QFileInfo(choice).absolutePath());
+                bool ok=false;
+                const auto choice=QInputDialog::getItem(pane,"选择同组 "+letter+" 通道",
+                    "有多个同组、同参数的候选。请选择要使用的结果：",readable,0,false,&ok);
+                if(!ok){cancelled=true;return {};}
+                return choices.value(readable.indexOf(choice));
             };
             if(split){
-                const auto red=match("R"),green=match("G"),blue=match("B"),luma=match("L");
-                if(red.isEmpty()||green.isEmpty()||blue.isEmpty()){
-                    state->setText("同组 R/G/B 不齐。请打开其余通道，或拖入对应输入框");return;
+                if((anchor.letter!="R"&&matches.value("R").isEmpty())||
+                   (anchor.letter!="G"&&matches.value("G").isEmpty())||
+                   (anchor.letter!="B"&&matches.value("B").isEmpty())){
+                    state->setText("同组同版本 R/G/B 不齐，或画幅不一致。可打开其余通道，或手动拖入对应输入框");return;
                 }
+                const auto red=match("R"),green=match("G"),blue=match("B"),luma=match("L");
+                if(cancelled)return;
                 input->setPath(red,true);setParameters({{"green",green},{"blue",blue},{"luma",luma}});
-                state->setText(luma.isEmpty()?"已载入 R、G、B":"已载入 R、G、B、L");
+                state->setText((luma.isEmpty()?"已载入 R、G、B · ":"已载入 R、G、B、L · ")+anchor.label);
             }else{
-                const auto luma=match("L");if(luma.isEmpty()){state->setText("找不到同组 L，可将亮度素材拖入 L 输入框");return;}
+                const auto luma=match("L");if(cancelled)return;
+                if(luma.isEmpty()){state->setText("找不到同组同版本 L，可将亮度素材拖入 L 输入框");return;}
                 setParameters({{"luma",luma}});state->setText("已载入同组 L");
             }
         });
@@ -1448,7 +1500,9 @@ void Workspace::addResult(const Tool& tool,const QString& output,const QByteArra
         showRevision(replace,int(replace->history.size())-1);
         replace=nullptr;
     };
-    for(const auto& path:productPaths(tool,output,bytes))present(path);
+    const auto paths=productPaths(tool,output,bytes);
+    for(const auto& path:paths)present(path);
+    if(tool.engine==Engine::Stack&&tool.command=="stack"&&paths.size()>1)showStackResults(paths);
     if(tool.id=="analyze"&&openAnalysis)analysisPlot(QDir(output).filePath("analysis.json"));
     if(tool.id=="segment-plan"&&copy)segmentTable(output);
     auto data=QJsonDocument::fromJson(bytes).object();
@@ -1459,8 +1513,113 @@ void Workspace::addResult(const Tool& tool,const QString& output,const QByteArra
         auto* pane=new QWidget;auto* box=new QVBoxLayout(pane);auto* label=new QLabel(path);label->setTextFormat(Qt::PlainText);label->setWordWrap(true);
         label->setTextInteractionFlags(Qt::TextSelectableByMouse);box->addWidget(label);
         auto* go=new QPushButton("打开输出目录");box->addWidget(go);connect(go,&QPushButton::clicked,pane,[path]{QDesktopServices::openUrl(QUrl::fromLocalFile(path));});
+        if(tool.id=="segment-export"){
+            auto* batch=new QPushButton("将分段加入图像容器");batch->setObjectName("segmentsToContainer");box->addWidget(batch);
+            const auto files=exportedSegments(output,bytes);batch->setEnabled(!files.isEmpty());
+            connect(batch,&QPushButton::clicked,pane,[this,files]{openSegmentContainer(files);});
+        }
         openSubWindow(pane,tool.name+" · 结果",{400,145});
     }
+}
+void Workspace::openSegmentContainer(const QStringList& files){
+    if(files.isEmpty())return;
+    QVariantList items;for(const auto& file:files)items<<QVariantMap{{"path",file},{"label",QFileInfo(file).fileName()}};
+    openTool(*findTool("image-container"),{{"images",items}});
+}
+namespace {
+QJsonObject stackReport(const QString& path){
+    const QFileInfo file(path);
+    QFile report(file.dir().filePath(file.completeBaseName()+".json"));
+    return report.open(QIODevice::ReadOnly)&&report.size()<1024*1024?QJsonDocument::fromJson(report.readAll()).object():QJsonObject{};
+}
+QString resultTime(const QString& path,const QJsonObject& report){
+    const auto utc=report["utc_midpoint"].toString();
+    if(utc.isEmpty())return "无逐帧 UTC";
+    auto basis=report["time_basis"].toString();
+    if(basis=="midpoint of contributing frame timestamps")basis="实际贡献帧的时间中点";
+    return utc+" UTC"+(basis.isEmpty()?QString():" · "+basis)+
+        (sms::isFitsPath(path.toStdWString())?QString():" · 仅记录，未写入图像");
+}
+}
+void Workspace::showStackResults(const QStringList& paths){
+    auto* pane=new QWidget;pane->setObjectName("stackResults");auto* box=new QVBoxLayout(pane);
+    auto* tip=new QLabel("选择两档进行同步缩放对照。双击一行可打开对应图像。");box->addWidget(tip);
+    auto* table=new QTableWidget(paths.size(),5,pane);table->setObjectName("stackResultTable");box->addWidget(table,1);
+    table->setHorizontalHeaderLabels({"档位","每点选帧数","全图贡献帧数","拍摄中点与来源","覆盖图"});
+    table->setSelectionBehavior(QAbstractItemView::SelectRows);table->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);table->verticalHeader()->hide();
+    table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    table->horizontalHeader()->setSectionResizeMode(3,QHeaderView::Stretch);
+    QStringList coverage;
+    for(int row=0;row<paths.size();++row){
+        const auto& path=paths[row];const QFileInfo info(path);
+        const auto report=stackReport(path);const auto percent=report["requested_percent"].toDouble();
+        const auto cover=info.dir().filePath(info.completeBaseName()+"_coverage.tif");
+        coverage<<(QFileInfo::exists(cover)?cover:QString());
+        const QStringList columns{percent>0?QString::number(percent,'g',6)+"%":QString("指定帧数"),
+            QString::number(report["frames"].toInt()),QString::number(report["contributing_frames"].toInt()),
+            resultTime(path,report),coverage.back().isEmpty()?"无":"可查看"};
+        for(int col=0;col<columns.size();++col){
+            auto* cell=new QTableWidgetItem(columns[col]);cell->setToolTip(col==3?columns[col]:info.fileName());table->setItem(row,col,cell);
+        }
+    }
+    auto* actions=new QHBoxLayout;box->addLayout(actions);
+    auto* compare=new QPushButton("对照所选两档");compare->setObjectName("compareStackResults");actions->addWidget(compare);
+    auto* cover=new QPushButton("查看所选覆盖图");actions->addWidget(cover);actions->addStretch();
+    auto selection=[=]{auto rows=table->selectionModel()->selectedRows();std::sort(rows.begin(),rows.end(),[](auto a,auto b){return a.row()<b.row();});return rows;};
+    connect(table,&QTableWidget::itemSelectionChanged,pane,[=]{
+        auto rows=selection();compare->setEnabled(rows.size()==2);
+        cover->setEnabled(rows.size()==1&&!coverage[rows.first().row()].isEmpty());
+    });
+    connect(compare,&QPushButton::clicked,pane,[=,this]{auto rows=selection();if(rows.size()==2)compareStackResults(paths[rows[0].row()],paths[rows[1].row()]);});
+    connect(cover,&QPushButton::clicked,pane,[=,this]{auto rows=selection();if(rows.size()==1&&!coverage[rows.first().row()].isEmpty())openAsset(coverage[rows.first().row()]);});
+    connect(table,&QTableWidget::cellDoubleClicked,pane,[=,this](int row,int){openAsset(paths[row]);});
+    table->selectRow(0);
+    openSubWindow(pane,"多档叠加结果",{760,265});
+}
+void Workspace::compareStackResults(const QString& left,const QString& right){
+    auto* pane=new QWidget;pane->setObjectName("stackComparison");
+    auto* box=new QVBoxLayout(pane);auto* columns=new QHBoxLayout;box->addLayout(columns,1);
+    auto* controls=new QHBoxLayout;box->addLayout(controls);
+    auto* fit=new QPushButton("适应");auto* actual=new QPushButton("1:1");
+    controls->addWidget(fit);controls->addWidget(actual);controls->addWidget(new QLabel("滚轮缩放、左键平移，两档同步"));controls->addStretch();
+    const auto files=std::make_shared<QTemporaryDir>(previews.filePath("stack-compare-XXXXXX"));
+    ImageView* views[2];
+    const QStringList paths{left,right};
+    for(int i=0;i<2;++i){
+        auto* column=new QVBoxLayout;columns->addLayout(column,1);
+        const auto path=paths[i];const auto report=stackReport(path);
+        const auto percent=report["requested_percent"].toDouble();
+        auto* label=new QLabel((percent>0?QString::number(percent,'g',6)+"%":QFileInfo(path).fileName())+" · "+resultTime(path,report));
+        label->setTextFormat(Qt::PlainText);label->setWordWrap(true);column->addWidget(label);
+        auto* view=views[i]=new ImageView;view->setObjectName(i?"stackCompareRight":"stackCompareLeft");column->addWidget(view,1);
+        const auto target=files->filePath(QString::number(i)+".bmp");
+        auto* status=new QLabel("读取中…");column->addWidget(status);
+        if(!files->isValid()){status->setText("无法创建对照临时目录");continue;}
+        auto* job=worker(pane);
+        connect(job,&QProcess::finished,pane,[=,lease=files](int code,QProcess::ExitStatus exit){
+            const QImage frame(target);const auto meta=QJsonDocument::fromJson(job->readAllStandardOutput()).object();
+            if(code||exit!=QProcess::NormalExit||frame.isNull()||meta.isEmpty()){
+                status->setText("无法读取此结果");
+                status->setToolTip(QString::fromUtf8(job->readAllStandardError()).trimmed());
+            }
+            else{view->setFrame(frame,{meta["width"].toInt(),meta["height"].toInt()});view->setProperty("loaded",true);status->hide();}
+            job->deleteLater();
+        });
+        connect(job,&QProcess::errorOccurred,pane,[job,status](QProcess::ProcessError error){if(error==QProcess::FailedToStart){status->setText(job->errorString());job->deleteLater();}});
+        job->start(executable("pp_image"),{"preview",path,target,"native","1"});
+    }
+    auto syncing=std::make_shared<bool>(false);
+    for(int i=0;i<2;++i){
+        auto* view=views[i];auto* other=views[1-i];
+        view->viewChanged=[=]{
+            if(*syncing||!view->property("loaded").toBool()||!other->property("loaded").toBool())return;
+            *syncing=true;other->restoreView(view->viewState());*syncing=false;
+        };
+    }
+    connect(fit,&QPushButton::clicked,pane,[view=views[0]]{view->fit();});
+    connect(actual,&QPushButton::clicked,pane,[view=views[0]]{view->actualSize();});
+    openSubWindow(pane,"叠加档位对照",{850,480});
 }
 void Workspace::exportImage(){
     const auto source=selectedAsset();if(!isImage(source)){note("请先激活一幅静态图像");return;}

@@ -476,6 +476,7 @@ const QVector<Tool>& scriptTools(){
         for(const auto& field:findTool("stack")->fields)
             if(QStringList{"percent","ap-size","edge-aps","expand","aps","stack-output"}.contains(field.key))fields<<field;
         fields<<choice("scale","叠加倍率",{"1","1.5","2","3"});
+        fields<<choice("preview-range","预览计算范围",{"自动抽样","完整帧范围"});
         return QVector<Tool>{{"script-as4","序列分析与叠加","脚本","Σ",Input::Sequence,Engine::Script,"script-as4",fields}};
     }();
     return scripts;

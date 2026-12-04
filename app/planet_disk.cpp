@@ -260,10 +260,16 @@ sms::Image planetImage(sms::Image image,const QString& op,const Params& p,sms::O
     const double rate=radiansPerMinute(p);
     if(op=="derotate"){
         const auto minutes=number(p,"minutes",0,-240,240);
+        if(record){
+            (*record)["offset_minutes"]=minutes;
+            (*record)["rotation_degrees"]=rate*minutes/rad;
+            if(observation.ticks)(*record)["input_utc_ticks"]=QString::number(observation.ticks);
+        }
         if(minutes){
             const auto target=observation.ticks?qint64(observation.ticks)+qint64(std::llround(minutes*600000000.)):0;
             observation=sms::referenceObservation(observation,uint64_t(target),"derotation reference");
         }
+        if(record&&observation.ticks)(*record)["reference_utc_ticks"]=QString::number(observation.ticks);
         return rotate(image,disk,rate*minutes);
     }
     const QString green=p.value("green"),blue=p.value("blue");
@@ -289,7 +295,12 @@ sms::Image planetImage(sms::Image image,const QString& op,const Params& p,sms::O
         image=std::move(rgb);
     }
     if(image.c!=3)throw std::runtime_error("请选择 RGB 图像，或以红通道为输入并指定绿、蓝通道");
-    if(record){(*record)["red_offset_minutes"]=redMinutes;(*record)["blue_offset_minutes"]=blueMinutes;(*record)["time_source"]=fromFits?"FITS UTC":"manual";}
+    if(record){
+        (*record)["red_offset_minutes"]=redMinutes;(*record)["blue_offset_minutes"]=blueMinutes;
+        (*record)["red_rotation_degrees"]=rate*redMinutes/rad;(*record)["blue_rotation_degrees"]=rate*blueMinutes/rad;
+        (*record)["time_source"]=fromFits?"FITS UTC":"manual";
+        if(observation.ticks)(*record)["reference_utc_ticks"]=QString::number(observation.ticks);
+    }
     sms::Image out=image;
     for(int ch:{0,2}){
         const double a=rate*(ch==0?redMinutes:blueMinutes);if(!a)continue;
@@ -380,6 +391,8 @@ sms::Image derotateStack(const QString& source,const Params& p,QJsonObject& reco
     record["time_source"]=fitsTimes?"FITS UTC":ticks?"SER UTC":p.value("interval").toDouble()>0?"user interval":"video fps";
     if(fitsTimes)record["reference_time_keyword"]=QString::fromStdString(referenceTime.basis);
     if(refTicks||referenceTime.ticks)record["reference_utc_ticks"]=QString::number(refTicks?refTicks:referenceTime.ticks);
+    record["rotation_degrees_per_minute"]=rate/rad;
+    if(ticks){record["first_utc_ticks"]=QString::number(first);record["last_utc_ticks"]=QString::number(previous);}
     if(!ticks)record["interval_seconds"]=dt;
     return reference;
 }

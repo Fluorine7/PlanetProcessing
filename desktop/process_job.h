@@ -10,6 +10,13 @@ QString parameterProblem(const Tool& tool,const QVariantMap& params);
 QString prepareJob(const Tool& tool,const QString& input,const QVariantMap& params,bool copy,
                    const QString& root,QString& job,QString& output);
 QStringList productPaths(const Tool& tool,const QString& output,const QByteArray& reply);
+QStringList exportedSegments(const QString& output,const QByteArray& reply);
+
+// The group identifies the capture, and the version the settings used on it.
+struct ChannelIdentity {
+    QString group, version, letter, label;
+};
+ChannelIdentity channelIdentity(const QString& path);
 
 struct JobTarget {
     QString path;
@@ -38,7 +45,7 @@ private:
     struct Product {QString output;QByteArray reply;};
     QList<Branch> pending;
     QVector<Product> products;
-    QString directory,input,output,channelSource;
+    QString directory,input,output,channelSource,analysisKey;
     int targetIndex=0,stepIndex=0,errors=0;
     bool copy=true,cancelled=false;
     QProcess process;

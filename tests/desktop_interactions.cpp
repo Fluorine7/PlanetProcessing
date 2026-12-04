@@ -669,7 +669,7 @@ static void checkChannelOutputs(Workspace& host,const QDir& dir,const QString& s
     require(drop(request(chain).get(),asset(host,source)),"RGB video could not receive a split workflow");
     until([&]{return chain->widget()->property("completed").toBool()&&host.assets().size()==6;});
     int verified=0;
-    for(const auto& path:host.assets())if(path.endsWith("extract-frame.fits")){
+    for(const auto& path:host.assets())if(path.endsWith("_extract-frame_R.fits")||path.endsWith("_extract-frame_B.fits")){
         const auto input=recipe(path)["input"].toString();
         require(input.endsWith("_R.ser")||input.endsWith("_B.ser"),"workflow did not process a split branch");
         QFile channel(input);require(channel.open(QIODevice::ReadOnly)&&channel.seek(178+3*20*20*2+16),"invalid monochrome video or trailer");
@@ -722,6 +722,143 @@ static void observedLrgb(Workspace& host,const QString& source,const QString& de
     QString message;require(host.saveWorkspace(QDir(host.resultsDir).filePath("木星-LRGB.ppworkspace"),message),"cannot save observed workspace");
 }
 
+static void checkChannelHandoff(Workspace& host,const QDir& dir,const QStringList& args){
+    QMap<QString,QString> inputs;
+    const bool observed=!args.value(2).isEmpty();
+    if(observed){
+        QDirIterator stacks(args[2],{"*.tif","*.fits"},QDir::Files,QDirIterator::Subdirectories);
+        while(stacks.hasNext()){
+            const auto path=stacks.next();const auto stem=QFileInfo(path).completeBaseName();const auto letter=stem.right(1);
+            if(stem.endsWith("_"+letter)&&QStringList{"L","R","G","B"}.contains(letter))inputs[letter]=path;
+        }
+        if(!args.value(3).isEmpty())host.resultsDir=args[3];
+    }else{
+        for(const auto& letter:QStringList{"L","R","G","B"}){
+            const auto path=dir.filePath("capture_"+letter+".png");
+            QImage mono(64,48,QImage::Format_Grayscale8);mono.fill(56);
+            require(mono.save(path),"make mono fixture");inputs[letter]=path;
+        }
+    }
+    require(inputs.size()==4,"four stack sources required");
+    host.show();
+    QVariantList items;for(const auto& path:inputs){host.openAsset(path);items<<QVariantMap{{"path",path}};}
+    auto* container=host.openTool(*findTool("image-container"),{{"images",items}});
+    auto* rows=container->findChild<QListWidget*>("containerList");
+    auto* detail=host.openTool(*findTool("wavelet-layers"),{{"layer-1",36},{"layer-2",18},{"layer-3",9},{"noise",20}});
+    require(dropAt(request(detail).get(),rows->viewport()),"container would not accept wavelets");
+    auto* done=container->findChild<QListWidget*>("containerResults");
+    until([&]{return done->count()==4;});container->findChild<QTabWidget*>("imageContainerTabs")->setCurrentIndex(1);done->selectAll();
+    container->findChild<QPushButton*>("openSelected")->click();
+    QMap<QString,QString> after;
+    for(const auto& path:host.assets())if(path.contains("_wavelet-layers_"))after[QFileInfo(path).completeBaseName().right(1)]=path;
+    require(after.size()==4,"sharpened channels did not keep named LRGB identities");
+    auto* assembly=host.openTool(*findTool("rgb-combine"),{{"blend",.65}},after["R"]);
+    assembly->findChild<QPushButton*>("loadChannelGroup")->click();
+    const auto params=request(assembly)->values;
+    require(params["green"]==after["G"]&&params["blue"]==after["B"]&&params["luma"]==after["L"],
+            "automatic pairing mixed the unprocessed and sharpened channels");
+    assembly->findChild<QPushButton*>("run")->click();
+    until([&]{return assembly->property("completed").toBool();});
+    require(host.selectedAsset().endsWith("_LRGB.fits"),"sharpened color merge did not publish a color FITS");
+    if(!observed){
+        auto* duplicate=host.openTool(*findTool("wavelet-layers"),{{"layer-1",36},{"layer-2",18},{"layer-3",9},{"noise",20}},inputs["G"]);
+        duplicate->findChild<QPushButton*>("run")->click();until([&]{return duplicate->property("completed").toBool();});
+        bool prompted=false;QTimer timer;
+        QObject::connect(&timer,&QTimer::timeout,&host,[&]{
+            if(auto* dialog=qobject_cast<QInputDialog*>(QApplication::activeModalWidget())){
+                prompted=dialog->comboBoxItems().size()==2;dialog->reject();timer.stop();
+            }
+        });timer.start(10);
+        auto* repeat=host.openTool(*findTool("rgb-combine"),{},after["R"]);
+        repeat->findChild<QPushButton*>("loadChannelGroup")->click();timer.stop();
+        require(prompted&&request(repeat)->values["blue"].toString().isEmpty(),"ambiguous version not offered or cancel partially changed values");
+    }else std::cout<<"Four observed stacks sharpened, automatically matched, and combined: "<<host.selectedAsset().toStdString()<<"\n";
+}
+static void checkObservedWorkflow(Workspace& host,const QDir& dir,const QStringList& args){
+    auto source=args.value(2);
+    const bool observed=!source.isEmpty();
+    if(!observed){
+        source=dir.filePath("timed-color.ser");QFile ser(source);
+        require(ser.open(QIODevice::WriteOnly),"create timed regression SER");
+        QByteArray header(178,'\0');header.replace(0,14,"LUCAM-RECORDER");
+        header[18]=100;header[26]=48;header[30]=48;header[34]=8;header[38]=char(300%256);header[39]=1;ser.write(header);
+        for(int k=0;k<300;++k){
+            QByteArray frame;
+            for(int y=0;y<48;++y)for(int x=0;x<48;++x){
+                const int v=std::hypot(x-24-k%2,y-24)<17?int(106+42*std::sin(.57*y)+30*std::cos(.35*x)):2;
+                frame.append(char(v));frame.append(char(v/2+4));frame.append(char(v/3));
+            }
+            ser.write(frame);
+        }
+        QDataStream times(&ser);times.setByteOrder(QDataStream::LittleEndian);
+        for(int k=0;k<300;++k)times<<quint64(639316632000000000ull+k*170000ull);
+    }
+    if(!args.value(3).isEmpty())host.resultsDir=args[3];
+    source=QFileInfo(source).absoluteFilePath();host.show();host.openAsset(source);
+    const auto* scriptTool=findTool("script-as4");auto* script=host.openTool(*scriptTool,{{"last",299}},source);
+    auto* quick=script->findChild<QPushButton*>("quickColorStack");
+    require(quick,"missing direct color entry");
+    auto* utcHint=script->findChild<QPushButton*>("stackUtcHint");
+    require(utcHint&&utcHint->isVisible()&&utcHint->isEnabled(),"timed SER did not get a FITS recommendation");
+    quick->click();
+    const auto quickSettings=request(script)->values;
+    require(quickSettings["selection"]=="对齐点局部择优"&&quickSettings["percent"].toDouble()==20.&&
+        quickSettings["stack-output"]=="浮点 FITS（含可用 UTC）"&&!utcHint->isEnabled(),"quick direct color preset settings");
+    auto* quickPreview=script->findChild<QPushButton*>("previewButton");quickPreview->click();
+    auto* shared=host.findChild<QMdiSubWindow*>("sharedPreview");
+    until([&]{return shared->property("loaded").toBool();});
+    require(shared->property("sampledFrames").toInt()==150,"sample did not enforce a deterministic preview budget");
+    quickPreview->click();
+    auto startAndWait=[&](QMdiSubWindow* p){
+        p->findChild<QPushButton*>("run")->click();until([&]{return p->property("completed").toBool();});
+    };
+    startAndWait(script);
+    const auto direct=host.selectedAsset();
+    require(direct.endsWith(".fits")&&recipe(QFileInfo(direct).absolutePath())["parameters"].toObject()["last"]==299,
+            "quick FITS production inherited the sampled preview range");
+    auto jobs=[&](const QString& id){return QDir(host.resultsDir).entryList({"*-"+id+"-*"},QDir::Dirs,QDir::Name);};
+    require(jobs("analyze").isEmpty()&&jobs("ranked-export").isEmpty(),"quick direct color unnecessarily exported ranked video");
+    auto* global=host.openTool(*scriptTool,{{"preview-range","完整帧范围"},{"percent",25},{"last",79}},source);
+    auto* fullPreview=global->findChild<QPushButton*>("previewButton");fullPreview->click();
+    until([&]{return shared->property("loaded").toBool();});fullPreview->click();
+    startAndWait(global);
+    require(jobs("analyze").size()==1,"missing durable report for reused full analysis");
+    QString notes;
+    for(auto* log:host.findChildren<QPlainTextEdit*>())notes+=log->toPlainText();
+    require(notes.contains("复用同一素材、帧范围和分析参数"),"production did not reuse exact matching preview analysis");
+    auto* changed=host.openTool(*scriptTool,{{"percent",25},{"last",81}},source);
+    startAndWait(changed);
+    QString later;
+    for(auto* log:host.findChildren<QPlainTextEdit*>())later+=log->toPlainText();
+    require(jobs("analyze").size()==2&&notes.count("复用同一素材")==later.count("复用同一素材"),"reused ranking from a different frame range");
+    auto* multi=host.openTool(*findTool("multi-stack"),
+        {{"last",69},{"percent",15},{"percent-2",30},{"percent-3",60},{"stack-output","浮点 FITS（含可用 UTC）"}},source);
+    startAndWait(multi);
+    auto* results=host.findChild<QTableWidget*>("stackResultTable");
+    require(results&&results->rowCount()==3&&results->item(0,0)->text()=="15%"&&results->item(1,0)->text()=="30%"&&
+        results->item(2,0)->text()=="60%"&&results->item(0,3)->text().contains(" UTC"),"missing multi-stack ratio or UTC result metadata");
+    results->selectRow(0);
+    results->selectionModel()->select(results->model()->index(2,0),QItemSelectionModel::Select|QItemSelectionModel::Rows);
+    results->parentWidget()->findChild<QPushButton*>("compareStackResults")->click();
+    auto* a=dynamic_cast<ImageView*>(host.findChild<QWidget*>("stackCompareLeft"));
+    auto* b=dynamic_cast<ImageView*>(host.findChild<QWidget*>("stackCompareRight"));
+    require(a&&b,"two-output comparison did not open");
+    until([&]{return a->property("loaded").toBool()&&b->property("loaded").toBool();});
+    a->actualSize();a->zoomBy(2.,a->rect().center());
+    require(std::abs(a->zoom()-b->zoom())<.001,"comparison does not synchronize zoom");
+    QVariantMap rotation{{"first",25},{"last",145},{"step",8}};
+    if(!observed)rotation.insert({{"cx",24},{"cy",24},{"radius",16}});
+    auto* rotate=host.openTool(*findTool("derotate-stack"),rotation,source);
+    auto* rp=rotate->findChild<QPushButton*>("previewButton");rp->click();
+    until([&]{return shared->property("loaded").toBool();});rp->click();startAndWait(rotate);
+    const auto rotated=host.selectedAsset();
+    QFile geometry(rotated+".geometry.json");
+    require(geometry.open(QIODevice::ReadOnly),"sequence derotation did not publish its geometry record");
+    const auto g=QJsonDocument::fromJson(geometry.readAll()).object();
+    require(g["frames"].toInt()==16&&g["reference_frame_zero_based"].toInt()==89&&g["time_source"]=="SER UTC"&&
+        !g["reference_utc_ticks"].toString().isEmpty(),"UI timed sequence derotation range or UTC handoff");
+    if(observed)std::cout<<"Observed sample, exact ranking reuse, timed comparisons, and UI derotation preview/run passed\n";
+}
 static void checkStackScript(Workspace& host,const QDir& dir,const QStringList& args){
     QString source=args.value(2);
     if(source.isEmpty()){
@@ -850,6 +987,8 @@ int main(int argc,char** argv) {
         if(app.arguments().value(1)=="--channel-outputs"){checkChannelOutputs(host,dir,a);return 0;}
         if(app.arguments().value(1)=="--observed-lrgb"){observedLrgb(host,app.arguments().value(2),app.arguments().value(3));return 0;}
         if(app.arguments().value(1)=="--stack-script"){checkStackScript(host,dir,app.arguments());return 0;}
+        if(app.arguments().value(1)=="--observed-workflow"){checkObservedWorkflow(host,dir,app.arguments());return 0;}
+        if(app.arguments().value(1)=="--channel-handoff"){checkChannelHandoff(host,dir,app.arguments());return 0;}
         if(app.arguments().value(1)=="--joint-preview"){
             if(app.arguments().size()==4){a=QFileInfo(app.arguments()[2]).absoluteFilePath();b=QFileInfo(app.arguments()[3]).absoluteFilePath();}
             host.show();host.openAsset(a);
@@ -1346,6 +1485,15 @@ int main(int argc,char** argv) {
             const auto bytes=piece.readAll();auto u64=[&](int pos){quint64 v=0;for(int i=7;i>=0;--i)v=(v<<8)|uchar(bytes[pos+i]);return v;};
             require(bytes.size()==178+3*(96+8)&&bytes[38]==3&&u64(170)==epoch+delta[3]&&u64(162)==epoch+delta[3]+zone,"segment header times");
             for(int i=0;i<3;++i)require(bytes.mid(178+96*i,96)==QByteArray(96,char(30+(i+3)*11))&&u64(178+3*96+i*8)==epoch+delta[i+3],"segment pixels or UTC trailer");
+            table->selectionModel()->setCurrentIndex(table->model()->index(0,0),QItemSelectionModel::ClearAndSelect|QItemSelectionModel::Rows);
+            table->selectionModel()->select(table->model()->index(1,0),QItemSelectionModel::Select|QItemSelectionModel::Rows);
+            window->findChild<QPushButton*>("segmentExport")->click();until([&]{return window->property("completed").toBool();});
+            auto* handoff=window->findChild<QPushButton*>("segmentTableToContainer");
+            require(handoff&&handoff->isVisible(),"segment table has no handoff to an image container");handoff->click();
+            auto* container=host.findChild<QMdiArea*>()->activeSubWindow();
+            auto* clips=container->findChild<QListWidget*>("containerList");
+            require(clips&&clips->count()==2&&clips->item(0)->text().startsWith("0001")&&clips->item(1)->text().startsWith("0002"),
+                    "segment handoff did not import exactly the exported recordings in order");
             require(source.open(QIODevice::ReadWrite)&&source.seek(178+7*96+5*8),"modify fixture clock");
             QDataStream adjusted(&source);adjusted.setByteOrder(QDataStream::LittleEndian);adjusted<<quint64(epoch+35000000);source.close();
             const auto strict=dir.filePath("strict.ppsegments"),recovered=dir.filePath("recovered.ppsegments");

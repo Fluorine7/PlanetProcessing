@@ -282,13 +282,13 @@ public:
         };
         runner->publish=[this](const JobTarget& source,const Tool& tool,const QString& output,const QByteArray& reply,bool copy){
             auto* row=findPath(*list,source.path);if(!row&&!copy)return;
-            const auto paths=productPaths(tool,output,reply);
+            const auto paths=tool.id=="segment-export"?exportedSegments(output,reply):productPaths(tool,output,reply);
             const auto title=(row?row->text():QFileInfo(source.path).fileName())+" · "+tool.name;
             if(paths.isEmpty()){this->host.addResult(tool,output,reply,source.window,source.path,copy);return;}
             if(!copy&&source.window)this->host.addResult(tool,output,reply,source.window,source.path,false);
             for(int i=0;i<paths.size();++i){
                 const auto& path=paths[i];
-                if(copy||i>0)append(*results,path,paths.size()>1?QFileInfo(path).fileName():title);
+                if(copy||i>0||tool.id=="segment-export")append(*results,path,paths.size()>1?QFileInfo(path).fileName():title);
                 else{
                     setMedia(row,path,title);
                     if(list->currentItem()==row && this->host.preview && this->host.preview->follows(list))

@@ -1,4 +1,5 @@
 #include "preview_window.h"
+#include "core.h"
 #include "image_view.h"
 #include "preview_playback.h"
 #include "process_job.h"
@@ -184,7 +185,7 @@ void PreviewWindow::clearJob(){
     if(jobDirectory&&process.state()!=QProcess::NotRunning){
         process.kill();process.waitForFinished();
     }
-    jobDirectory.reset();jobSteps.clear();jobCaption.clear();jobResultName.clear();
+    jobDirectory.reset();jobSteps.clear();jobCaption.clear();jobResultName.clear();jobSampling.clear();
     const QSignalBlocker block(previewOutputs);previewOutputs->clear();outputControls->hide();
 }
 void PreviewWindow::requestJob(const QString& path,const QVector<ProcessStep>& steps,QWidget* source,bool debounce){
@@ -205,8 +206,44 @@ void PreviewWindow::startJob(){
     jobDirectory=std::make_shared<QTemporaryDir>(directory.filePath("job-XXXXXX"));
     if(!jobDirectory->isValid()){message->setText("无法创建预览临时目录");return;}
     jobPublished=false;
+    const auto source=property("source").toString();
+    auto recipe=jobSteps;
+    setProperty("sampledFrames",0);
+    auto& first=recipe.front();
+    const auto& tool=*first.tool;
+    const bool script=tool.engine==Engine::Script;
+    const bool canSample=script||((tool.engine==Engine::Stack&&tool.command=="stack"&&tool.id!="as3-stack")&&
+        std::any_of(tool.fields.cbegin(),tool.fields.cend(),[](const auto& field){return field.key=="step";}));
+    if(canSample){
+        const bool reuse=script&&first.values.value("selection","全局排名选帧")=="全局排名选帧"&&
+            !first.values.value("ranking").toString().isEmpty();
+        if(reuse)jobSampling="完整预览 · 按已有质量记录";
+        else if(first.values.value("preview-range")=="完整帧范围")jobSampling="完整帧范围预览";
+        else try{
+            const sms::SerReader reader(source.toStdWString(),nullptr,sms::SequenceMetadata::Preview);
+            const qint64 start=first.values.value("first",0).toInt(),stop=first.values.value("last",-1).toInt();
+            const qint64 finish=stop==-1?qint64(reader.info.frames)-1:stop;
+            const qint64 step=first.values.value("step",1).toInt();
+            // Just count this arithmetic progression; do not create the full
+            // frame-index vector on the UI thread for a very long recording.
+            if(step>0&&start>=0&&finish>=start&&finish<reader.info.frames){
+                const auto count=(finish-start)/step+1;
+                constexpr qint64 budget=240;
+                const auto multiple=(count+budget-1)/budget;
+                if(multiple>1&&step*multiple<=100000){
+                    first.values["step"]=step*multiple;
+                    const auto used=(count+multiple-1)/multiple;
+                    setProperty("sampledFrames",int(used));
+                    jobSampling=QString("抽样 %1 / %2 帧 · 范围 %3–%4 · 正式运行不受影响")
+                        .arg(used).arg(count).arg(start+1).arg(finish+1);
+                }
+                if(jobSampling.isEmpty())jobSampling=QString("完整预览 · %1 帧").arg(count);
+            }
+        }catch(const std::exception&){}
+    }
+    setProperty("samplingDescription",jobSampling);
     jobRunner=std::make_unique<ContainerRun>(this);
-    jobRunner->progress=[this](const QString& text){message->setText(text);};
+    jobRunner->progress=[this](const QString& text){message->setText(jobSampling.isEmpty()?text:jobSampling+"\n"+text);};
     jobRunner->publish=[this](const JobTarget&,const Tool& tool,const QString& output,const QByteArray& reply,bool){
         presentJob(tool,output,reply);jobPublished=true;
     };
@@ -217,7 +254,7 @@ void PreviewWindow::startJob(){
             selectJobOutput(previewOutputs->currentIndex());
         }
     };
-    jobRunner->start({{property("source").toString(),{}}},jobSteps,true,jobDirectory->path());
+    jobRunner->start({{source,{}}},recipe,true,jobDirectory->path());
 }
 void PreviewWindow::presentText(const QString& text){
     stats->setChecked(false);stats->hide();message->setText(text);pages->setCurrentWidget(message);
@@ -268,7 +305,7 @@ void PreviewWindow::presentJob(const Tool& tool,const QString& output,const QByt
         presentText(lines.isEmpty()?QString::fromUtf8(QJsonDocument(record).toJson(QJsonDocument::Indented)).trimmed():lines.join('\n'));
         return;
     }
-    auto paths=productPaths(tool,output,reply);
+    auto paths=tool.id=="segment-export"?exportedSegments(output,reply):productPaths(tool,output,reply);
     if(paths.isEmpty())paths<<data.value("output").toString()<<output;
     QMap<QString,QString> names;
     if(tool.id=="extract-channel")for(const auto& item:data["outputs"].toArray()){
@@ -348,6 +385,7 @@ void PreviewWindow::updateComparison(){
     const auto file=assetName?assetName(path):QFileInfo(path).fileName();
     const int frame=property("sequenceFrame").toInt();
     caption->setText(file+(jobCaption.isEmpty()?QString():("   ·   "+jobCaption))+
+        (jobSampling.isEmpty()?QString():("   ·   "+jobSampling))+
         (frame>=0?QString("   ·   第 %1 帧").arg(frame+1):QString())+
         (on&&!original.isNull()?QString("   ·   左：原图    右：处理结果"):QString()));
 }

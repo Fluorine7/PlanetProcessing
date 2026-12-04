@@ -224,6 +224,7 @@ void writeStackReport(const fs::path& path,const StackResult& r){
      <<",\"uncovered_pixels_total\":"<<r.uncoveredTotal<<",\"cfa_uncovered_channel_samples\":"<<r.cfaUncoveredSamples
      <<",\"sigma_applied\":"<<(r.sigmaApplied?"true":"false")<<",\"sigma_rejected_samples\":"<<r.sigmaRejectedSamples
      <<",\"contributing_frames\":"<<r.contributingFrames<<",\"contributing_utc_count\":"<<r.timedFrames
+     <<",\"requested_percent\":"<<r.requestedPercent<<",\"time_basis\":\""<<jsonEscape(r.observation.basis)<<"\""
      <<",\"utc_midpoint\":\""<<utcString(r.observation.ticks)<<"\""
      <<",\"tracking_cache_hits\":"<<r.trackingCacheHits<<",\"tracking_cache_misses\":"<<r.trackingCacheMisses<<",\"timing\":{\"read_seconds\":"<<r.readSeconds<<",\"local_match_seconds\":"<<r.matchSeconds<<",\"accumulation_seconds\":"<<r.accumulationSeconds<<",\"speckle_seconds\":"<<r.speckleSeconds<<",\"fourier_seconds\":"<<r.fourierSeconds<<"}}\n";
 }

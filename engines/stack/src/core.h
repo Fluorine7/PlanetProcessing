@@ -207,6 +207,7 @@ struct Analysis {
 };
 struct StackResult {
     Image image; int used=0; double seconds=0; fs::path file;
+    float requestedPercent=0;
     int speckleFrames=0; uint64_t uncoveredPixels=0,uncoveredTotal=0;
     double readSeconds=0,matchSeconds=0,accumulationSeconds=0,speckleSeconds=0;
     std::string speckleStatus="not_requested";
