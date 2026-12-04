@@ -77,7 +77,9 @@ SequenceSource::SequenceSource(const fs::path& path,std::atomic<bool>* cancel,Se
             if(!line.empty()&&line.back()=='\r')line.pop_back();if(line.empty()||line[0]=='#')continue;fs::path image=wide(line);if(image.is_relative())image=path.parent_path()/image;if(!isImagePath(image))throw std::runtime_error("Sequence list contains unsupported image type");d.paths.push_back(image);}
     }else if(isImagePath(path))d.paths.push_back(path);else throw std::runtime_error("Unsupported input; use SER, AVI, an image directory or .smslist");
     if(d.paths.empty()||d.paths.size()>0x7fffffff)throw std::runtime_error("No supported images in sequence");
-    const auto first=inspectRaster(d.paths.front());info.w=first.w;info.h=first.h;info.bits=32;info.color=first.channels==3?100:0;info.frames=uint32_t(d.paths.size());info.format="image sequence";
+    const auto first=inspectRaster(d.paths.front());
+    info.w=first.w;info.h=first.h;info.bits=32;info.color=first.channels==3?100:first.bayer;
+    info.frames=uint32_t(d.paths.size());info.format="image sequence";
     // Ordinary browsing needs the list order and the requested image. Ranking, processing
     // and explicit inspection also validate every entry and compute the sequence fingerprint.
     if(metadata==SequenceMetadata::Preview)return;
@@ -94,7 +96,14 @@ fs::path SequenceSource::imagePath(uint32_t index) const {
 Image SequenceSource::frame(uint32_t index) const {
     auto& d=*data;if(index>=info.frames)throw std::runtime_error("Sequence frame index out of range");
     if(d.video)return d.video->reader->frame(index);
-    if(!d.stream&&!d.indexed){Image im=readImage(d.paths.at(index));if(info.w&& (im.w!=info.w||im.h!=info.h||im.c!=info.channels()))throw std::runtime_error("Image sequence dimensions or channels differ");return im;}
+    if(!d.stream&&!d.indexed){
+        const auto& path=d.paths.at(index);
+        if(isMosaicColor(info.color)&&inspectRaster(path).bayer!=info.color)
+            throw std::runtime_error("FITS sequence contains inconsistent BAYERPAT values");
+        Image im=readImage(path);
+        if(im.w!=info.w||im.h!=info.h||im.c!=info.channels())throw std::runtime_error("Image sequence dimensions or channels differ");
+        return im;
+    }
     std::lock_guard<std::mutex> guard(d.mutex);std::vector<uint8_t> raw;BITMAPINFOHEADER* header=nullptr;
     if(d.rawAvi){
         if(d.indexed)d.indexed->readFrame(index,raw);

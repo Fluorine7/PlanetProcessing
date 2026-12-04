@@ -44,8 +44,15 @@ const QVector<Tool>& catalog() {
         const Field stride=n("step","帧步长",1,1,100000);
         auto transparency=choice("transparency-recovery","透明度变化补偿",{"关闭","启用"});
         transparency.switchFlag=true;
-        const auto scale=choice("drizzle","输出倍率",{"1.5","2","3"});
-        const auto dropSize=n("pixfrac","像素覆盖比例",.8,.1,1,2);
+        const auto scale=choice("drizzle","输出倍率",{"1.5","2","2.5","3","4"});
+        const auto kernel=choice("drizzle-kernel","水滴核",{"auto-gaussian","auto-square","gaussian","square"},
+                                 {"自动高斯","自动方形","手动高斯","手动方形"});
+        const auto dropSize=n("pixfrac","方形水滴宽度 pixfrac",.8,.1,1.15,2);
+        const auto drizzleSigma=n("drizzle-sigma","高斯 σ（原始像素）",.45,.1,1.5,2);
+        auto drizzleQuality=choice("drizzle-quality-weights","按帧质量加权",{"关闭","启用"});
+        drizzleQuality.switchFlag=true;
+        auto drizzleFlux=choice("drizzle-flux-normalize","逐帧亮度补偿",{"关闭","启用"});
+        drizzleFlux.switchFlag=true;
         const Field dark=file("dark","主暗场（可选）"), flat=file("flat","主平场（可选）"), mask=file("defect-map","坏点图（可选）");
         auto sequence=[&](QString id,QString name,QString group,QString mark,QString cmd,QVector<Field> fields){
             items.push_back({id,name,group,mark,Input::Sequence,Engine::Stack,cmd,fields});
@@ -134,8 +141,10 @@ const QVector<Tool>& catalog() {
         sequence("analyze","帧质量与择优导出",stacking,"∿","analyze",{target,quality,n("noise","抗噪级别（0 自动）",4,0,8),first,last,stride});
         sequence("stabilize","序列稳像",stacking,"◎","export-frames",{target,first,last});
         sequence("stack","多点择优叠加",stacking,"Σ","stack",{target,percent,ap,first,last,stride,transparency,dark,flat,mask});
-        sequence("drizzle","Drizzle 叠加",stacking,"▧","stack",{target,percent,ap,scale,dropSize,first,last,stride,dark,flat,mask});
-        sequence("cfa-drizzle","原始 Bayer Drizzle 叠加",stacking,"CFA","stack",{target,percent,ap,scale,dropSize,first,last,stride,dark,flat,mask});
+        sequence("drizzle","Drizzle 叠加",stacking,"▧","stack",{target,percent,ap,scale,kernel,dropSize,drizzleSigma,
+            drizzleQuality,drizzleFlux,first,last,stride,dark,flat,mask});
+        sequence("cfa-drizzle","原始 Bayer Drizzle 叠加",stacking,"CFA","stack",{target,percent,ap,scale,kernel,dropSize,drizzleSigma,
+            drizzleQuality,drizzleFlux,first,last,stride,dark,flat,mask});
         sequence("sigma-stack","Sigma 异常值剔除叠加",stacking,"σ","stack",{target,percent,ap,n("sigma-clip","剔除阈值（σ，至少叠加 4 帧）",2.5,1.5,10,2),transparency,first,last,stride,dark,flat,mask});
         sequence("multi-stack","多比例择优叠加",stacking,"Σ%","stack",{target,n("percent","第一档（%）",10,.1,100,1),
             n("percent-2","第二档（%，0 跳过）",30,0,100,1),n("percent-3","第三档（%，0 跳过）",50,0,100,1),
@@ -475,7 +484,12 @@ const QVector<Tool>& scriptTools(){
         fields<<findTool("ranked-export")->fields.back();
         for(const auto& field:findTool("stack")->fields)
             if(QStringList{"percent","ap-size","edge-aps","expand","aps","stack-output"}.contains(field.key))fields<<field;
-        fields<<choice("scale","叠加倍率",{"1","1.5","2","3"});
+        const auto* drizzle=findTool("drizzle");
+        for(const auto& field:drizzle->fields){
+            if(field.key=="drizzle"){
+                auto scale=field;scale.key="scale";scale.label="叠加倍率";scale.choices.prepend("1");scale.initial=QString("1");fields<<scale;
+            }else if(field.key.startsWith("drizzle-")||field.key=="pixfrac")fields<<field;
+        }
         fields<<choice("preview-range","预览计算范围",{"自动抽样","完整帧范围"});
         return QVector<Tool>{{"script-as4","序列分析与叠加","脚本","Σ",Input::Sequence,Engine::Script,"script-as4",fields}};
     }();
@@ -626,7 +640,8 @@ QStringList argumentsFor(const Tool& t,const QString& input,const QString& outpu
     else args={"--input",input,"--export",output,"--hf-strength","0","--lf-strength","0"};
     for(const auto& f:t.fields) {
         if(f.key=="sequence-output")continue;
-        const auto v=params.value(f.key,f.initial).toString();
+        const auto v=f.key=="drizzle-kernel"&&params.contains("pixfrac")&&!params.contains(f.key)?
+            QString("square"):params.value(f.key,f.initial).toString();
         if(t.id=="as3-stack"&&f.key=="as3"){args.insert(2,"--as3");args.insert(3,v);continue;}
         if(f.key=="stack-output"){
             if(v==f.choices.value(1))args<<"--no-tiff"<<"--fits";

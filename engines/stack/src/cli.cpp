@@ -34,7 +34,9 @@ Options:
   --ap-size 64 --search 8 --noise 4 --reference 16 --threads 0
   --ap-brightness .04 --ap-contrast .002 --aps <x,y,size-per-line.csv>
   --global-only --global-quality --single-scale
-  --drizzle 1|1.5|2|3 --pixfrac .8 --roi x,y,width,height
+  --drizzle 1|1.5|2|2.5|3|4 --pixfrac .8 --roi x,y,width,height
+  --drizzle-kernel auto-gaussian|auto-square|gaussian|square --drizzle-sigma .45
+  --drizzle-quality-weights --drizzle-flux-normalize
   --raw-cfa-drizzle          (integrate original Bayer photosites)
   --resample-2x             (2x cubic output grid)
   --supersample-cubic       (use interpolated enlarged-frame coadd instead of area Drizzle)
@@ -187,6 +189,10 @@ int wmain(int argc,wchar_t** argv){
             else if(key=="--exhaustive-search")o.exhaustiveSearch=true;
             else if(key=="--ap-brightness")o.apMinBrightness=std::stof(value());else if(key=="--ap-contrast")o.apMinContrast=std::stof(value());
             else if(key=="--drizzle")o.drizzle=std::stof(value());else if(key=="--pixfrac")o.pixfrac=std::stof(value());else if(key=="--normalize")o.normalizeTo=std::stof(value());else if(key=="--sharpen")o.sharpenAmount=std::stof(value());
+            else if(key=="--drizzle-kernel")o.drizzleKernel=parseDrizzleKernel(value());
+            else if(key=="--drizzle-sigma")o.drizzleSigma=std::stof(value());
+            else if(key=="--drizzle-quality-weights")o.drizzleQualityWeights=true;
+            else if(key=="--drizzle-flux-normalize")o.drizzleFluxNormalize=true;
             else if(key=="--chroma-prefilter")o.chromaPrefilter=std::stof(value());
             else if(key=="--supersample-cubic")o.cubicSupersampling=true;
             else if(key=="--resample-2x"){o.drizzle=2;o.cubicSupersampling=true;}

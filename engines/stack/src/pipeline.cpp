@@ -31,6 +31,7 @@ static uint64_t trackingTagFor(const SerInfo& info,const Options& opt,const Imag
     return tag?tag:1;
 }
 Pipeline::Pipeline(const SerReader& s,Options o,Progress p,std::atomic<bool>* c):ser(s),opt(std::move(o)),cancel(c),progress(std::move(p)){
+    const bool studioDrizzle=opt.drizzleKernel!=DrizzleKernel::Legacy;
     if(!std::isfinite(opt.chromaPrefilter)||opt.chromaPrefilter<0||opt.chromaPrefilter>3)throw std::runtime_error("Chroma prefilter sigma must be between 0 and 3 input pixels");
     for(float v:{opt.apMinBrightness,opt.apMinContrast,opt.drizzle,opt.pixfrac,opt.normalizeTo,opt.sharpenAmount,opt.speckleStrength,opt.speckleCutoff,opt.speckleMaxGain,opt.fourierPower,opt.fourierStrength,opt.rotationRate,opt.fps,opt.maxRotation,opt.referencePercent,opt.referenceCenterPercent,opt.keepBestPercent,opt.blurHorizontal,opt.blurVertical,opt.sharpRawBlend,opt.planetThreshold})if(!std::isfinite(v))throw std::runtime_error("Options must be finite numbers");
     if(opt.threads>0)omp_set_num_threads(opt.threads);
@@ -39,9 +40,12 @@ Pipeline::Pipeline(const SerReader& s,Options o,Progress p,std::atomic<bool>* c)
     if(opt.step<1||opt.first<0||opt.first>=int(s.info.frames)||opt.last<-1||opt.last>=int(s.info.frames)||
        (opt.last>=0&&opt.last<opt.first)||opt.maxFrames<0||opt.noiseRobust<0||opt.noiseRobust>10||
        opt.apSize<12||opt.apSize>1024||opt.searchRadius<1||opt.searchRadius>48||opt.referenceFrames<1||opt.threads<0||opt.threads>256||opt.apMinBrightness<0||opt.apMinBrightness>1||opt.apMinContrast<0||opt.sharpenAmount<0||opt.sharpenAmount>10||
-       opt.drizzle<1||opt.drizzle>3||opt.pixfrac<=0||opt.pixfrac>1||opt.normalizeTo<0||opt.normalizeTo>1||
+       opt.drizzle<1||opt.drizzle>(studioDrizzle?4:3)||opt.pixfrac<=0||opt.pixfrac>(studioDrizzle?1.15f:1.f)||opt.normalizeTo<0||opt.normalizeTo>1||
        opt.speckleStrength<0||opt.speckleStrength>1||opt.speckleCutoff<=0||opt.speckleCutoff>1||opt.speckleMaxGain<1||opt.speckleMaxGain>8||opt.fourierPower<0||opt.fourierPower>16||opt.fourierStrength<0||opt.fourierStrength>1)
         throw std::runtime_error("Processing option outside supported range");
+    if(studioDrizzle&&(!std::isfinite(opt.drizzleSigma)||opt.drizzleSigma<.1f||opt.drizzleSigma>1.5f||
+                      opt.drizzle<=1||opt.cubicSupersampling))
+        throw std::runtime_error("AstroDrizzle requires scale above 1x and a Gaussian sigma between 0.1 and 1.5 input pixels");
     if(opt.expand&&opt.cropValid)throw std::runtime_error("Expand and common-area crop are mutually exclusive");
     if(!std::isfinite(opt.backgroundPercentile)||opt.backgroundPercentile<=0||opt.backgroundPercentile>50)
         throw std::runtime_error("Background percentile must be in (0,50]");
@@ -100,10 +104,12 @@ Pipeline::Pipeline(const SerReader& s,Options o,Progress p,std::atomic<bool>* c)
     if(!defects.empty()&&defects.c!=1)throw std::runtime_error("Defect map must be single-plane");
     int calibrationColor=opt.colorOverride<0?s.info.color:opt.colorOverride;
     if(isMosaicColor(calibrationColor)&&!flat.empty()&&flat.c==1&&!dark.empty()&&dark.c==3)throw std::runtime_error("A raw CFA flat needs a raw mono dark, not an RGB dark");
-    if(opt.rawCfaDrizzle&&(calibrationColor<8||calibrationColor>11||opt.drizzle<=1||
-       opt.cubicSupersampling||dark.c==3||flat.c==3||opt.blurHorizontal>0||opt.blurVertical>0||opt.chromaPrefilter>0||
-       opt.rowNoise||opt.columnNoise||opt.backgroundValue>=0))
+    const bool directBayer=calibrationColor>=8&&calibrationColor<=11&&opt.drizzle>1&&
+        !opt.cubicSupersampling&&dark.c!=3&&flat.c!=3&&opt.blurHorizontal==0&&opt.blurVertical==0&&opt.chromaPrefilter==0&&
+        !opt.rowNoise&&!opt.columnNoise&&opt.backgroundValue<0;
+    if(opt.rawCfaDrizzle&&!directBayer)
         throw std::runtime_error("Raw CFA Drizzle needs RGB Bayer input, area Drizzle above 1x, mono masters and direct photosite samples");
+    opt.rawCfaDrizzle|=studioDrizzle&&directBayer;
     trackingTag=trackingTagFor(s.info,opt,dark,flat,defects);
 }
 void Pipeline::checkCancel() const {if(cancel&&cancel->load())throw std::runtime_error("Cancelled");}
@@ -349,7 +355,7 @@ Analysis Pipeline::analyze(){
     #pragma omp parallel for schedule(dynamic)
     for(int i=0;i<n;++i){if(failed.load(std::memory_order_relaxed))continue;try{Image im=load(a.frames[i].index);if(std::max(im.w,im.h)>1200){float s=1200.f/std::max(im.w,im.h);im=resize(im,std::max(8,int(im.w*s)),std::max(8,int(im.h*s)));}a.frames[i].quality=quality(im,a.effectiveNoise,opt.qualityEstimator);
         if(opt.rejectAbrupt)a.frames[i].level=float(mean(im));
-        if(opt.transparencyRecovery)a.frames[i].contrast=frameContrast(im);
+        if(opt.transparencyRecovery||opt.drizzleFluxNormalize)a.frames[i].contrast=frameContrast(im);
         #pragma omp critical(sms_progress)
         {++completed;if(progress&&reportFrame(completed,n))progress("Quality analysis",completed,n);}
     }catch(const std::exception& e){failed=true;
@@ -414,6 +420,7 @@ Analysis Pipeline::analyze(){
     alignFrames(a);
     if(opt.doubleReference){
         Options bootstrap=opt;bootstrap.doubleReference=false;bootstrap.drizzle=1;bootstrap.rawCfaDrizzle=false;bootstrap.expand=false;bootstrap.cropValid=false;bootstrap.normalizeTo=0;bootstrap.rgbAlign=false;bootstrap.forceRgb=false;bootstrap.method=Options::Method::Lucky;bootstrap.saveCoverage=false;bootstrap.sharpenFilter.clear();
+        bootstrap.drizzleKernel=DrizzleKernel::Legacy;bootstrap.pixfrac=.8f;
         int requested=opt.counts.empty()?opt.percentages.empty()?std::min(n,opt.referenceFrames):std::max(1,int(std::round(n*opt.percentages.front()/100))):opt.counts.front();
         Pipeline initial(ser,bootstrap,progress,cancel);if(progress)progress("First pass reference stack",0,1);auto first=initial.stack(a,requested);a.reference=std::move(first.image);a.bootstrapFrames=first.used;a.referencePasses=2;
         a.aps=opt.local?makeAPs(a.reference,opt):std::vector<AP>{};if(uint64_t(n)*a.aps.size()>200000000)throw std::runtime_error("Too many AP/frame scores after rebuilding reference");if(opt.localQuality)a.localScores.assign(size_t(n)*a.aps.size(),0);alignFrames(a);
@@ -517,6 +524,44 @@ static void rotatedDrops(const Image& im,float x,float y,float scale,float pixfr
         add(xx,yy,float(std::abs(area)*.5));
     }
 }
+// Inverse lookup of the same contributions as the upstream forward projection.
+// The AP displacement is evaluated once per output pixel. Calibrated samples
+// are never resampled before their kernel weights enter numerator/denominator.
+template<class Add>
+static void astroDrops(const Image& im,float x,float y,float scale,const DrizzleProfile& profile,bool rotated,Add add){
+    const double radius=profile.gaussian?2.5*profile.parameter:.5*(profile.parameter+1./scale);
+    if(!profile.gaussian){
+        // Upstream rotated square uses separable overlap in the drop axes.
+        axisDrops(im,x,y,scale,float(profile.parameter),add);
+        return;
+    }
+    const int x0=std::max(0,int(std::ceil(x-radius))),x1=std::min(im.w-1,int(std::floor(x+radius)));
+    const int y0=std::max(0,int(std::ceil(y-radius))),y1=std::min(im.h-1,int(std::floor(y+radius)));
+    const double invVariance=.5/(profile.parameter*profile.parameter);
+    if(rotated){
+        const double limit=radius*radius;
+        for(int yy=y0;yy<=y1;++yy)for(int xx=x0;xx<=x1;++xx){
+            const double dx=xx-double(x),dy=yy-double(y),r2=dx*dx+dy*dy;
+            if(r2<=limit)add(xx,yy,std::exp(-r2*invVariance));
+        }
+    }else{
+        // Sigma is bounded at 1.5 pixels, so support spans at most eight sites.
+        std::array<double,8> horizontal{};
+        for(int xx=x0;xx<=x1;++xx){
+            const double dx=xx-double(x);
+            horizontal[xx-x0]=std::exp(-dx*dx*invVariance);
+        }
+        for(int yy=y0;yy<=y1;++yy){
+            const double dy=yy-double(y),vertical=std::exp(-dy*dy*invVariance);
+            for(int xx=x0;xx<=x1;++xx)add(xx,yy,horizontal[xx-x0]*vertical);
+        }
+    }
+}
+static double median(std::vector<double> samples){
+    auto middle=samples.begin()+samples.size()/2;
+    std::nth_element(samples.begin(),middle,samples.end());
+    return samples.size()%2?*middle:(*middle+*std::max_element(samples.begin(),middle))*.5;
+}
 static Rect largestValidRectangle(const Image& mask){
     std::vector<int> heights(mask.w),stack;Rect best;int bestArea=0;
     for(int y=0;y<mask.h;++y){for(int x=0;x<mask.w;++x)heights[x]=mask.at(x,y)>.5f?heights[x]+1:0;stack.clear();
@@ -596,6 +641,36 @@ StackResult Pipeline::stack(const Analysis& a,int count){
     // Speckle/Fourier use an ordered quality-selected burst. Ordinary lucky
     // imaging can stream the very same contributors in source order instead.
     if(opt.method==Options::Method::Lucky)std::sort(work.begin(),work.end(),[&](int x,int y){return a.frames[x].index<a.frames[y].index;});
+    const bool studioDrizzle=opt.drizzleKernel!=DrizzleKernel::Legacy;
+    std::vector<double> qualityWeights,fluxScales;
+    const bool rotateKernel=std::any_of(work.begin(),work.end(),[&](int i){return std::abs(a.frames[i].angle)>1e-4f;});
+    if(studioDrizzle){
+        std::vector<Shift> phases;
+        phases.reserve(work.size());
+        for(int i:work)phases.push_back(a.frames[i].shift);
+        if(progress)progress("Drizzle phase coverage",0,1);
+        result.drizzleProfile=drizzleProfile(opt.drizzleKernel,opt.drizzleSigma,opt.pixfrac,opt.drizzle,mosaic!=0,phases,cancel);
+        result.drizzleBayer=mosaic!=0;
+        if(opt.drizzleQualityWeights){
+            std::vector<double> qualities,deviations;
+            for(int i:work)qualities.push_back(a.frames[i].quality);
+            const double center=median(qualities);
+            for(double q:qualities)deviations.push_back(std::abs(q-center));
+            const double spread=1.4826*median(std::move(deviations));
+            for(double q:qualities)
+                qualityWeights.push_back(spread>1e-12?std::clamp(1.+.35*(q-center)/spread,.4,1.8):1.);
+        }
+        if(opt.drizzleFluxNormalize){
+            std::vector<double> contrasts;
+            for(int i:work)contrasts.push_back(a.frames[i].contrast);
+            const double center=median(contrasts);
+            for(double contrast:contrasts)fluxScales.push_back(center>1e-5?std::clamp(contrast/center,.25,3.):1.);
+        }
+    }
+    const auto* profile=result.drizzleProfile?&*result.drizzleProfile:nullptr;
+    const double kernelSupport=profile&&profile->gaussian?2.5*profile->parameter:0.;
+    const double coverageScale=profile&&profile->gaussian?
+        1./std::max(1.,2*pi*profile->parameter*profile->parameter):1.;
     auto accumulatePass=[&](bool clipping){
         const int jobs=int(work.size());
         for(int job=0;job<jobs;++job){checkCancel();const int i=work[job];
@@ -638,6 +713,8 @@ StackResult Pipeline::stack(const Analysis& a,int count){
             for(int j=0;j<m;++j){if(selected[size_t(i)*m+j]||(fourier&&cacheFrame)){shifts[j]=matchers[j].match(*matching);if(shifts[j].confidence<.25f||std::hypot(shifts[j].x,shifts[j].y)>opt.searchRadius*1.4f)shifts[j]={0,0,0};}}
             result.matchSeconds+=elapsed(stage);stage=Clock::now();
             Shift g=a.frames[i].shift;
+            const double frameWeight=qualityWeights.empty()?1.:qualityWeights[job];
+            const double flux=fluxScales.empty()?1.:fluxScales[job];
             float cs=float(std::cos(a.frames[i].angle*pi/180)),sn=float(std::sin(a.frames[i].angle*pi/180)),cx=(w-1)*.5f,cy=(h-1)*.5f;
             // Build a smooth displacement field. AP selection weights are interpolated
             // with displacement numerators, so changing contributors cannot create seams.
@@ -659,54 +736,58 @@ StackResult Pipeline::stack(const Analysis& a,int count){
                 int margin=m?opt.searchRadius:0;
                 if(opt.cropValid&&global[i]&&(sx<margin||sy<margin||sx>im.w-1-margin||sy>im.h-1-margin))common.at(xx,yy)=0;
                 bool area=opt.drizzle>1&&!opt.cubicSupersampling;
-                float support=area?.5f*opt.pixfrac+(std::abs(cs)+std::abs(sn))*.5f/opt.drizzle:0;
+                const double drop=profile?profile->parameter:opt.pixfrac;
+                const double support=profile&&profile->gaussian?kernelSupport:
+                    area?.5*drop+(std::abs(cs)+std::abs(sn))*.5/opt.drizzle:0.;
                 if(field.weight<1e-8f||sx< -support||sy< -support||sx>im.w-1+support||sy>im.h-1+support)continue;
-                float vals[3]{},coverage=1;
+                float vals[3]{};
+                double coverage=1;
                 size_t pixel=size_t(yy)*ow+xx;
                 if(area){
                     coverage=0;
-                    float measured[3]{};
-                    auto add=[&](int inputX,int inputY,float overlap){
+                    double measured[3]{},numerator[3]{};
+                    auto add=[&](int inputX,int inputY,double overlap){
                         coverage+=overlap;
                         if(mosaic){
                             int channel=bayerChannel(mosaic,inputX+opt.roi.x,inputY+opt.roi.y);
-                            vals[channel]+=overlap*raw.at(inputX,inputY);
+                            numerator[channel]+=overlap*raw.at(inputX,inputY);
                             measured[channel]+=overlap;
                         }else{
-                            for(int channel=0;channel<c;++channel)vals[channel]+=overlap*im.at(inputX,inputY,channel);
+                            for(int channel=0;channel<c;++channel)numerator[channel]+=overlap*im.at(inputX,inputY,channel);
                         }
                     };
-                    if(std::abs(sn)>1e-8f)rotatedDrops(im,sx,sy,opt.drizzle,opt.pixfrac,cs,sn,add);
+                    if(profile)astroDrops(im,sx,sy,opt.drizzle,*profile,rotateKernel,add);
+                    else if(std::abs(sn)>1e-8f)rotatedDrops(im,sx,sy,opt.drizzle,opt.pixfrac,cs,sn,add);
                     else axisDrops(im,sx,sy,opt.drizzle,opt.pixfrac,add);
                     if(mosaic){
-                        double scale=double(field.weight)*opt.drizzle*opt.drizzle;
+                        const double scale=double(field.weight)*frameWeight*(profile&&profile->gaussian?1.:opt.drizzle*opt.drizzle);
                         if(!clipping)weights[pixel]+=scale*coverage;
                         for(int channel=0;channel<3;++channel){
                             auto sample=pixel*3+channel;
                             double contribution=scale*measured[channel];
                             if(clipping){
                                 if(contribution<=0)continue;
-                                if(std::abs(vals[channel]/measured[channel]-centers[sample])>limits[sample]){
+                                if(std::abs(numerator[channel]/(measured[channel]*flux)-centers[sample])>limits[sample]){
                                     ++rejectedSamples;
                                     continue;
                                 }
                                 weights[pixel]+=contribution;
                             }
                             if(!squares.empty()&&contribution>0){
-                                double value=double(vals[channel])/measured[channel];
+                                double value=numerator[channel]/(measured[channel]*flux);
                                 squares[sample]+=contribution*value*value;
                                 ++observations[sample];
                             }
-                            accumulated[sample]+=scale*vals[channel];
+                            accumulated[sample]+=scale*numerator[channel]/flux;
                             channelWeights[sample]+=contribution;
                         }
                         continue;
                     }
-                    if(coverage>1e-12f)for(int channel=0;channel<c;++channel)vals[channel]/=coverage;
+                    if(coverage>1e-12)for(int channel=0;channel<c;++channel)vals[channel]=float(numerator[channel]/(coverage*flux));
                 }else if(opt.drizzle>1&&opt.cubicSupersampling)im.samplePixel(sx,sy,vals,Resampling::Cubic);
                 else if(c==1)vals[0]=im.sample(sx,sy,0,opt.resampling);
                 else im.samplePixel(sx,sy,vals,opt.resampling);
-                double wt=double(field.weight)*(area?double(coverage)*opt.drizzle*opt.drizzle:1.);
+                const double wt=double(field.weight)*frameWeight*(area?coverage*(profile&&profile->gaussian?1.:opt.drizzle*opt.drizzle):1.);
                 if(clipping){
                     bool rejected=false;
                     for(int ch=0;ch<c;++ch){
@@ -770,13 +851,18 @@ StackResult Pipeline::stack(const Analysis& a,int count){
     Image output(ow,oh,c),weight(ow,oh);
     for(int y=0;y<oh;++y)for(int x=0;x<ow;++x){
         size_t pixel=size_t(y)*ow+x;
-        weight.p[pixel]=float(weights[pixel]);
+        if(profile&&mosaic){
+            const auto channels=channelWeights.data()+pixel*3;
+            // A pixel missing any colour is not fully covered.
+            weight.p[pixel]=float(*std::min_element(channels,channels+3)*4*coverageScale);
+        }else weight.p[pixel]=float(weights[pixel]*coverageScale);
         for(int channel=0;channel<c;++channel){
             auto sample=pixel*c+channel;
             double denominator=mosaic?channelWeights[sample]:weights[pixel];
             if(denominator>1e-8){output.p[sample]=float(accumulated[sample]/denominator);continue;}
             if(result.sigmaApplied&&std::isfinite(centers[sample])){output.p[sample]=centers[sample];continue;}
             if(mosaic)++result.cfaUncoveredSamples;
+            if(profile)continue;
             float rx=canvasX+(x+.5f)/opt.drizzle-.5f,ry=canvasY+(y+.5f)/opt.drizzle-.5f;
             if(rx>=-.5f&&ry>=-.5f&&rx<w-.5f&&ry<h-.5f)
                 output.p[sample]=a.reference.sample(rx,ry,channel,opt.resampling);
@@ -822,7 +908,13 @@ StackResult Pipeline::stack(const Analysis& a,int count){
     }
     for(float& v:weight.p)v=std::clamp(v/count,0.f,1.f);
     result.originX=canvasX+(validCrop.x+.5f)/opt.drizzle-.5f;result.originY=canvasY+(validCrop.y+.5f)/opt.drizzle-.5f;
-    for(int y=0;y<weight.h;++y)for(int x=0;x<weight.w;++x)if(weight.at(x,y)<1e-8f){++result.uncoveredTotal;float rx=result.originX+x/opt.drizzle,ry=result.originY+y/opt.drizzle;if(rx>=-.5f&&ry>=-.5f&&rx<w-.5f&&ry<h-.5f)++result.uncoveredPixels;}
+    for(int y=0;y<weight.h;++y)for(int x=0;x<weight.w;++x){
+        if(weight.at(x,y)>=1e-8f)continue;
+        ++result.uncoveredTotal;
+        if(profile)continue;
+        const float rx=result.originX+x/opt.drizzle,ry=result.originY+y/opt.drizzle;
+        if(rx>=-.5f&&ry>=-.5f&&rx<w-.5f&&ry<h-.5f)++result.uncoveredPixels;
+    }
     result.image=std::move(output);if(opt.saveCoverage)result.coverage=std::move(weight);result.used=count;result.seconds=elapsed(start);result.speckleFrames=speckle?int(burst.size()):0;return result;
 }
 std::vector<StackResult> Pipeline::run(const Analysis* existing){

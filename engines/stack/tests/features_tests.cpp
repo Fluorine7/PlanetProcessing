@@ -27,6 +27,76 @@ int main(){try{
      o.expand=false;o.cropValid=true;Pipeline cropped(source,o);auto c=cropped.stack(a,2);expect(c.image.w==54&&c.originX==5,"Common-area crop finds an entirely valid rectangle");
      o.cropValid=false;o.drizzle=1.5f;a.frames[0].angle=3;a.frames[1].angle=-3;Pipeline drizzle(source,o);auto d=drizzle.stack(a,2);expect(std::abs(mean(d.image)-.4)<1e-4,"Rotated pixel-overlap Drizzle preserves a constant field");}
     {
+        const std::array<Shift,1> centered{{{0,0,1}}};
+        const auto mono=drizzleProfile(DrizzleKernel::AutoGaussian,.45,.8,2,false,centered,nullptr);
+        const auto bayer=drizzleProfile(DrizzleKernel::AutoGaussian,.45,.8,2,true,centered,nullptr);
+        expect(mono.parameter==.40&&bayer.parameter==.80&&bayer.minimumRelativeWeight>=.25,
+               "AstroDrizzle phase simulation agrees with upstream for a single undithered phase");
+        Image sourceImage(32,32,1,.2f);
+        sourceImage.at(16,16)=.9f;
+        writeSer(dir/"kernel.ser",{sourceImage});
+        SerReader source(dir/"kernel.ser");
+        Analysis a;a.reference=source.frame(0);a.frames={{0,1,{0,0,1},true}};
+        Options options;options.local=false;options.threads=2;options.drizzle=2;options.drizzleSigma=.45f;
+        options.drizzleKernel=DrizzleKernel::Gaussian;
+        auto gaussian=Pipeline(source,options).stack(a,1);
+        auto analytic=[&](double x,double y,bool radial){
+            double total=0,sum=0;
+            for(int yy=14;yy<=18;++yy)for(int xx=14;xx<=18;++xx){
+                double dx=xx-x,dy=yy-y;
+                if(radial?std::hypot(dx,dy)>1.125:std::max(std::abs(dx),std::abs(dy))>1.125)continue;
+                const double w=std::exp(-.5*(dx*dx+dy*dy)/(.45*.45));
+                total+=w;sum+=w*a.reference.at(xx,yy);
+            }
+            return sum/total;
+        };
+        expect(std::abs(gaussian.image.at(32,32)-analytic(15.75,15.75,false))<1e-6,
+               "Gaussian projection matches upstream separable numerator/denominator");
+        a.frames[0].angle=12;
+        const double theta=12*pi/180;
+        expect(std::abs(Pipeline(source,options).stack(a,1).image.at(32,32)-
+            analytic(15.5+.25*(std::cos(theta)-std::sin(theta)),15.5+.25*(std::cos(theta)+std::sin(theta)),true))<1e-6,
+            "Rotated Gaussian projection matches the radial kernel");
+        a.frames[0].angle=0;options.drizzleKernel=DrizzleKernel::Square;options.pixfrac=1;
+        expect(std::abs(Pipeline(source,options).stack(a,1).image.at(32,32)-a.reference.at(16,16))<1e-6,
+               "Square overlap retains original samples at aligned output pixels");
+        options.drizzle=4;options.pixfrac=.1f;
+        const auto narrow=Pipeline(source,options).stack(a,1);
+        expect(narrow.uncoveredTotal>0&&narrow.uncoveredPixels==0&&narrow.image.at(64,64)==0,
+               "Uncovered AstroDrizzle samples stay empty and are not reported as reference-filled");
+    }
+    {
+        const auto folder=dir/"raw-fits";
+        fs::create_directory(folder);
+        Image mosaic(48,40);
+        const std::array<float,3> values{.7f,.4f,.18f};
+        for(int y=0;y<mosaic.h;++y)for(int x=0;x<mosaic.w;++x)mosaic.at(x,y)=values[bayerChannel(8,x,y)];
+        const auto first=folder/"frame1.fits",second=folder/"frame2.fits";
+        const auto utc=parseUtc("2026-11-30T19:00:00");
+        for(const auto& path:{first,second}){
+            writeFits(path,mosaic,referenceObservation({},utc+(path==second?170000:0),{}));
+            std::fstream file(path,std::ios::in|std::ios::out|std::ios::binary);
+            std::string header(2880,' ');file.read(header.data(),header.size());
+            const auto end=header.find("END     ");
+            std::string pattern="BAYERPAT= 'RGGB'";
+            pattern.resize(80,' ');
+            header.replace(end,80,pattern);header.replace(end+80,3,"END");
+            file.seekp(0);file.write(header.data(),header.size());
+        }
+        SerReader raw(folder);
+        expect(raw.info.color==8&&raw.frame(0,-1,true).p==mosaic.p,"Bayer FITS recognized in top-down sensor coordinates");
+        raw.exportSer(dir/"ranked-bayer.ser",{0,1});
+        SerReader exported(dir/"ranked-bayer.ser");
+        expect(exported.info.color==8&&exported.info.hasTimestamps&&exported.timestamp(1)==utc+170000,
+               "Global ranking export preserves both the raw pattern and FITS UTC");
+        Analysis a;a.reference=exported.frame(0);a.frames={{0,1},{1,1}};
+        Options options;options.threads=2;options.drizzle=2;options.drizzleKernel=DrizzleKernel::AutoGaussian;
+        auto result=Pipeline(exported,options).stack(a,2);
+        expect(result.drizzleBayer&&result.image.c==3,"Regular AstroDrizzle automatically selects raw Bayer");
+        for(int channel=0;channel<3;++channel)
+            expect(std::abs(result.image.at(48,40,channel)-values[channel])<1e-5,"CFA projection normalizes photosite channels independently");
+    }
+    {
         const auto reference = texture(109, 93);
         Options options;
         options.apSize = 32;

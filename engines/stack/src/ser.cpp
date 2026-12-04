@@ -267,7 +267,7 @@ void SerReader::exportSer(const fs::path& destination,const std::vector<uint32_t
             write(mapping->data+178+uint64_t(index)*info.frameBytes,uint64_t(end-begin)*info.frameBytes);
             begin=end;
         }else{
-            auto image=frame(index);
+            auto image=frame(index,-1,isMosaicColor(exported.color));
             converted.resize(image.p.size());
             for(size_t i=0;i<image.p.size();++i)
                 converted[i]=uint16_t(std::round(std::clamp(image.p[i],0.f,1.f)*65535));
@@ -280,6 +280,15 @@ void SerReader::exportSer(const fs::path& destination,const std::vector<uint32_t
         stamps.reserve(indices.size());
         for(auto index:indices)stamps.push_back(timestamp(index));
         write(stamps.data(),stamps.size()*sizeof(uint64_t));
+    }else if(sequence&&isFitsPath(imagePath(indices.front()))){
+        std::vector<uint64_t> stamps;
+        stamps.reserve(indices.size());
+        for(auto index:indices){
+            const auto stamp=readObservation(imagePath(index)).ticks;
+            if(!validUtcTicks(stamp))break;
+            stamps.push_back(stamp);
+        }
+        if(stamps.size()==indices.size())write(stamps.data(),stamps.size()*sizeof(uint64_t));
     }
     CloseHandle(output.handle);
     output.handle=INVALID_HANDLE_VALUE;

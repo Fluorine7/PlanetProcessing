@@ -916,7 +916,8 @@ static void checkStackScript(Workspace& host,const QDir& dir,const QStringList& 
     require(dropAt(request(script).get(),list->viewport())&&list->count()==1,"script not preserved as a container step");
     clickRow(list,0);auto* editor=desk->activeSubWindow();
     require(editor->findChild<QTabWidget*>("scriptStages")&&request(editor)->values["ranking"]==request(script)->values["ranking"],"lost script editor or parameters");
-    editor->findChild<QButtonGroup*>("value_scale")->button(1)->click();
+    auto* scales=editor->findChild<QComboBox*>("value_scale");
+    scales->setCurrentIndex(scales->findData("1.5"));
     require(request(chain)->steps.front().values["scale"]=="1.5","script preset edit not saved");
     auto* next=host.openTool(*findTool("menu-invert"));
     require(dropAt(request(next).get(),list->viewport()),"cannot add downstream process");
@@ -935,6 +936,11 @@ static void checkStackScript(Workspace& host,const QDir& dir,const QStringList& 
     require(chain->widget()->property("completed").toBool(),"stacking script chain failed");
     const auto final=host.selectedAsset();require(isImage(final)&&recipe(final)["tool"]=="menu-invert","script result did not reach next step");
     require(jobs("analyze").size()==1&&jobs("ranked-export").size()==2&&jobs("drizzle").size()==1,"saved ranking not reused by nested script");
+    const QFileInfo drizzled(recipe(final)["input"].toString());
+    QFile drizzleReport(drizzled.dir().filePath(drizzled.completeBaseName()+".json"));
+    require(drizzleReport.open(QIODevice::ReadOnly),"missing script Drizzle report");
+    const auto kernel=QJsonDocument::fromJson(drizzleReport.readAll()).object()["drizzle"].toObject();
+    require(kernel["method"]=="astrodrizzle-studio"&&kernel["kernel"]=="gaussian","nested script did not run the AstroDrizzle kernel");
     QString error;const auto file=dir.filePath("script.ppworkspace");
     require(host.saveWorkspace(file,error),"could not save script workspace");
     Workspace restored(dir.filePath("restored.ini"));
@@ -963,6 +969,57 @@ static void checkStackScript(Workspace& host,const QDir& dir,const QStringList& 
     std::cout<<"Stacked image: "<<raw.toStdString()<<"\nRanked drizzle image: "<<recipe(final)["input"].toString().toStdString()<<"\n";
 }
 
+static void checkDrizzleWorkflow(Workspace& host,const QDir& scratch,const QStringList& args){
+    const bool observed=!args.value(2).isEmpty();
+    auto source=args.value(2);
+    if(!observed){
+        source=scratch.filePath("drizzle-source");
+        require(QDir().mkpath(source),"create test sequence");
+        for(int i=0;i<8;++i){
+            QImage image(64,52,QImage::Format_Grayscale8);
+            for(int y=0;y<image.height();++y)for(int x=0;x<image.width();++x){
+                const double px=x-32-.3*i,py=y-26+.2*i;
+                image.scanLine(y)[x]=uchar(4+std::exp(-(px*px+py*py)/180)*(130+60*std::cos(px*.4)));
+            }
+            require(image.save(QDir(source).filePath(QString("frame%1.png").arg(i))),"save test frame");
+        }
+    }
+    if(!args.value(3).isEmpty())host.resultsDir=args[3];
+    source=QFileInfo(source).absoluteFilePath();
+    host.show();host.openAsset(source);
+    const QVariantMap common{{"drizzle-kernel","gaussian"},{"drizzle-sigma",.55},{"percent",30},
+        {"last",observed?95:7},{"stack-output","浮点 FITS（含可用 UTC）"}};
+    auto standalone=common;standalone["drizzle"]="2.5";
+    auto script=common;script["scale"]="2.5";script["selection"]="对齐点局部择优";
+    auto run=[&](const QString& id,const QVariantMap& settings,bool preview){
+        auto* panel=host.openTool(*findTool(id),settings,source);
+        if(preview){
+            auto* toggle=panel->findChild<QPushButton*>("previewButton");toggle->click();
+            auto* view=host.findChild<QMdiSubWindow*>("sharedPreview");
+            until([&]{return view&&view->property("loaded").toBool();},std::source_location::current(),30000);
+            toggle->click();
+        }
+        panel->findChild<QPushButton*>("run")->click();
+        until([&]{return panel->property("completed").toBool();},std::source_location::current(),30000);
+        const QFileInfo result(host.selectedAsset());
+        require(result.suffix()=="fits","Drizzle output isn't FITS");
+        QFile metadata(result.dir().filePath(result.completeBaseName()+".json"));
+        require(metadata.open(QIODevice::ReadOnly),"missing AstroDrizzle result report");
+        const auto report=QJsonDocument::fromJson(metadata.readAll()).object();
+        const auto drizzle=report["drizzle"].toObject();
+        require(drizzle["method"]=="astrodrizzle-studio"&&drizzle["kernel"]=="gaussian"&&std::abs(drizzle["parameter"].toDouble()-.55)<1e-5,
+                "requested kernel or sigma did not reach the stack engine");
+        if(observed)require(!report["utc_midpoint"].toString().isEmpty(),"Drizzle lost SER observation UTC");
+        else require(report["width"]==160&&report["height"]==130,"Drizzle output resolution does not match 2.5x");
+        QFile fits(result.absoluteFilePath());
+        require(fits.open(QIODevice::ReadOnly),"cannot read Drizzle FITS");
+        if(observed)std::cout<<id.toStdString()<<" "<<result.filePath().toStdString()<<" "<<metadata.fileName().toStdString()<<"\n";
+        return fits.readAll();
+    };
+    const auto individual=run("drizzle",standalone,true);
+    require(run("script-as4",script,true)==individual,"standalone and AS4 selected different reconstruction pipelines");
+}
+
 int main(int argc,char** argv) {
     QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     std::cout<<std::unitbuf;
@@ -987,6 +1044,7 @@ int main(int argc,char** argv) {
         if(app.arguments().value(1)=="--channel-outputs"){checkChannelOutputs(host,dir,a);return 0;}
         if(app.arguments().value(1)=="--observed-lrgb"){observedLrgb(host,app.arguments().value(2),app.arguments().value(3));return 0;}
         if(app.arguments().value(1)=="--stack-script"){checkStackScript(host,dir,app.arguments());return 0;}
+        if(app.arguments().value(1)=="--drizzle-workflow"){checkDrizzleWorkflow(host,dir,app.arguments());return 0;}
         if(app.arguments().value(1)=="--observed-workflow"){checkObservedWorkflow(host,dir,app.arguments());return 0;}
         if(app.arguments().value(1)=="--channel-handoff"){checkChannelHandoff(host,dir,app.arguments());return 0;}
         if(app.arguments().value(1)=="--joint-preview"){

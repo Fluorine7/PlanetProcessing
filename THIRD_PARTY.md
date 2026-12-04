@@ -11,3 +11,5 @@ PlanetProcessing performs the six applications' workbench operations with its bu
 The ephemeris panel uses Astronomy Engine v2.1.19 by Don Cross. See [Astronomy Engine](https://github.com/cosinekitty/astronomy/tree/v2.1.19) and `licenses/Astronomy-Engine-MIT.txt`. Jupiter and Saturn use additional rotation-system constants from the [NMSU planetary constants tables](https://atmos.nmsu.edu/jsdap/encyclopediawork.html).
 
 The script processor embeds Lua 5.4.8. See [Lua](https://www.lua.org/) and `licenses/Lua-MIT.txt`.
+
+The Drizzle kernel reconstruction and subpixel phase-coverage recommendation are adapted from [AstroDrizzle Studio](https://github.com/Fluorine7/AstroDrizzle-Studio/blob/1e3857a09c58ec51e65f26236f1755784f00cad8/core/drizzle.py). Copyright (c) 2026 Fluorine7. The original MIT notice is included in `licenses/AstroDrizzle-Studio-MIT.txt`.

@@ -29,7 +29,7 @@ Image readFits(const fs::path& path){return readFits(path,nullptr);}
 Image readFits(const fs::path& path,Observation* observation){
     RasterSize original;return readFitsSampled(path,observation,{},original);
 }
-struct FitsLayout {int bits,w,h,c;double scale,zero;uint64_t bytesPerPixel;};
+struct FitsLayout {int bits,w,h,c;double scale,zero;uint64_t bytesPerPixel;bool topDown;int bayer;};
 static FitsLayout fitsLayout(std::ifstream& file,const fs::path& path,Observation* observation){
     if(!file)throw std::runtime_error("Cannot read FITS");
     uint64_t cards=0;auto values=readHeader(file,cards,observation);
@@ -41,13 +41,29 @@ static FitsLayout fitsLayout(std::ifstream& file,const fs::path& path,Observatio
     double scale=real("BSCALE",1),zero=real("BZERO",0);
     uint64_t offset=((cards*80+2879)/2880)*2880,bytesPerPixel=uint64_t(std::abs(bits)/8),bytes=uint64_t(w)*h*c*bytesPerPixel;
     if(fs::file_size(path)<offset+bytes)throw std::runtime_error("Truncated FITS pixel data");file.seekg(std::streamoff(offset));
-    return {bits,w,h,c,scale,zero,bytesPerPixel};
+    auto text=[&](const char* key){
+        auto value=values[key];
+        if(value.starts_with("'"))value=value.substr(1,value.find('\'',1)-1);
+        value=trim(value);
+        for(char& ch:value)if(ch>='a'&&ch<='z')ch=char(ch-'a'+'A');
+        return value;
+    };
+    int bayer=0;
+    if(c==1){
+        const std::array<std::string_view,4> patterns{"RGGB","GRBG","GBRG","BGGR"};
+        const auto pattern=text("BAYERPAT");
+        const auto found=std::find(patterns.begin(),patterns.end(),pattern);
+        if(found!=patterns.end())bayer=8+int(found-patterns.begin());
+    }
+    return {bits,w,h,c,scale,zero,bytesPerPixel,text("ROWORDER")=="TOP-DOWN",bayer};
 }
 RasterInfo inspectFits(const fs::path& path){
-    std::ifstream file(path,std::ios::binary);const auto header=fitsLayout(file,path,nullptr);return {header.w,header.h,header.c};
+    std::ifstream file(path,std::ios::binary);const auto header=fitsLayout(file,path,nullptr);
+    return {header.w,header.h,header.c,header.bayer};
 }
 Image readFitsSampled(const fs::path& path,Observation* observation,RasterSize limit,RasterSize& original){
-    std::ifstream file(path,std::ios::binary);const auto [bits,w,h,c,scale,zero,bytesPerPixel]=fitsLayout(file,path,observation);
+    std::ifstream file(path,std::ios::binary);
+    const auto [bits,w,h,c,scale,zero,bytesPerPixel,topDown,bayer]=fitsLayout(file,path,observation);
     const double normalization=bits==8?255:bits==16?(zero==32768?65535:32767):bits==32?(zero==2147483648.?4294967295.:2147483647.):1;
     original={w,h};const auto size=original.fit(limit);Image image(size.w,size.h,c);
     std::vector<uint8_t> row(size_t(w)*bytesPerPixel);std::vector<size_t> columns(size.w);
@@ -57,17 +73,18 @@ Image readFitsSampled(const fs::path& path,Observation* observation,RasterSize l
     auto checked=[](float value){if(!std::isfinite(value))throw std::runtime_error("Nonfinite FITS pixels are unsupported");return value;};
     auto scan=[&](auto decode){
         for(int ch=0;ch<c;++ch){
-            int outY=size.h-1;
-            for(int y=h-1;y>=0;--y){
+            int outY=topDown?0:size.h-1;
+            for(int rowIndex=0;rowIndex<h;++rowIndex){
+                const int y=topDown?rowIndex:h-1-rowIndex;
                 if(!file.read(reinterpret_cast<char*>(row.data()),std::streamsize(row.size())))throw std::runtime_error("FITS read failed");
                 // Validate omitted samples as well, including scaled integer overflow.
                 if(sampled&&(bits<0||scale!=1||std::abs(zero)>4294967295.))
                     for(size_t i=0;i<row.size();i+=bytesPerPixel)checked(decode(row.data()+i));
-                if(outY<0||y!=int64_t(outY)*h/size.h)continue;
+                if(outY<0||outY>=size.h||y!=int64_t(outY)*h/size.h)continue;
                 float* dst=&image.at(0,outY,ch);
                 if(!sampled)for(int x=0;x<w;++x)dst[size_t(x)*c]=checked(decode(row.data()+size_t(x)*bytesPerPixel));
                 else for(int x=0;x<size.w;++x)dst[size_t(x)*c]=checked(decode(row.data()+columns[x]));
-                --outY;
+                outY+=topDown?1:-1;
             }
         }
     };

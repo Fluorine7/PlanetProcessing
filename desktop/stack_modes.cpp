@@ -18,6 +18,7 @@ QStringList stackModeArguments(const Tool& tool,const QString& input,const QStri
     if(id=="as4-original")args<<"--sharpen"<<(s("variants").contains("锐化")?".5":"0");
     else if(id=="as4-drizzle"){
         const auto mode=s("mode");args<<"--drizzle"<<(mode.contains("1.5")?"1.5":mode.contains("3.0")?"3":"1");
+        if(mode.startsWith("Drizzle"))args<<"--drizzle-kernel"<<"auto-gaussian";
         if(mode.startsWith("Resample"))args<<"--resample-2x";
     }else if(id=="as4-quality")args<<"--noise"<<(s("auto")=="自动"?"0":s("noise"))<<(s("local")=="局部"?"--local-quality":"--global-quality");
     else if(id=="as4-reference"){

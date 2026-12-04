@@ -228,6 +228,11 @@ As4Session readAs4Session(const fs::path& path){
         o.cubicSupersampling=flag("_sms_cubic_supersampling",o.cubicSupersampling);
         o.drizzle=number("_sms_drizzle",o.drizzle);
         o.pixfrac=number("_sms_pixfrac",o.pixfrac);
+        if(const auto kernel=value("_sms_drizzle_kernel");!kernel.empty())
+            o.drizzleKernel=parseDrizzleKernel(kernel);
+        o.drizzleSigma=number("_sms_drizzle_sigma",o.drizzleSigma);
+        o.drizzleQualityWeights=flag("_sms_drizzle_quality_weights");
+        o.drizzleFluxNormalize=flag("_sms_drizzle_flux_normalize");
         o.normalizeTo=number("_sms_normalize_to",o.normalizeTo);
         o.sharpRawBlend=number("_sms_sharp_raw_blend",o.sharpRawBlend);
         o.step=whole("_sms_step",o.step);
@@ -423,6 +428,12 @@ void writeAs4Session(const fs::path& path,const SerInfo& info,const Options& o,c
     write("_sms_sharpen_filter",utf8(o.sharpenFilter.wstring()));
     write("_sms_color_override",o.colorOverride);write("_sms_raw_cfa_drizzle",truth(o.rawCfaDrizzle));
     write("_sms_cubic_supersampling",truth(o.cubicSupersampling));write("_sms_drizzle",o.drizzle);write("_sms_pixfrac",o.pixfrac);
+    if(o.drizzleKernel!=DrizzleKernel::Legacy){
+        write("_sms_drizzle_kernel",std::string(drizzleKernelName(o.drizzleKernel)));
+        write("_sms_drizzle_sigma",o.drizzleSigma);
+        write("_sms_drizzle_quality_weights",truth(o.drizzleQualityWeights));
+        write("_sms_drizzle_flux_normalize",truth(o.drizzleFluxNormalize));
+    }
     write("_sms_normalize_to",o.normalizeTo);write("_sms_sharp_raw_blend",o.sharpRawBlend);
     write("_sms_step",o.step);write("_sms_max_frames",o.maxFrames);write("_sms_reference_index",o.referenceIndex);
     write("_sms_search_radius",o.searchRadius);write("_sms_ap_min_contrast",o.apMinContrast);write("_sms_ap_min_brightness",o.apMinBrightness);

@@ -25,6 +25,9 @@ static const QString imageFilter="图像 (*.tif *.tiff *.fit *.fits *.fts *.png 
 static const QString sequenceFilter="录像与序列 (*.ser *.avi *.smslist *.mp4 *.mov *.mkv *.m4v *.mpg *.mpeg *.wmv *.webm)";
 static const QString mimePin="application/x-planetprocessing-shortcut";
 static QString executable(const QString& name) { return QDir(QCoreApplication::applicationDirPath()).filePath(name+".exe"); }
+namespace {
+QString drizzleSummary(const QString& result);
+}
 
 AssetWindow::AssetWindow(){
     renameDelay.setSingleShot(true);
@@ -971,6 +974,7 @@ QMdiSubWindow* Workspace::openTool(const Tool& tool,const QVariantMap& preset,co
     QList<FileParameter*> fileControls;
     for(const auto& f:tool.fields){
         QVariant val=preset.value(f.key,f.initial);
+        if(f.key=="drizzle-kernel"&&preset.contains("pixfrac")&&!preset.contains(f.key))val=QString("square");
         auto* section=scriptPanel?scriptPanel->section(f.key):(analysisForm?analysisForm:form);
         if(f.file){FileParameter* edit=nullptr;auto* row=fileField(edit,f,this);edit->setPath(val.toString());section->addRow(f.label,row);getters<<[edit]{return edit->path();};
             fileControls.append(edit);
@@ -985,6 +989,21 @@ QMdiSubWindow* Workspace::openTool(const Tool& tool,const QVariantMap& preset,co
     if(auto* format=fieldControls.value("sequence-output")){
         auto updateFormat=[=](const QString& path){form->setRowVisible(format,isSequence(path.trimmed()));};
         updateFormat(input->path());connect(input,&AssetInput::pathChanged,pane,updateFormat);
+    }
+    if(auto* kernel=fieldControls.value("drizzle-kernel")){
+        auto* section=scriptPanel?scriptPanel->section("drizzle-kernel"):form;
+        auto* scale=fieldControls.value("scale");
+        kernel->setToolTip("根据入选帧的亚像素位移自动估计核宽，或手动设定。原始 Bayer 优先按感光像素分别投影 R、G、B。");
+        auto updateKernel=[=]{
+            const bool drizzle=!scale||scale->value()!="1";
+            for(const auto* key:{"drizzle-kernel","drizzle-quality-weights","drizzle-flux-normalize"})
+                section->setRowVisible(fieldControls.value(key),drizzle);
+            section->setRowVisible(fieldControls.value("pixfrac"),drizzle&&kernel->value()=="square");
+            section->setRowVisible(fieldControls.value("drizzle-sigma"),drizzle&&kernel->value()=="gaussian");
+        };
+        connect(kernel,&ParameterControl::valueChanged,pane,updateKernel);
+        if(scale)connect(scale,&ParameterControl::valueChanged,pane,updateKernel);
+        updateKernel();
     }
     auto values=[&tool,getters]{QVariantMap data;for(int i=0;i<getters.size();++i)data[tool.fields[i].key]=getters[i]();return data;};
     if (auto* control = fieldControls.value("edge-aps")) {
@@ -1336,13 +1355,15 @@ QMdiSubWindow* Workspace::openTool(const Tool& tool,const QVariantMap& preset,co
     auto* scriptRunner=scriptPanel?new ContainerRun(pane):nullptr;
     if(scriptRunner){
         scriptRunner->progress=[=,this](const QString& text){state->setText(text);note(text);};
-        scriptRunner->publish=[this](const JobTarget& target,const Tool& step,const QString& output,const QByteArray& bytes,bool makeCopy){
+        scriptRunner->publish=[this,window](const JobTarget& target,const Tool& step,const QString& output,const QByteArray& bytes,bool makeCopy){
             addResult(step,output,bytes,target.window,target.path,makeCopy);
+            window->setProperty("drizzleSummary",drizzleSummary(productPaths(step,output,bytes).value(0)));
         };
         scriptRunner->finished=[=](int,int errors,bool cancelled){
             window->setProperty("completed",!errors&&!cancelled);stop->setEnabled(false);
             run->setEnabled(true);handle->setEnabled(true);scriptPanel->setEnabled(true);
-            if(cancelled)state->setText("已停止。");else if(!errors)state->setText("叠加完成。");
+            if(cancelled)state->setText("已停止。");
+            else if(!errors)state->setText("叠加完成。"+window->property("drizzleSummary").toString());
         };
         connect(stop,&QPushButton::clicked,scriptRunner,&ContainerRun::cancel);
     }
@@ -1452,6 +1473,7 @@ QMdiSubWindow* Workspace::openTool(const Tool& tool,const QVariantMap& preset,co
         if(folderResult&&!destination->copy)folderResult->show();
         QStringList names;for(const auto& path:productPaths(jobTool,output,bytes))if(!path.isEmpty())names<<QFileInfo(path).fileName();
         QString message="完成";if(!names.isEmpty())message+=" · "+names.join("、");
+        if(jobTool.command=="stack")message+=drizzleSummary(productPaths(jobTool,output,bytes).value(0));
         if(jobTool.id=="diskgrid"){
             const auto m=QJsonDocument::fromJson(bytes).object()["geometry"].toObject();
             message+=QString("\n圆心 (%1, %2)  ·  赤道半径 %3 px").arg(m["cx"].toDouble(),0,'f',1).arg(m["cy"].toDouble(),0,'f',1).arg(m["equatorial_radius_px"].toDouble(),0,'f',1);
@@ -1531,6 +1553,16 @@ QJsonObject stackReport(const QString& path){
     const QFileInfo file(path);
     QFile report(file.dir().filePath(file.completeBaseName()+".json"));
     return report.open(QIODevice::ReadOnly)&&report.size()<1024*1024?QJsonDocument::fromJson(report.readAll()).object():QJsonObject{};
+}
+QString drizzleSummary(const QString& result){
+    if(result.isEmpty())return {};
+    const auto drizzle=stackReport(result)["drizzle"].toObject();
+    if(drizzle.isEmpty())return {};
+    return QString("\n%1 = %2%3 · 相位权重 CV %4")
+        .arg(drizzle["kernel"]=="gaussian"?"高斯 σ":"方形 pixfrac")
+        .arg(drizzle["parameter"].toDouble(),0,'f',2)
+        .arg(drizzle["raw_bayer"].toBool()?" · 原始 Bayer":"")
+        .arg(drizzle["phase_weight_cv"].toDouble(),0,'f',2);
 }
 QString resultTime(const QString& path,const QJsonObject& report){
     const auto utc=report["utc_midpoint"].toString();

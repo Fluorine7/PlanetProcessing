@@ -18,7 +18,8 @@ StackScriptPanel::StackScriptPanel(QWidget* parent):QWidget(parent){
         menu->addAction(title,this,[=,this]{
             loadPreset({{"target",target},{"selection",selection},{"percent",percent},{"ap-size",ap},{"scale",scale},
                         {"edge-aps","启用"},{"expand","关闭"},
-                        {"quality","gradient"},{"noise",4},{"top",0},{"ranking",QString()},{"aps",QString()}});
+                        {"quality","gradient"},{"noise",4},{"top",0},{"ranking",QString()},{"aps",QString()},
+                        {"drizzle-kernel","auto-gaussian"}});
         });
     };
     preset("行星 · 全局择优","planet","全局排名选帧",30,48,"1");

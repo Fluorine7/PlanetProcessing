@@ -1,4 +1,5 @@
 #pragma once
+#include "drizzle.h"
 #include "observation.h"
 #include <algorithm>
 #include <array>
@@ -152,6 +153,9 @@ struct Options {
     int sigmaPasses=1;float preGain=1;
     float rotationRate=0,fps=0,maxRotation=3;
     float apMinBrightness=.04f,apMinContrast=.002f,drizzle=1,pixfrac=.8f;
+    DrizzleKernel drizzleKernel=DrizzleKernel::Legacy;
+    float drizzleSigma=.45f;
+    bool drizzleQualityWeights=false,drizzleFluxNormalize=false;
     float normalizeTo=0,sharpenAmount=0,speckleStrength=.45f,speckleCutoff=.7f,speckleMaxGain=2;
     float fourierPower=4,fourierStrength=.65f;
     float chromaPrefilter=0;
@@ -208,6 +212,8 @@ struct Analysis {
 struct StackResult {
     Image image; int used=0; double seconds=0; fs::path file;
     float requestedPercent=0;
+    std::optional<DrizzleProfile> drizzleProfile;
+    bool drizzleBayer=false;
     int speckleFrames=0; uint64_t uncoveredPixels=0,uncoveredTotal=0;
     double readSeconds=0,matchSeconds=0,accumulationSeconds=0,speckleSeconds=0;
     std::string speckleStatus="not_requested";
@@ -262,7 +268,7 @@ struct RasterSize {
     }
 };
 Image readImageSampled(const fs::path&,Observation*,RasterSize limit,RasterSize& original);
-struct RasterInfo {int w,h,channels;};
+struct RasterInfo {int w,h,channels,bayer=0;};
 RasterInfo inspectRaster(const fs::path&);
 RasterInfo inspectFits(const fs::path&);
 Image readFits(const fs::path&);
