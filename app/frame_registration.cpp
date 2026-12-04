@@ -1,5 +1,6 @@
 #include "frame_registration.h"
 #include "observation.h"
+#include "sequence.h"
 #include <QFileInfo>
 
 namespace {
@@ -44,9 +45,15 @@ sms::Image registerImage(sms::Image moving,const sms::Image& reference,const Par
     if(shift.x==0&&shift.y==0)return moving;
     return sms::warpRigid(moving,shift,0,method);
 }
-sms::Image combineRgb(sms::Image red,const Params& p,sms::Observation& observation,QJsonObject* record){
-    sms::Observation gt,bt;
-    auto green=sms::readImage(p.value("green").toStdWString(),&gt),blue=sms::readImage(p.value("blue").toStdWString(),&bt);
+ChannelFrame readChannelFrame(const Params& p,const QString& key,const ChannelFrames* frames){
+    if(frames)if(const auto frame=frames->constFind(key);frame!=frames->cend())return frame.value();
+    const auto path=p.value(key).toStdWString();
+    if(!sms::isImagePath(path))throw std::runtime_error("合成静态图像时，请选择对应的单色图像");
+    ChannelFrame channel;channel.image=sms::readImage(path,&channel.observation);return channel;
+}
+sms::Image combineRgb(sms::Image red,const Params& p,sms::Observation& observation,QJsonObject* record,const ChannelFrames* frames){
+    auto [green,gt]=readChannelFrame(p,"green",frames);
+    auto [blue,bt]=readChannelFrame(p,"blue",frames);
     sameSize(red,green);sameSize(blue,green);
     if(red.c!=1||green.c!=1||blue.c!=1)throw std::runtime_error("RGB 合成需要三幅单色图，红色图像作为主输入");
     const auto mode=p.value("registration","已对齐");QJsonObject r,b;
@@ -57,6 +64,8 @@ sms::Image combineRgb(sms::Image red,const Params& p,sms::Observation& observati
         {"red_utc",QString::fromStdString(sms::utcString(observation.ticks))},{"green_utc",QString::fromStdString(sms::utcString(gt.ticks))},{"blue_utc",QString::fromStdString(sms::utcString(bt.ticks))}};
     observation=std::move(gt);std::erase_if(observation.cards,[](const auto& card){return card.starts_with("FILTER  ");});
     sms::Image out(red.w,red.h,3);
-    for(size_t i=0;i<red.p.size();++i){out.p[3*i]=red.p[i];out.p[3*i+1]=green.p[i];out.p[3*i+2]=blue.p[i];}
+    const auto rGain=float(number(p,"red-gain",1,0,4)),gGain=float(number(p,"green-gain",1,0,4)),bGain=float(number(p,"blue-gain",1,0,4));
+    if(record)(*record)["rgb_gains"]=QJsonObject{{"R",rGain},{"G",gGain},{"B",bGain}};
+    for(size_t i=0;i<red.p.size();++i){out.p[3*i]=red.p[i]*rGain;out.p[3*i+1]=green.p[i]*gGain;out.p[3*i+2]=blue.p[i]*bGain;}
     return out;
 }

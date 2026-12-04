@@ -1,4 +1,5 @@
 #include "workspace.h"
+#include "process_drag.h"
 #include <QtWidgets>
 #include <limits>
 
@@ -111,7 +112,14 @@ void Workspace::showMeasurementTable(const QString& path){
         for(int i=0;i<row.size();++i)table->setItem(c,i,new QTableWidgetItem(row[i]));
         rows<<row.join('\t');
     }
-    auto* copy=new QPushButton("复制测量表");box->addWidget(copy,0,Qt::AlignRight);
+    auto* actions=new QHBoxLayout;box->addLayout(actions);
+    if(drift){
+        auto* handle=new ProcessHandle(pane);actions->addWidget(handle);
+        QStringList targets{"drift-chart"};if(data["kind"]=="pair")targets<<"drift-average";
+        handle->setToolTip(targets.size()==2?"拖到经度漂移纬度图或多次观测平均窗口":"拖到经度漂移纬度图窗口");
+        handle->snapshot=[=]{return new ParameterDrop(handle,targets,{{"report",path}});};
+    }
+    actions->addStretch();auto* copy=new QPushButton("复制测量表");actions->addWidget(copy);
     connect(copy,&QPushButton::clicked,pane,[rows]{QApplication::clipboard()->setText(rows.join('\n'));});
     auto* w=area->addSubWindow(pane);w->setAttribute(Qt::WA_DeleteOnClose);w->setProperty("measurementPath",path);
     w->setWindowTitle(title+" · "+QFileInfo(path).completeBaseName());w->resize(610,profile?450:275);w->show();

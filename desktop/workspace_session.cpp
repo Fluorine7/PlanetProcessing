@@ -1,7 +1,7 @@
 #include "workspace.h"
 #include "workspace_state.h"
 #include "image_view.h"
-#include <QComboBox>
+#include "asset_input.h"
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -22,6 +22,7 @@ QString storedPath(const QDir& base,const QString& path,bool reading){
 }
 QVariantMap mapParameters(const Tool& tool,QVariantMap params,const QDir& base,bool reading){
     for(const auto& f:tool.fields)if(f.file&&params.contains(f.key))params[f.key]=storedPath(base,params[f.key].toString(),reading);
+    if(tool.id=="analyze"&&params.contains("ranking"))params["ranking"]=storedPath(base,params["ranking"].toString(),reading);
     if(tool.id=="image-container"){
         auto images=params.value("images").toList();
         for(auto& item:images){auto row=item.toMap();row["path"]=storedPath(base,row.value("path").toString(),reading);item=row;}
@@ -48,13 +49,13 @@ QVariantMap captureWindow(QMdiSubWindow* w,const QDir& base){
             revisions<<QVariantMap{{"path",storedPath(base,r.path,false)},{"title",r.title},{"frame",i==doc->revision?frame:r.frame}};
         }
         const auto* picture=static_cast<ImageView*>(doc->findChild<QWidget*>("picture"));
-        return {{"kind","image"},{"original",doc->property("originalName")},{"revisions",revisions},{"revision",doc->revision},
+        return {{"kind","image"},{"original",doc->property("originalName")},{"alias",doc->property("assetAlias").toString()},{"revisions",revisions},{"revision",doc->revision},
             {"view",doc->property("pendingView").isValid()?doc->property("pendingView"):picture->viewState()}};
     }
     for(const auto* child:w->children())if(const auto* form=dynamic_cast<const FormState*>(child)){
-        const auto* selector=w->findChild<QComboBox*>("input");
+        const auto* selector=w->findChild<AssetInput*>("input");
         return {{"kind","process"},{"id",form->id},{"params",mapParameters(*findTool(form->id),form->capture(),base,false)},
-            {"input",storedPath(base,selector?selector->currentText():QString(),false)}};
+            {"input",storedPath(base,selector?selector->path():QString(),false)},{"holdInput",selector&&selector->hasHeldPath()}};
     }
     for(const auto* key:{"rankingReport","segmentPlan","measurementPath"})if(w->property(key).isValid())
         return {{"kind",key},{"path",storedPath(base,w->property(key).toString(),false)}};
@@ -112,14 +113,16 @@ bool Workspace::loadWorkspace(const QString& path,QString& message){
             const auto& rev=valid[current];w=assetWindow(rev.path);
             if(!w){
                 openAsset(rev.path);auto* doc=dynamic_cast<AssetWindow*>(assetWindow(rev.path));if(!doc)continue;
-                doc->history=valid;doc->revision=current;doc->setWindowTitle(rev.title);doc->setProperty("originalName",entry.value("original"));
+                const auto alias=entry.value("alias").toString();
+                doc->history=valid;doc->revision=current;doc->setWindowTitle(alias.isEmpty()?rev.title:alias);doc->setProperty("originalName",entry.value("original"));
+                if(!alias.isEmpty())doc->setProperty("assetAlias",alias);
                 doc->setProperty("pendingView",entry.value("view"));if(rev.frame!=1)doc->display(rev.path,rev.frame);w=doc;
             }
         }else if(kind=="process"){
             auto params=entry.value("params").toMap();const auto input=resolve(entry.value("input"));
             const auto* t=restoreTool(entry.value("id").toString(),params,input);if(!t)continue;
             w=openTool(*t,mapParameters(*t,params,base,true),input);
-            if(auto* selector=w->findChild<QComboBox*>("input"))selector->setCurrentText(input);
+            if(auto* selector=w->findChild<AssetInput*>("input"))selector->setPath(input,entry.value("holdInput").toBool());
         }else if(kind=="rankingReport"||kind=="segmentPlan"||kind=="measurementPath"){
             const auto p=resolve(entry.value("path"));if(!available(p))continue;
             if(kind=="rankingReport")analysisPlot(p);else if(kind=="segmentPlan")segmentTable(p);else showMeasurementTable(p);

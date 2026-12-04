@@ -17,16 +17,18 @@ public:
 protected:
     void dragEnterEvent(QDragEnterEvent* e) override {
         if(e->source()==this){QListWidget::dragEnterEvent(e);return;}
-        if(externalDrop(e->mimeData(),false)){dropReady=true;viewport()->update();e->setDropAction(Qt::CopyAction);e->accept();}
+        dropReady=externalDrop(e->mimeData(),false);viewport()->update();
+        if(dropReady){e->setDropAction(Qt::CopyAction);e->accept();}else e->ignore();
     }
     void dragMoveEvent(QDragMoveEvent* e) override {
         if(e->source()==this){QListWidget::dragMoveEvent(e);return;}
-        if(externalDrop(e->mimeData(),false)){e->setDropAction(Qt::CopyAction);e->accept();}
+        dropReady=externalDrop(e->mimeData(),false);viewport()->update();
+        if(dropReady){e->setDropAction(Qt::CopyAction);e->accept();}else e->ignore();
     }
     void dropEvent(QDropEvent* e) override {
         dropReady=false;viewport()->update();
         if(e->source()==this){QListWidget::dropEvent(e);return;}
-        if(externalDrop(e->mimeData(),true)){e->setDropAction(Qt::CopyAction);e->accept();}
+        if(externalDrop(e->mimeData(),true)){e->setDropAction(Qt::CopyAction);e->accept();}else e->ignore();
     }
     void dragLeaveEvent(QDragLeaveEvent* e) override {dropReady=false;viewport()->update();QListWidget::dragLeaveEvent(e);}
     void paintEvent(QPaintEvent* e) override {
@@ -83,13 +85,14 @@ public:
 };
 
 class ImageContainer final : public ContainerPanel {
-    QPushButton *files,*opened,*remove,*asSequence;
+    ProcessHandle* handle=new ProcessHandle(this);
+    QPushButton *files,*opened,*remove,*asSequence,*previewSelected;
     QListWidgetItem* findPath(const QString& path) const{
         for(int i=0;i<list->count();++i)if(list->item(i)->data(Path).toString().compare(path,Qt::CaseInsensitive)==0)return list->item(i);
         return nullptr;
     }
     void setImage(QListWidgetItem* row,const QString& path,const QString& label){
-        row->setData(Path,path);row->setText(label.isEmpty()?QFileInfo(path).fileName():label);row->setToolTip(path);
+        row->setData(Path,path);row->setText(label.isEmpty()?host.assetName(path):label);row->setToolTip(path);
         row->setSizeHint({1,list->fontMetrics().height()+10});
     }
     void append(const QString& file,const QString& label={}){
@@ -131,16 +134,42 @@ class ImageContainer final : public ContainerPanel {
         }
         return {{"images",images}};
     }
+    bool applyRecipe(const QVector<ProcessStep>& steps,bool copy,bool submit){
+        if(runner->busy()||steps.isEmpty()||!list->count())return false;
+        for(const auto& step:steps)if(!parameterProblem(*step.tool,step.values).isEmpty())return false;
+        QVector<JobTarget> inputs;
+        bool compatible=false;
+        for(int i=0;i<list->count();++i){
+            const auto path=list->item(i)->data(Path).toString();
+            auto* window=host.assetWindow(path);
+            if(!compatible&&isImage(path)&&host.targetProblem(*steps.front().tool,path,window).isEmpty()){
+                compatible=true;if(!submit)return true;
+            }
+            if(submit)inputs<<JobTarget{path,window};
+        }
+        if(compatible&&submit)start(std::move(inputs),steps,copy);
+        return compatible;
+    }
     void updateButtons() override{
         const bool idle=!runner->busy();
         files->setEnabled(idle);opened->setEnabled(idle);remove->setEnabled(idle&&list->currentRow()>=0);
         asSequence->setEnabled(idle&&list->count()>0);list->setDragEnabled(idle);
+        handle->setEnabled(idle&&list->count()>0);
+        previewSelected->setEnabled(list->currentItem()!=nullptr);
     }
 public:
     ImageContainer(Workspace& host,const Tool& type,const QVariantMap& saved):ContainerPanel(host,type,
         "点击图像即可预览。将处理程序或程序容器的应用按钮拖入列表，可处理全部图像。"){
-        files=button(tools,"addFiles","添加图像…");opened=button(tools,"addOpen","加入已打开图像");tools->addStretch();remove=button(tools,"remove","移除");
+        files=button(tools,"addFiles","添加图像…");opened=button(tools,"addOpen","加入已打开图像");tools->addStretch();
+        previewSelected=button(tools,"previewSelected","预览");remove=button(tools,"remove","移除");
         asSequence=button(actions,"openSequence","按列表打开序列");
+        actions->insertWidget(0,handle);
+        handle->setToolTip("拖到处理窗口或程序容器列表，按其中的参数处理本容器内的图像");
+        handle->snapshot=[this]{
+            auto* batch=new ImageBatchDrop(handle);
+            batch->apply=[this](const QVector<ProcessStep>& steps,bool copy,bool submit){return applyRecipe(steps,copy,submit);};
+            return batch;
+        };
         asSequence->setToolTip("生成有序 .smslist，可用于序列叠加、自转校正或地图拼接");
         connect(asSequence,&QPushButton::clicked,this,[this]{openSequence();});
         list->setDragDropMode(QAbstractItemView::InternalMove);list->setDefaultDropAction(Qt::MoveAction);
@@ -155,6 +184,9 @@ public:
         connect(remove,&QPushButton::clicked,this,[this]{for(auto* row:list->selectedItems())delete row;updateButtons();});
         connect(list,&QListWidget::itemSelectionChanged,this,[this]{updateButtons();});
         connect(list,&QListWidget::itemClicked,this,[this](QListWidgetItem* row){this->host.showPreview(row->data(Path).toString(),nullptr,{},list);});
+        connect(previewSelected,&QPushButton::clicked,this,[this]{
+            if(auto* row=list->currentItem())this->host.showPreview(row->data(Path).toString(),nullptr,{},list);
+        });
         list->externalDrop=[this](const QMimeData* mime,bool submit){
             if(runner->busy())return false;
             if(mime->hasUrls()){
@@ -167,17 +199,7 @@ public:
                 return accepted;
             }
             bool copy=true;auto steps=this->host.droppedSteps(mime,copy);
-            if(steps.isEmpty()||!list->count())return false;
-            const auto& first=*steps.front().tool;
-            if(first.input!=Input::Image&&!acceptsStillAndSequence(first))return false;
-            if(submit){
-                QVector<JobTarget> inputs;
-                for(int i=0;i<list->count();++i){
-                    const auto path=list->item(i)->data(Path).toString();inputs<<JobTarget{path,this->host.assetWindow(path)};
-                }
-                start(std::move(inputs),std::move(steps),copy);
-            }
-            return true;
+            return applyRecipe(steps,copy,submit);
         };
         runner->publish=[this](const JobTarget& source,const Tool& tool,const QString& output,const QByteArray& reply,bool copy){
             auto* row=findPath(source.path);if(!row&&!copy)return;
@@ -187,7 +209,7 @@ public:
             if(!copy&&source.window)this->host.addResult(tool,output,reply,source.window,source.path,false);
             for(int i=0;i<paths.size();++i){
                 const auto& path=paths[i];
-                if(copy||i>0)append(path,title);
+                if(copy||i>0)append(path,paths.size()>1?QFileInfo(path).fileName():title);
                 else{
                     setImage(row,path,title);
                     if(list->currentItem()==row && this->host.preview && this->host.preview->follows(list))
@@ -216,31 +238,35 @@ class ProgramContainer final : public ContainerPanel {
         return items;
     }
     QVariantMap preset() const override{return {{"steps",stored()},{"createCopy",copy->isChecked()}};}
-    bool canPreview(const QVector<ProcessStep>& steps) const{
+    bool canExportSteps(const QVector<ProcessStep>& steps) const{
         return !steps.isEmpty()&&std::all_of(steps.begin(),steps.end(),[](const auto& step){
             return step.tool->engine==Engine::Image&&step.tool->input==Input::Image;
         });
     }
     QVariantMap previewParameters() const{
+        return {{"recipe",stored()}};
+    }
+    QVariantList singleImageEffects() const{
         const auto steps=restoreSteps(stored());
         QVariantList effects;
-        if(canPreview(steps)){
+        if(canExportSteps(steps)){
             for(const auto& step:steps){
                 QVariantMap params;
                 for(const auto& field:step.tool->fields)params[field.key]=step.values.value(field.key,field.initial);
                 effects<<QVariantMap{{"id",step.tool->command},{"name",step.tool->name},{"values",params}};
             }
         }
-        return {{"steps",effects}};
+        return effects;
     }
     void updateButtons() override{
         const int row=list->currentRow();const bool idle=!runner->busy();
         up->setEnabled(idle&&row>0);down->setEnabled(idle&&row>=0&&row+1<list->count());
         remove->setEnabled(idle&&row>=0);handle->setEnabled(idle&&list->count());apply->setEnabled(handle->isEnabled());
-        const bool available=canPreview(restoreSteps(stored()));
+        const auto steps=restoreSteps(stored());
+        const bool available=!steps.isEmpty();
         if(!available)previewChain->setChecked(false);
         previewChain->setEnabled(available);
-        exportSteps->setEnabled(available);
+        exportSteps->setEnabled(canExportSteps(steps));
         list->setDragEnabled(idle);
     }
     void append(const ProcessStep& step){
@@ -297,12 +323,12 @@ public:
         connect(exportSteps,&QPushButton::clicked,this,[this]{
             const auto path=QFileDialog::getSaveFileName(this,"导出单图处理流程",{},"处理流程 (*.json)");
             if(path.isEmpty())return;
-            const auto bytes=QJsonDocument::fromVariant(previewParameters()["steps"]).toJson();
+            const auto bytes=QJsonDocument::fromVariant(singleImageEffects()).toJson();
             QSaveFile file(path);
             if(!file.open(QIODevice::WriteOnly)||file.write(bytes)!=bytes.size()||!file.commit())state->setText(file.errorString());
             else state->setText("已导出流程  "+path);
         });
-        previewChain->setToolTip("在当前图像上预览所有单幅处理步骤");
+        previewChain->setToolTip("在当前图像或序列上预览整条流程");
         host.bindPreviewButton(previewChain,type,nullptr,[this]{return previewParameters();});
         refreshPreview.setSingleShot(true);refreshPreview.setInterval(0);
         connect(&refreshPreview,&QTimer::timeout,this,[this]{updateButtons();if(previewChain->isChecked())this->host.updatePreviewStep(previewChain,previewParameters());});
@@ -325,6 +351,11 @@ public:
         connect(list,&QListWidget::itemClicked,this,[this](QListWidgetItem* row){edit(row);});
         list->externalDrop=[this](const QMimeData* mime,bool submit){
             if(runner->busy())return false;
+            if(auto* batch=dynamic_cast<const ImageBatchDrop*>(ApplyDrop::from(mime))){
+                if(!batch->availableIn(&this->host)||!handle->isEnabled())return false;
+                const auto steps=restoreSteps(stored());if(steps.isEmpty())return false;
+                return batch->apply(steps,copy->isChecked(),submit);
+            }
             if(auto* drop=ProcessDrop::from(mime);drop&&drop->handle==handle)return false;
             bool makeCopy=true;auto steps=this->host.droppedSteps(mime,makeCopy);
             if(steps.isEmpty())return false;

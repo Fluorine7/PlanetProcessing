@@ -1,6 +1,7 @@
 #pragma once
 #include "planet_disk.h"
 #include "solar.hpp"
+#include <functional>
 
 solar::Image presetWavelets(const solar::Image&, const Params&);
 QVector<Params> registaxSettings(const QString& path);
@@ -9,3 +10,5 @@ QJsonObject screenPlanetFrames(const QString& input,const QString& output,const 
 QJsonObject stabilizeLimb(const QString& input,const QString& output,const Params&);
 QJsonObject alignImages(const QString& input,const QString& output,const Params&,bool limb);
 QJsonObject processSequence(const QString& input,const QString& output,const Params&,const QString& operation);
+QJsonObject writeProcessedSer(const sms::SerReader&,const QString& output,
+                              const std::function<sms::Image(uint32_t)>& frameAt);

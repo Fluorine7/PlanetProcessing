@@ -51,18 +51,57 @@ sms::Image trackedCrop(const sms::Image& im,int x,int y,int w,int h){
 }
 }
 
+QJsonObject writeProcessedSer(const sms::SerReader& reader,const QString& output,
+                             const std::function<sms::Image(uint32_t)>& frameAt){
+    auto info=reader.info;
+    QSaveFile out(output);if(!out.open(QIODevice::WriteOnly))throw std::runtime_error(out.errorString().toStdString());
+    QVector<quint64> times;quint32 count=0;
+    std::vector<quint16> samples;
+    // SER has no absolute timestamps for ordinary videos. Preserve the
+    // original trailer, or use FITS UTC only when all retained frames have it.
+    bool hasFitsTimes=!info.hasTimestamps&&sms::isFitsPath(reader.imagePath(0));
+    auto write=[&](const void* ptr,qint64 bytes){if(out.write(static_cast<const char*>(ptr),bytes)!=bytes)throw std::runtime_error("无法写入 SER");};
+    for(uint32_t i=0;i<reader.info.frames;++i){
+        const auto frame=frameAt(i);
+        if(frame.empty())continue;
+        if(!count){
+            info.w=frame.w;info.h=frame.h;info.bits=16;info.color=frame.c==3?100:0;info.endian=0;
+            if(info.hasTimestamps)info.utcTicks=reader.timestamp(i);
+            const auto header=sms::serHeader(info);write(header.data(),header.size());
+        }
+        if(info.w!=frame.w||info.h!=frame.h||info.channels()!=frame.c)throw std::runtime_error("序列各帧的尺寸或通道不一致");
+        samples.resize(frame.p.size());
+        for(size_t j=0;j<samples.size();++j){
+            const auto value=std::isfinite(frame.p[j])?std::clamp(frame.p[j],0.f,1.f):0.f;
+            samples[j]=qToLittleEndian(quint16(std::lround(65535.*value)));
+        }
+        write(samples.data(),samples.size()*2);
+        if(info.hasTimestamps)times<<qToLittleEndian(quint64(reader.timestamp(i)));
+        if(hasFitsTimes){
+            const auto ticks=sms::readObservation(reader.imagePath(i)).ticks;
+            if(sms::validUtcTicks(ticks))times<<qToLittleEndian(quint64(ticks));
+            else{hasFitsTimes=false;times.clear();}
+        }
+        ++count;
+    }
+    if(!count)throw std::runtime_error("当前条件剔除了所有帧");
+    if(!times.empty())write(times.constData(),times.size()*8);
+    if(hasFitsTimes)info.utcTicks=qFromLittleEndian(times.front());
+    if(!out.seek(0))throw std::runtime_error("无法更新 SER 文件头");
+    info.frames=count;const auto header=sms::serHeader(info);write(header.data(),header.size());
+    if(!out.commit())throw std::runtime_error(out.errorString().toStdString());
+    return {{"file",output},{"frames",qint64(count)},{"rejected",qint64(reader.info.frames-count)}};
+}
+
 QJsonObject processSequence(const QString& input,const QString& output,const Params& p,const QString& op){
-    sms::SerReader reader(input.toStdWString());auto info=reader.info;
+    sms::SerReader reader(input.toStdWString());
     if(sms::isFitsPath(output.toStdWString())&&sms::isImagePath(input.toStdWString())){
         auto obs=sms::isFitsPath(input.toStdWString())?sms::readObservation(input.toStdWString()):sms::Observation{};
         sms::writeFits(output.toStdWString(),transform(reader.frame(0),op,p),obs);return {{"file",output},{"frames",1}};
     }
-    QSaveFile out(output);if(!out.open(QIODevice::WriteOnly))throw std::runtime_error(out.errorString().toStdString());
     const bool tracking=op=="pipp-anchor"||op=="pipp-aoi";
     std::unique_ptr<sms::GlobalRegistration> registration;sms::Shift shift;
-    QVector<quint64> times;quint32 count=0;
-    auto write=[&](const void* ptr,qint64 bytes){if(out.write(static_cast<const char*>(ptr),bytes)!=bytes)throw std::runtime_error("无法写入 SER");};
-    for(uint32_t i=0;i<reader.info.frames;++i){
+    return writeProcessedSer(reader,output,[&](uint32_t i)->sms::Image{
         auto frame=reader.frame(i);
         if(tracking){
             const int aw=int(number(p,"width",128,1,frame.w)),ah=int(number(p,"height",128,1,frame.h));
@@ -73,13 +112,13 @@ QJsonObject processSequence(const QString& input,const QString& output,const Par
             else{
                 const auto match=registration->match(gray);
                 const auto levels=std::minmax_element(gray.p.begin(),gray.p.end());
-                if(*levels.first==*levels.second||match.confidence<=0){if(p.value("reject","启用")=="启用")continue;}
+                if(*levels.first==*levels.second||match.confidence<=0){if(p.value("reject","启用")=="启用")return {};}
                 else shift=match;
             }
             if(op=="pipp-aoi"){
                 const int x=int(number(p,"aoi-x",10,1,frame.w))-1,y=int(number(p,"aoi-y",10,1,frame.h))-1;
                 const int w=int(number(p,"aoi-width",300,1,32768)),h=int(number(p,"aoi-height",300,1,32768));
-                if(x+shift.x<0||y+shift.y<0||x+shift.x+w>frame.w||y+shift.y+h>frame.h){if(p.value("aoi-reject","启用")=="启用")continue;}
+                if(x+shift.x<0||y+shift.y<0||x+shift.x+w>frame.w||y+shift.y+h>frame.h){if(p.value("aoi-reject","启用")=="启用")return {};}
                 if(p.value("aoi-crop","启用")=="启用")frame=trackedCrop(frame,x+int(std::round(shift.x)),y+int(std::round(shift.y)),w,h);
                 else if(p.value("stabilise","启用")=="启用")frame=sms::warpRigid(frame,shift,0,sms::Resampling::Cubic);
             }else if(p.value("stabilise","启用")=="启用")frame=sms::warpRigid(frame,shift,0,sms::Resampling::Cubic);
@@ -92,8 +131,8 @@ QJsonObject processSequence(const QString& input,const QString& output,const Par
                 x0=std::min(x0,x);y0=std::min(y0,y);x1=std::max(x1,x);y1=std::max(y1,y);xs+=x*(v-threshold);ys+=y*(v-threshold);weight+=v-threshold;
             }
             const int limit=int(number(p,"overexposed",20,-1,1000000000)),diameter=int(number(p,"minsize",25,1,65535));
-            if(limit>=0&&clipped>limit)continue;
-            if(p.value("check-disk","启用")=="启用"&&(std::min(x1-x0+1,y1-y0+1)<diameter||x0==0||y0==0||x1==frame.w-1||y1==frame.h-1))continue;
+            if(limit>=0&&clipped>limit)return {};
+            if(p.value("check-disk","启用")=="启用"&&(std::min(x1-x0+1,y1-y0+1)<diameter||x0==0||y0==0||x1==frame.w-1||y1==frame.h-1))return {};
             const int w=p.value("cx").toInt(),h=p.value("cy").toInt();const bool center=p.value("centre")=="启用"&&weight>0;
             if(center||w||h){
                 const int width=w?w:frame.w,height=h?h:frame.h;if(width<1||height<1||width>64000||height>64000)throw std::runtime_error("裁切尺寸无效");
@@ -101,19 +140,6 @@ QJsonObject processSequence(const QString& input,const QString& output,const Par
                 frame=trackedCrop(frame,int(std::round(cx-(width-1)*.5)),int(std::round(cy-(height-1)*.5)),width,height);
             }
         }else frame=transform(std::move(frame),op,p);
-        if(!count){
-            info.w=frame.w;info.h=frame.h;info.bits=16;info.color=frame.c==3?100:0;info.endian=0;
-            if(info.hasTimestamps)info.utcTicks=reader.timestamp(i);
-            const auto header=sms::serHeader(info);write(header.data(),header.size());
-        }
-        if(info.w!=frame.w||info.h!=frame.h||info.channels()!=frame.c)throw std::runtime_error("序列各帧的尺寸或通道不一致");
-        std::vector<quint16> samples(frame.p.size());
-        for(size_t j=0;j<samples.size();++j)samples[j]=qToLittleEndian(quint16(std::lround(65535.*std::clamp(frame.p[j],0.f,1.f))));
-        write(samples.data(),samples.size()*2);if(info.hasTimestamps)times<<qToLittleEndian(quint64(reader.timestamp(i)));++count;
-    }
-    if(!count)throw std::runtime_error("当前条件剔除了所有帧");
-    if(!times.empty())write(times.constData(),times.size()*8);
-    if(!out.seek(38))throw std::runtime_error("无法更新 SER 帧数");const auto n=qToLittleEndian(count);write(&n,4);
-    if(!out.commit())throw std::runtime_error(out.errorString().toStdString());
-    return {{"file",output},{"frames",qint64(count)},{"rejected",qint64(reader.info.frames-count)}};
+        return frame;
+    });
 }

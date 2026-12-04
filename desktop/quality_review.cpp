@@ -1,11 +1,11 @@
 #include "workspace.h"
+#include "quality_review.h"
 #include "quality_ranking.h"
 #include "parameter_control.h"
 #include <QtWidgets>
 #include <QtConcurrent/QtConcurrentRun>
 #include <cmath>
 
-namespace {
 class QualityPlot final : public QWidget {
 public:
     std::shared_ptr<const QualityRanking> data;
@@ -15,7 +15,8 @@ public:
     QualityPlot(){setMinimumSize(320,145);setObjectName("qualityPlot");}
     int rankAt(int i) const {return chronological?data->chronological[i]:i;}
     void setData(std::shared_ptr<const QualityRanking> value){
-        data=std::move(value);
+        data=std::move(value);position=keep=0;
+        if(!data){envelope.clear();update();return;}
         const auto n=data->ranked.size();
         lo=hi=data->ranked.front().value;
         const int buckets=std::min<int>(int(n),1024);envelope.resize(buckets);
@@ -67,60 +68,95 @@ private:
     QVector<QPair<float,float>> envelope;
     float lo=0,hi=0;
 };
+QualityReview::QualityReview(const QVariantMap& preset,QWidget* parent):QWidget(parent){
+    setObjectName("qualityReview");
+    auto* layout=new QVBoxLayout(this);layout->setContentsMargins(0,0,0,0);
+    state=new QLabel;state->setTextFormat(Qt::PlainText);state->setWordWrap(true);layout->addWidget(state);
+    plot=new QualityPlot;layout->addWidget(plot,1);
+    controls=new QWidget;auto* form=new QVBoxLayout(controls);form->setContentsMargins(0,0,0,0);layout->addWidget(controls);
+    auto* posRow=new QHBoxLayout;form->addLayout(posRow);
+    order=new QComboBox;order->setObjectName("qualityOrder");order->addItems({"质量排名","拍摄顺序"});posRow->addWidget(order);
+    slider=new QSlider(Qt::Horizontal);slider->setObjectName("qualityPosition");slider->setAccessibleName("选中位置");posRow->addWidget(slider,1);
+    number=new QSpinBox;number->setKeyboardTracking(false);posRow->addWidget(number);
+    auto* previewButton=new QPushButton("预览此帧");previewButton->setObjectName("qualityPreview");posRow->addWidget(previewButton);
+    auto* options=new QFormLayout;form->addLayout(options);
+    const auto& fields=findTool("ranked-export")->fields;
+    percent=new ParameterControl(fields[1],preset.value("percent",fields[1].initial),this);
+    count=new ParameterControl(fields[2],preset.value("top",fields[2].initial),this);
+    options->addRow(fields[1].label,percent);options->addRow(fields[2].label,count);
+    delay=new QTimer(this);delay->setSingleShot(true);delay->setInterval(90);
+    connect(delay,&QTimer::timeout,this,&QualityReview::previewFrame);
+    connect(order,&QComboBox::currentIndexChanged,this,[this](int index){
+        if(!ranking)return;
+        const int rank=plot->rankAt(plot->position);plot->chronological=index==1;
+        plot->position=plot->chronological?int(ranking->chronological.indexOf(rank)):rank;
+        const QSignalBlocker blockSlider(slider),blockNumber(number);
+        slider->setValue(plot->position+1);number->setValue(plot->position+1);redraw();
+    });
+    connect(number,&QSpinBox::valueChanged,slider,&QSlider::setValue);
+    connect(slider,&QSlider::valueChanged,this,[this](int pos){
+        if(!ranking)return;
+        number->setValue(pos);plot->position=pos-1;redraw();delay->start();
+    });
+    plot->selected=[this](int pos){if(slider->value()==pos+1)previewFrame();else slider->setValue(pos+1);};
+    for(auto* control:{percent,count})connect(control,&ParameterControl::valueChanged,this,&QualityReview::redraw);
+    connect(previewButton,&QPushButton::clicked,this,&QualityReview::previewFrame);
+    clear();
+}
+void QualityReview::clear(){
+    ++loadVersion;delay->stop();ranking.reset();requestedPath.clear();plot->setData({});
+    controls->hide();plot->hide();state->setText("先分析素材，或打开已有质量记录。");
+}
+void QualityReview::load(const QString& path){
+    clear();requestedPath=QFileInfo(path).absoluteFilePath();
+    show();
+    state->setText("正在读取质量分析…");
+    auto* watcher=new QFutureWatcher<std::shared_ptr<QualityRanking>>(this);
+    connect(watcher,&QFutureWatcherBase::finished,this,[this,watcher,version=loadVersion]{
+        const auto data=watcher->result();watcher->deleteLater();
+        if(version!=loadVersion)return;
+        if(!data->error.isEmpty()){state->setText(data->error);return;}
+        const QSignalBlocker blockSlider(slider),blockNumber(number);
+        ranking=data;plot->setData(data);plot->chronological=order->currentIndex()==1;
+        slider->setRange(1,int(data->ranked.size()));number->setRange(1,int(data->ranked.size()));
+        slider->setValue(1);number->setValue(1);plot->show();controls->show();redraw();
+        if(ready)ready(requestedPath,*ranking);
+    });
+    watcher->setFuture(QtConcurrent::run([path=requestedPath]{return std::make_shared<QualityRanking>(readQualityRanking(path));}));
+}
+QString QualityReview::source() const{
+    return ranking?ranking->source:QString();
+}
+bool QualityReview::matchesSource(const QString& path) const{
+    return ranking&&!path.isEmpty()&&QFileInfo(ranking->source)==QFileInfo(path);
+}
+QVariantMap QualityReview::exportParameters() const{
+    return {{"ranking",ranking?ranking->path:requestedPath},{"percent",percent->value()},{"top",count->value()}};
+}
+void QualityReview::setExportParameters(const QVariantMap& params){
+    if(params.contains("percent"))percent->setValue(params.value("percent"));
+    if(params.contains("top"))count->setValue(params.value("top"));
+}
+void QualityReview::previewFrame(){
+    if(ranking&&isVisible())preview(*ranking,ranking->ranked[plot->rankAt(plot->position)].frame);
+}
+void QualityReview::redraw(){
+    if(!ranking)return;
+    const int n=int(ranking->ranked.size()),rank=plot->rankAt(plot->position);
+    const auto point=ranking->ranked[rank];
+    const int exact=count->value().toInt();
+    if(exact>n){count->setValue(n);return;}
+    plot->keep=exact?exact:std::max(1,int(std::lround(n*percent->value().toDouble()*.01)));
+    state->setText(QString("%1   ·   原片第 %2 帧   ·   排名 %3 / %4   ·   质量 %5   ·   导出 %6 帧")
+        .arg(QFileInfo(ranking->source).fileName()).arg(point.frame+1).arg(rank+1).arg(n).arg(point.value,0,'g',5).arg(plot->keep));
+    plot->update();
 }
 void Workspace::analysisPlot(const QString& path){
     const auto absolute=QFileInfo(path).absoluteFilePath();
-    for(auto* w:area->subWindowList())if(w->property("rankingReport")==absolute){area->setActiveSubWindow(w);return;}
-    auto* pane=new QWidget;auto* layout=new QVBoxLayout(pane);
-    auto* state=new QLabel("正在读取质量分析…");state->setTextFormat(Qt::PlainText);state->setWordWrap(true);layout->addWidget(state);
-    auto* plot=new QualityPlot;layout->addWidget(plot,1);
-    auto* controls=new QWidget;auto* form=new QVBoxLayout(controls);form->setContentsMargins(0,0,0,0);layout->addWidget(controls);
-    auto* posRow=new QHBoxLayout;form->addLayout(posRow);
-    auto* mode=new QComboBox;mode->setObjectName("qualityOrder");mode->addItems({"质量排名","拍摄顺序"});posRow->addWidget(mode);
-    auto* slider=new QSlider(Qt::Horizontal);slider->setObjectName("qualityPosition");slider->setAccessibleName("选中位置");posRow->addWidget(slider,1);
-    auto* number=new QSpinBox;number->setKeyboardTracking(false);posRow->addWidget(number);
-    auto* keepRow=new QHBoxLayout;form->addLayout(keepRow);keepRow->addWidget(new QLabel("保留前（%）"));
-    Field percent{"percent","保留百分比",30.,.01,100.,2};auto* value=new ParameterControl(percent,30.,pane);keepRow->addWidget(value,1);
-    auto* previewButton=new QPushButton("预览此帧");previewButton->setObjectName("qualityPreview");keepRow->addWidget(previewButton);
-    auto* exportButton=new QPushButton("导出选中比例…");exportButton->setObjectName("qualityExport");keepRow->addWidget(exportButton);
-    controls->setEnabled(false);
-    auto* window=area->addSubWindow(pane);window->setAttribute(Qt::WA_DeleteOnClose);window->setProperty("rankingReport",absolute);
-    window->setWindowTitle("帧质量分析 · "+QFileInfo(absolute).dir().dirName());window->resize(610,370);window->show();
-    auto* watcher=new QFutureWatcher<std::shared_ptr<QualityRanking>>(pane);
-    connect(watcher,&QFutureWatcherBase::finished,pane,[=,this]{
-        const auto data=watcher->result();watcher->deleteLater();
-        if(!data->error.isEmpty()){state->setText(data->error);return;}
-        plot->setData(data);const int n=int(data->ranked.size());
-        slider->setRange(1,n);number->setRange(1,n);controls->setEnabled(true);
-        auto show=[=,this]{
-            const auto& pt=data->ranked[plot->rankAt(plot->position)];
-            showPreview(data->source,nullptr,{{"source-stamp",QString::number(data->stamp)}},pane,false,pt.frame);
-        };
-        auto redraw=[=]{
-            const int rank=plot->rankAt(plot->position);const auto pt=data->ranked[rank];
-            plot->keep=std::max(1,int(std::lround(n*value->value().toDouble()*.01)));
-            state->setText(QString("%1   ·   原片第 %2 帧   ·   排名 %3 / %4   ·   质量 %5   ·   导出 %6 帧")
-                .arg(QFileInfo(data->source).fileName()).arg(pt.frame+1).arg(rank+1).arg(n).arg(pt.value,0,'g',5).arg(plot->keep));
-            plot->update();
-        };
-        auto* delay=new QTimer(pane);delay->setSingleShot(true);delay->setInterval(90);
-        connect(delay,&QTimer::timeout,pane,show);
-        connect(mode,&QComboBox::currentIndexChanged,pane,[=](int index){
-            const int rank=plot->rankAt(plot->position);plot->chronological=index==1;
-            plot->position=plot->chronological?int(data->chronological.indexOf(rank)):rank;
-            const QSignalBlocker b(slider),bn(number);slider->setValue(plot->position+1);number->setValue(plot->position+1);redraw();
-        });
-        connect(number,&QSpinBox::valueChanged,slider,&QSlider::setValue);
-        connect(slider,&QSlider::valueChanged,pane,[=](int pos){
-            number->setValue(pos);plot->position=pos-1;redraw();delay->start();
-        });
-        plot->selected=[=](int pos){if(slider->value()==pos+1)show();else slider->setValue(pos+1);};
-        connect(value->findChild<QDoubleSpinBox*>("value_percent"),&QDoubleSpinBox::valueChanged,pane,redraw);
-        connect(previewButton,&QPushButton::clicked,pane,show);
-        connect(exportButton,&QPushButton::clicked,pane,[=,this]{
-            openTool(*findTool("ranked-export"),{{"ranking",data->path},{"percent",value->value()}},data->source);
-        });
-        window->setProperty("loaded",true);redraw();
-    });
-    watcher->setFuture(QtConcurrent::run([absolute]{return std::make_shared<QualityRanking>(readQualityRanking(absolute));}));
+    for(auto* window:area->subWindowList()){
+        if(window->property("rankingReport")==absolute||window->property("rankingFile")==absolute){
+            area->setActiveSubWindow(window);return;
+        }
+    }
+    openTool(*findTool("analyze"),{{"ranking",absolute}});
 }

@@ -7,7 +7,10 @@
 #include <QTemporaryDir>
 #include <QTimer>
 #include <functional>
+#include <memory>
 class ImageView;
+class ContainerRun;
+class PreviewPlayback;
 class QLabel;
 class QStackedWidget;
 class QCheckBox;
@@ -21,6 +24,7 @@ public:
     PreviewWindow();
     ~PreviewWindow() override;
     void request(const QString& path,const Tool* tool,const QVariantMap& params,QWidget* source,bool debounce,int sequenceFrame=-1);
+    void requestJob(const QString& path,const QVector<ProcessStep>& steps,QWidget* source,bool debounce);
     bool follows(QWidget* source) const {return isVisible() && owner==source;}
     bool followsDocument() const {return isVisible() && documentPreview;}
     bool standaloneView() const {return isVisible() && (rawStatic||documentPreview||pointOwner);}
@@ -29,6 +33,7 @@ public:
     std::function<void(int,int)> moveStep;
     std::function<void(int)> removeStep;
     std::function<void()> dismissed;
+    std::function<QString(const QString&)> assetName;
     std::function<void(const QString&,QRect,QWidget*)> cropRequested;
     void editPoints(QWidget* source,const QVector<QRect>& boxes,std::function<void(QPoint,Qt::MouseButton)> picked);
     QSize imageSize() const;
@@ -37,9 +42,21 @@ protected:
     void closeEvent(QCloseEvent* event) override;
 private:
     void startPending();
+    void startJob();
+    void clearJob();
+    void presentJob(const Tool&,const QString& output,const QByteArray& reply);
+    void selectJobOutput(int row);
+    void presentText(const QString& text);
+    void presentMedia(const QString& path,int frame,std::shared_ptr<QTemporaryDir> lease={});
     void updateComparison();
     void rerender();
     QTemporaryDir directory;
+    std::shared_ptr<QTemporaryDir> jobDirectory;
+    std::unique_ptr<ContainerRun> jobRunner;
+    std::unique_ptr<PreviewPlayback> playback;
+    QVector<ProcessStep> jobSteps;
+    QString jobCaption;
+    bool jobPublished=false;
     QProcess process;
     QTimer delay;
     QPointer<QWidget> owner;
@@ -53,6 +70,9 @@ private:
     QStackedWidget* pages;
     QWidget* jointControls;
     QComboBox* jointSteps;
+    QWidget* outputControls;
+    QComboBox* previewOutputs;
+    QString jobResultName;
     QCheckBox* compare;
     QSlider* divider;
     QImage original;

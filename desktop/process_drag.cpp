@@ -2,10 +2,11 @@
 #include <QApplication>
 #include <QDrag>
 #include <QMouseEvent>
+#include <QStyle>
 #include <QUuid>
 
 static constexpr auto processFormat="application/x-planetprocessing-live-process";
-static QPointer<ProcessDrop> activeDrop;
+static QPointer<ApplyDrop> activeDrop;
 QVariantList storeSteps(const QVector<ProcessStep>& steps){
     QVariantList items;
     for(const auto& s:steps)items<<QVariantMap{{"id",s.tool->id},{"values",s.values},{"copy",s.copy}};
@@ -24,20 +25,28 @@ QVector<ProcessStep> restoreSteps(const QVariantList& items){
 ProcessDrop::ProcessDrop(const Tool& tool,QWidget* handle,const QVariantMap& values,bool copy)
     : ProcessDrop({ProcessStep{&tool,values,copy}},handle,copy) {}
 ProcessDrop::ProcessDrop(QVector<ProcessStep> list,QWidget* handle,bool copy)
-    : tool(*list.front().tool),handle(handle),values(list.front().values),copy(copy),steps(std::move(list)) {
+    : ApplyDrop(handle),tool(*list.front().tool),values(list.front().values),copy(copy),steps(std::move(list)) {}
+
+ApplyDrop::ApplyDrop(QWidget* handle):handle(handle) {
     setData(processFormat,QUuid::createUuid().toRfc4122());
 }
-
-const ProcessDrop* ProcessDrop::from(const QMimeData* mime) {
-    if(auto* local=dynamic_cast<const ProcessDrop*>(mime))return local;
-    // A platform drag backend may wrap QMimeData. Resolve only this live drag.
+bool ApplyDrop::availableIn(const QWidget* workspace) const {
+    return handle && handle->isEnabled() && workspace->isAncestorOf(handle);
+}
+const ApplyDrop* ApplyDrop::from(const QMimeData* mime) {
+    if(auto* local=dynamic_cast<const ApplyDrop*>(mime))return local;
     if(activeDrop && mime->data(processFormat)==activeDrop->data(processFormat))return activeDrop;
     return nullptr;
 }
+const ProcessDrop* ProcessDrop::from(const QMimeData* mime) {
+    return dynamic_cast<const ProcessDrop*>(ApplyDrop::from(mime));
+}
+ParameterDrop::ParameterDrop(QWidget* handle,QStringList tools,QVariantMap values,QString input)
+    : ApplyDrop(handle),tools(std::move(tools)),values(std::move(values)),input(std::move(input)) {}
 
 ProcessHandle::ProcessHandle(QWidget* parent) : QToolButton(parent) {
     setObjectName("processDrag");
-    setText("拖到图像上应用");
+    setText("拖拽应用");setIcon(style()->standardIcon(QStyle::SP_ArrowRight));
     setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     setCursor(Qt::OpenHandCursor);
     setToolTip("拖到图像或序列可应用当前参数，拖到图像容器可批量应用，拖到程序容器可添加步骤");
@@ -51,7 +60,7 @@ void ProcessHandle::mousePressEvent(QMouseEvent* e) {
 void ProcessHandle::mouseMoveEvent(QMouseEvent* e) {
     if(!isDown() || !(e->buttons()&Qt::LeftButton) ||
        (e->position().toPoint()-press).manhattanLength()<QApplication::startDragDistance()) return;
-    auto* payload=snapshot();
+    auto* payload=snapshot?snapshot():nullptr;
     if(!payload){setDown(false);return;}
     QPointer<QDrag> drag=new QDrag(this);
     drag->setMimeData(payload);

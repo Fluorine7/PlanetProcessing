@@ -1,5 +1,7 @@
 #include "workspace.h"
 #include "segment_plan.h"
+#include "process_drag.h"
+#include "process_job.h"
 #include <QtWidgets>
 #include <QtConcurrent/QtConcurrentRun>
 
@@ -40,11 +42,20 @@ void Workspace::segmentTable(const QString& path){
     auto* table=new QTableView;table->setObjectName("segmentTable");table->setAlternatingRowColors(true);
     table->setSelectionBehavior(QAbstractItemView::SelectRows);table->setSelectionMode(QAbstractItemView::ContiguousSelection);
     table->setEditTriggers(QAbstractItemView::NoEditTriggers);table->verticalHeader()->hide();layout->addWidget(table,1);
-    auto* actions=new QHBoxLayout;layout->addLayout(actions);actions->addStretch();
+    auto* actions=new QHBoxLayout;layout->addLayout(actions);
+    auto* handle=new ProcessHandle(pane);actions->addWidget(handle);actions->addStretch();handle->setEnabled(false);
+    handle->setToolTip("拖到“导出 SER 片段”窗口，带入录像、分段表和选中范围");
     auto* previewButton=new QPushButton("预览所选片段中帧");previewButton->setObjectName("segmentPreview");actions->addWidget(previewButton);
     auto* ephemerisButton=new QPushButton("时段中点星历");ephemerisButton->setObjectName("segmentEphemeris");actions->addWidget(ephemerisButton);
     auto* rotationButton=new QPushButton("当前段自转叠加…");rotationButton->setObjectName("segmentRotation");actions->addWidget(rotationButton);
-    auto* exportButton=new QPushButton("导出所选片段…");exportButton->setObjectName("segmentExport");actions->addWidget(exportButton);
+    auto* delivery=new QHBoxLayout;layout->addLayout(delivery);delivery->addStretch();
+    auto* folder=new QPushButton("打开输出目录");folder->hide();delivery->addWidget(folder);
+    auto* copy=new QCheckBox("生成副本");copy->setChecked(true);delivery->addWidget(copy);
+    auto* stop=new QPushButton("停止");stop->setEnabled(false);delivery->addWidget(stop);
+    auto* exportButton=new QPushButton("导出所选片段");exportButton->setObjectName("segmentExport");delivery->addWidget(exportButton);
+    auto* runner=new ContainerRun(pane);
+    connect(stop,&QPushButton::clicked,runner,&ContainerRun::cancel);
+    connect(folder,&QPushButton::clicked,pane,[folder]{QDesktopServices::openUrl(QUrl::fromLocalFile(folder->property("path").toString()));});
     for(auto* button:{previewButton,ephemerisButton,rotationButton,exportButton})button->setEnabled(false);
     auto* doc=area->addSubWindow(pane);doc->setAttribute(Qt::WA_DeleteOnClose);doc->setProperty("segmentPlan",absolute);
     doc->setWindowTitle("录像分段表");doc->resize(770,350);doc->show();
@@ -52,6 +63,7 @@ void Workspace::segmentTable(const QString& path){
     connect(watcher,&QFutureWatcherBase::finished,pane,[=,this]{
         const auto plan=watcher->result();watcher->deleteLater();
         if(!plan->error.isEmpty()){summary->setText(plan->error);return;}
+        recordSources.insert(absolute,plan->source);
         summary->setText(QString("%1    ·    %2 段    ·    每段 %3 秒    ·    %4")
             .arg(QFileInfo(plan->source).fileName()).arg(plan->rows.size()).arg(plan->seconds)
             .arg(plan->utc?QString("SER 逐帧 UTC"):QString("手工帧率 %1 fps").arg(plan->fps)));
@@ -82,16 +94,34 @@ void Workspace::segmentTable(const QString& path){
             if(rotationModels.contains(body))preset["body"]=rotationModels[body];
             openTool(*findTool("derotate-stack"),preset,plan->source);
         });
-        connect(exportButton,&QPushButton::clicked,pane,[=,this]{
-            const auto selected=table->selectionModel()->selection();if(selected.isEmpty())return;
+        auto parameters=[=]{
+            const auto selected=table->selectionModel()->selection();
             int first=int(plan->rows.size()),last=-1;
             for(const auto& range:selected){first=std::min(first,range.top());last=std::max(last,range.bottom());}
-            openTool(*findTool("segment-export"),{{"plan",absolute},{"segment-first",first+1},{"segment-last",last+1}},plan->source);
-        });
-        connect(table->selectionModel(),&QItemSelectionModel::selectionChanged,pane,[=]{
-            const bool any=table->selectionModel()->hasSelection();previewButton->setEnabled(any);exportButton->setEnabled(any);
+            return QVariantMap{{"plan",absolute},{"segment-first",first+1},{"segment-last",last+1}};
+        };
+        handle->snapshot=[=]{return new ParameterDrop(handle,{"segment-export"},parameters(),plan->source);};
+        auto refreshActions=[=]{
+            const bool any=table->selectionModel()->hasSelection();previewButton->setEnabled(any);
+            exportButton->setEnabled(any&&!runner->busy());handle->setEnabled(any);
             ephemerisButton->setEnabled(any&&plan->utc);
             rotationButton->setEnabled(any&&(body.isEmpty()||rotationModels.contains(body)));
+        };
+        connect(table->selectionModel(),&QItemSelectionModel::selectionChanged,pane,refreshActions);
+        runner->progress=[this](const QString& message){note(message);};
+        runner->publish=[=,this](const JobTarget& target,const Tool& tool,const QString& output,const QByteArray& reply,bool makeCopy){
+            addResult(tool,output,reply,target.window,target.path,makeCopy);
+            folder->setProperty("path",output);folder->show();
+        };
+        runner->finished=[=,this](int,int errors,bool stopped){
+            stop->setEnabled(false);refreshActions();
+            if(stopped)note("已停止导出片段");else if(!errors)note("已导出所选片段");
+            doc->setProperty("completed",!errors&&!stopped);
+        };
+        connect(exportButton,&QPushButton::clicked,pane,[=,this]{
+            doc->setProperty("completed",false);stop->setEnabled(true);folder->hide();
+            runner->start({{plan->source,assetWindow(plan->source)}},{{findTool("segment-export"),parameters()}},copy->isChecked(),resultsDir);
+            refreshActions();
         });
         table->selectRow(0);doc->setProperty("loaded",true);
     });

@@ -1,10 +1,12 @@
 #pragma once
 #include "catalog.h"
+#include "script_workflow.h"
 #include <QProcess>
 #include <QPointer>
 #include <QMdiSubWindow>
 #include <functional>
 
+QString parameterProblem(const Tool& tool,const QVariantMap& params);
 QString prepareJob(const Tool& tool,const QString& input,const QVariantMap& params,bool copy,
                    const QString& root,QString& job,QString& output);
 QStringList productPaths(const Tool& tool,const QString& output,const QByteArray& reply);
@@ -26,17 +28,17 @@ public:
     std::function<void(const JobTarget&,const Tool&,const QString&,const QByteArray&,bool)> publish;
     std::function<void(int,int,bool)> finished;
 private:
-    void nextStep();
+    void nextStep(const QString& ranking={});
     void continueBranches();
     void nextTarget(const QString& failure);
     void finish(bool stopped);
     QVector<JobTarget> targets;
-    QVector<ProcessStep> steps;
-    struct Branch {QString path;int step;};
+    QVector<WorkflowStage> steps;
+    struct Branch {QString path;int step;QString ranking,channelSource;};
     struct Product {QString output;QByteArray reply;};
     QList<Branch> pending;
     QVector<Product> products;
-    QString directory,input,output;
+    QString directory,input,output,channelSource;
     int targetIndex=0,stepIndex=0,errors=0;
     bool copy=true,cancelled=false;
     QProcess process;

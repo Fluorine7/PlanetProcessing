@@ -1,6 +1,7 @@
 #include "workspace.h"
 #include "workspace_state.h"
 #include "parameter_control.h"
+#include "process_drag.h"
 #include <QtWidgets>
 #include "astronomy.h"
 #include <cmath>
@@ -61,6 +62,9 @@ private:
 QMdiSubWindow* Workspace::openEphemeris(const QVariantMap& preset,bool timeline){
     const auto& tool=timeline?ephemerisTableTool():ephemerisTool();
     auto* pane=new QWidget;auto* box=new QVBoxLayout(pane);auto* form=new QFormLayout;box->addLayout(form);
+    auto* mode=new QComboBox;mode->setObjectName("processMode");
+    mode->addItems({"单时刻星历","星历时间表"});mode->setCurrentIndex(preset.value("timeline",timeline).toBool()?1:0);
+    form->addRow("计算模式",mode);
     auto* body=new QComboBox;body->setObjectName("wjBody");
     const QStringList names{"木星","土星","火星","天王星","海王星","金星","水星","月球","太阳"};
     const QStringList ids{"Jupiter","Saturn","Mars","Uranus","Neptune","Venus","Mercury","Moon","Sun"};
@@ -75,48 +79,57 @@ QMdiSubWindow* Workspace::openEphemeris(const QVariantMap& preset,bool timeline)
     auto* lon=new ParameterControl(longitude,preset.value("longitude",0),pane);
     auto* lat=new ParameterControl(latitude,preset.value("latitude",0),pane);
     form->addRow(longitude.label,lon);form->addRow(latitude.label,lat);
-    ParameterControl *count=nullptr,*seconds=nullptr;
-    if(timeline){
-        count=new ParameterControl({"rows","时刻数量",12.,1,1440},preset.value("rows",12),pane);
-        seconds=new ParameterControl({"cadence","相邻时刻间隔（秒）",60.,1,86400},preset.value("cadence",60),pane);
-        form->addRow("时刻数量",count);form->addRow("相邻时刻间隔（秒）",seconds);
-    }
+    auto* count=new ParameterControl({"rows","时刻数量",12.,1,1440},preset.value("rows",12),pane);
+    auto* seconds=new ParameterControl({"cadence","相邻时刻间隔（秒）",60.,1,86400},preset.value("cadence",60),pane);
+    form->addRow("时刻数量",count);form->addRow("相邻时刻间隔（秒）",seconds);
     auto* table=new QTableWidget(0,6,pane);table->setObjectName("wjTable");
     table->setHorizontalHeaderLabels({"UTC","CM (°)","CM I (°)","CM II (°)","CM III (°)","高度 (°)"});
     table->setEditTriggers(QAbstractItemView::NoEditTriggers);table->setSelectionBehavior(QAbstractItemView::SelectRows);
     table->setSelectionMode(QAbstractItemView::SingleSelection);table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
-    if(timeline)box->addWidget(table,1);else table->hide();
-    auto* result=new QPlainTextEdit;result->setReadOnly(true);result->setObjectName("wjResult");box->addWidget(result,timeline?0:1);
-    if(timeline)result->setMaximumHeight(62);
+    box->addWidget(table,1);
+    auto* result=new QPlainTextEdit;result->setReadOnly(true);result->setObjectName("wjResult");box->addWidget(result);
     auto* projection=new QHBoxLayout;box->addLayout(projection);
+    auto* handle=new ProcessHandle(pane);projection->addWidget(handle);handle->setEnabled(false);
+    handle->setToolTip("拖到“行星圆柱投影图”窗口，带入所选时刻的中央经线和经线系统");
     auto* system=new QComboBox;system->setObjectName("wjSystem");projection->addWidget(system);
     auto* map=new QPushButton("将中央经线带入投影…");map->setObjectName("wjMap");map->setEnabled(false);projection->addWidget(map);
-    auto* csv=new QPushButton("导出时间表 CSV…",pane);csv->setObjectName("wjCsv");csv->setEnabled(false);if(timeline)projection->addWidget(csv);else csv->hide();
+    auto* csv=new QPushButton("导出时间表 CSV…",pane);csv->setObjectName("wjCsv");csv->setEnabled(false);projection->addWidget(csv);
     projection->addStretch();
     auto* row=new QHBoxLayout;box->addLayout(row);auto* pinButton=new QPushButton("保存为桌面图标…");row->addWidget(pinButton);row->addStretch();
     auto* stop=new QPushButton("停止");stop->setObjectName("wjStop");stop->setEnabled(false);
-    if(timeline)row->addWidget(stop);else{stop->setParent(pane);stop->hide();}
-    auto* run=new QPushButton(timeline?"计算时间表":"计算星历");run->setObjectName("wjRun");row->addWidget(run);
-    auto* w=area->addSubWindow(pane);w->setAttribute(Qt::WA_DeleteOnClose);w->setWindowTitle(tool.name);w->resize(timeline?670:545,timeline?545:380);w->show();
+    row->addWidget(stop);
+    auto* run=new QPushButton;run->setObjectName("wjRun");row->addWidget(run);
+    auto* w=area->addSubWindow(pane);w->setAttribute(Qt::WA_DeleteOnClose);w->setWindowTitle(ephemerisTool().name);
+    auto updateMode=[=](int index){
+        const bool multiple=index==1;
+        form->setRowVisible(count,multiple);form->setRowVisible(seconds,multiple);
+        table->setVisible(multiple);csv->setVisible(multiple);stop->setVisible(multiple);
+        result->setMaximumHeight(multiple?62:QWIDGETSIZE_MAX);run->setText(multiple?"预览时间表":"预览星历");
+    };
+    updateMode(mode->currentIndex());connect(mode,&QComboBox::currentIndexChanged,pane,updateMode);
+    w->resize(670,mode->currentIndex()==1?545:395);w->show();
     auto capture=[=]{QVariantMap p{{"body",body->currentData()},{"utc",utc->dateTime().toUTC().toString(Qt::ISODate)},{"longitude",lon->value()},{"latitude",lat->value()}};
-        if(timeline){p["rows"]=count->value();p["cadence"]=seconds->value();}return p;};
+        p["timeline"]=mode->currentIndex()==1;p["rows"]=count->value();p["cadence"]=seconds->value();return p;};
     new FormState(w,tool.id,capture);
     connect(pinButton,&QPushButton::clicked,pane,[=,this,&tool]{bool ok=false;auto name=QInputDialog::getText(pane,"保存星历设置","图标名称",QLineEdit::Normal,tool.name,&ok);
         if(ok&&!name.trimmed().isEmpty()){auto params=capture();params.remove("utc");pin(tool,params,name.trimmed());}});
     auto rows=std::make_shared<QVector<EphemerisRow>>();
     auto refresh=[=]{
-        const int i=table->currentRow();if(i<0||i>=rows->size()){map->setEnabled(false);return;}
+        const int i=table->currentRow();if(i<0||i>=rows->size()){map->setEnabled(false);handle->setEnabled(false);return;}
         const auto previous=system->currentText();const auto& r=rows->at(i);
         system->clear();system->addItems(r.cm.keys());int choice=system->findText(previous);
         if(choice<0)choice=system->findText("CM III");system->setCurrentIndex(std::max(0,choice));map->setEnabled(!r.cm.isEmpty());
+        handle->setEnabled(map->isEnabled());
     };
     connect(table,&QTableWidget::itemSelectionChanged,pane,refresh);
+    auto parameters=[=]{
+        const auto key=system->currentText();return QVariantMap{{"meridian",rows->at(table->currentRow()).cm.value(key)},{"cm-system",key}};
+    };
+    handle->snapshot=[=]{return new ParameterDrop(handle,{"diskmap"},parameters());};
     connect(map,&QPushButton::clicked,pane,[=,this]{
-        const int i=table->currentRow();if(i<0||i>=rows->size())return;
-        const auto key=system->currentText();const auto angle=rows->at(i).cm.value(key);
-        openTool(*findTool("diskmap"),{{"meridian",std::fmod(std::fmod(angle,360.)+360.,360.)},{"cm-system",key}},selectedAsset());
+        openTool(*findTool("diskmap"),parameters(),selectedAsset());
     });
-    if(timeline)connect(csv,&QPushButton::clicked,pane,[=]{
+    connect(csv,&QPushButton::clicked,pane,[=]{
         auto path=QFileDialog::getSaveFileName(pane,"导出星历时间表",{},"CSV (*.csv)");if(path.isEmpty())return;
         QByteArray bytes="utc,body,observer_longitude_east_deg,observer_latitude_north_deg,cm_deg,cm_i_deg,cm_ii_deg,cm_iii_deg,altitude_deg\r\n";
         for(const auto& r:*rows){
@@ -139,14 +152,15 @@ QMdiSubWindow* Workspace::openEphemeris(const QVariantMap& preset,bool timeline)
         result->setPlainText(data.body+"   "+data.utc.toString("yyyy-MM-dd HH:mm:ss 'UTC'")+"\n"+data.raw);
     };
     worker->finished=[=](QString error){
-        run->setEnabled(true);stop->setEnabled(false);
-        if(timeline)csv->setEnabled(!rows->isEmpty());
+        run->setEnabled(true);mode->setEnabled(true);stop->setEnabled(false);
+        csv->setEnabled(!rows->isEmpty());
         if(!error.isEmpty())result->setPlainText(error);w->setProperty("completed",error.isEmpty());
     };
     connect(stop,&QPushButton::clicked,pane,[=]{worker->cancel();});
     connect(run,&QPushButton::clicked,pane,[=]{
-        rows->clear();table->setRowCount(0);system->clear();map->setEnabled(false);if(timeline)csv->setEnabled(false);
-        run->setEnabled(false);stop->setEnabled(true);w->setProperty("completed",false);result->setPlainText("正在计算…");
+        rows->clear();table->setRowCount(0);system->clear();map->setEnabled(false);handle->setEnabled(false);csv->setEnabled(false);
+        run->setEnabled(false);mode->setEnabled(false);stop->setEnabled(true);w->setProperty("completed",false);result->setPlainText("正在计算…");
+        const bool timeline=mode->currentIndex()==1;
         worker->start(body->currentData().toString(),utc->dateTime(),lon->value().toDouble(),lat->value().toDouble(),
             timeline?count->value().toInt():1,timeline?seconds->value().toInt():1);
     });

@@ -1,0 +1,59 @@
+#pragma once
+#include <QImage>
+#include <QJsonObject>
+#include <QObject>
+#include <QThread>
+#include <QTimer>
+#include <functional>
+#include <memory>
+#include <optional>
+
+class QLabel;
+class QPushButton;
+class QSlider;
+class QSpinBox;
+class QTemporaryDir;
+class QWidget;
+
+class PreviewPlayback final : public QObject {
+public:
+    explicit PreviewPlayback(QWidget* parent);
+    ~PreviewPlayback() override;
+    QWidget* controls() const {return row;}
+    void open(const QString& path,int initialFrame,std::shared_ptr<QTemporaryDir> lease={});
+    bool matches(const QString& path) const;
+    bool active() const {return bool(session);}
+    void seek(int index);
+    void configure(bool inspect,QRect region,bool native);
+    void close();
+    std::function<void(QImage,QSize,int,const QJsonObject&)> frameReady;
+    std::function<void(const QString&)> failed;
+private:
+    struct Session;
+    struct Request {
+        int index=0;
+        bool native=false,inspect=false;
+        QRect region;
+        bool operator==(const Request&) const=default;
+    };
+    void updatePosition(int index);
+    void decode();
+    void togglePlay();
+    void pause();
+    void refreshControls();
+    void scheduleNext();
+    QWidget* row;
+    QPushButton *play,*previous,*next;
+    QSlider* slider;
+    QSpinBox* number;
+    QLabel* total;
+    QThread decoderThread;
+    QObject* decoderWorker;
+    QTimer tick;
+    std::shared_ptr<Session> session;
+    quint64 generation=0;
+    std::optional<Request> presented;
+    int desired=0,count=0,delayMs=67;
+    bool playing=false,busy=false,inspect=false,native=false;
+    QRect region;
+};

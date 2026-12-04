@@ -32,6 +32,9 @@ foreach ($name in 'PlanetProcessing','pp_image','sms_cli','solar_cli') { Copy-It
 & "$QtRoot\bin\windeployqt.exe" --release --no-translations --no-compiler-runtime --no-opengl-sw --no-system-d3d-compiler --skip-plugin-types generic,networkinformation,tls,styles,iconengines,imageformats --dir $dist "$dist\PlanetProcessing.exe"
 if ($LASTEXITCODE) { throw 'Qt deployment failed.' }
 Copy-Item -LiteralPath "$QtRoot\plugins\platforms\qoffscreen.dll" -Destination "$dist\platforms" -Force
+$imageFormats = Join-Path $dist 'imageformats'
+New-Item -ItemType Directory -Path $imageFormats -Force | Out-Null
+Copy-Item -LiteralPath "$QtRoot\plugins\imageformats\qgif.dll" -Destination $imageFormats -Force
 $redist = Join-Path $env:VCToolsRedistDir 'x64'
 Copy-Item -Path "$redist\Microsoft.VC143.CRT\*.dll","$redist\Microsoft.VC143.OpenMP\vcomp140.dll" -Destination $dist -Force
 Copy-Item -LiteralPath 'README.md','LICENSE','THIRD_PARTY.md' -Destination $dist -Force

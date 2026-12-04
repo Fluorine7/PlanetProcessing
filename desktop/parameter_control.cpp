@@ -22,26 +22,6 @@ protected:
     }
 };
 
-class ChoiceSpinBox final : public QSpinBox {
-public:
-    explicit ChoiceSpinBox(QStringList options): choices(std::move(options)){
-        setRange(0,choices.size()-1);
-    }
-protected:
-    QString textFromValue(int index) const override {return choices.value(index);}
-    int valueFromText(const QString& text) const override {
-        const int index=choices.indexOf(text.trimmed());return index<0?value():index;
-    }
-    QValidator::State validate(QString& text,int&) const override {
-        const auto typed=text.trimmed();
-        if(choices.contains(typed))return QValidator::Acceptable;
-        for(const auto& s:choices)if(s.startsWith(typed))return QValidator::Intermediate;
-        return QValidator::Invalid;
-    }
-private:
-    QStringList choices;
-};
-
 // Long sequence ranges need useful slider travel for the first few hundred
 // frames. Keep every integer available in the edit box, including end-frame -1.
 QVector<qint64> coarseStops(qint64 lo,qint64 hi) {
@@ -65,22 +45,24 @@ ParameterControl::ParameterControl(const Field& field,const QVariant& initial,QW
     auto* layout=new QHBoxLayout(this);layout->setContentsMargins(0,0,0,0);layout->setSpacing(8);
     if(field.key=="more-records"){
         auto* stored=new QLineEdit(initial.toString(),this);stored->hide();stored->setObjectName("value_"+field.key);auto* pick=new QPushButton;layout->addWidget(pick);
+        connect(stored,&QLineEdit::textChanged,this,&ParameterControl::valueChanged);
         auto* clear=new QPushButton("清空");layout->addWidget(clear);
         auto caption=[=]{pick->setText(QString("选择漂移记录…（已选 %1）").arg(QJsonDocument::fromJson(stored->text().toUtf8()).array().size()));};
         caption();connect(stored,&QLineEdit::textChanged,this,caption);connect(clear,&QPushButton::clicked,this,[stored]{stored->setText("[]");});
         connect(pick,&QPushButton::clicked,this,[stored,this]{
             const auto files=QFileDialog::getOpenFileNames(this,"选择其他图像对的漂移记录",{},"漂移记录 (*.drift.json)");
             if(!files.isEmpty())stored->setText(QString::fromUtf8(QJsonDocument(QJsonArray::fromStringList(files)).toJson(QJsonDocument::Compact)));
-        });read=[stored]{return stored->text();};return;
+        });read=[stored]{return stored->text();};write=[stored](const QVariant& v){stored->setText(v.toString());};return;
     }
     if(field.key=="curve-points"||field.key=="track-points"){
         const bool track=field.key=="track-points";
         auto* stored=new QLineEdit(initial.toString(),this);stored->hide();stored->setObjectName("value_"+field.key);
+        connect(stored,&QLineEdit::textChanged,this,&ParameterControl::valueChanged);
         auto* edit=new QPushButton(this);layout->addWidget(edit);
         auto caption=[=]{edit->setText((track?QString("编辑观测 · %1 个测量点…"):QString("编辑曲线 · %1 个控制点…")).arg(QJsonDocument::fromJson(stored->text().toUtf8()).array().size()));};
         caption();connect(stored,&QLineEdit::textChanged,this,caption);
         connect(edit,&QPushButton::clicked,this,[=,this]{
-            QDialog dialog(this);dialog.setWindowTitle(track?"同一特征的时间与经度":"ImPPG 色调曲线");dialog.resize(620,380);
+            QDialog dialog(this);dialog.setWindowTitle(track?"同一特征的时间与经度":"色调曲线");dialog.resize(620,380);
             auto* column=new QVBoxLayout(&dialog);auto* grid=new QTableWidget(0,2);column->addWidget(grid);
             grid->setHorizontalHeaderLabels(track?QStringList{"距参考时刻（小时）","经度（°）"}:QStringList{"输入","输出"});grid->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
             auto addRow=[&](double x,double y){
@@ -115,27 +97,87 @@ ParameterControl::ParameterControl(const Field& field,const QVariant& initial,QW
             });
             dialog.exec();
         });
-        read=[stored]{return stored->text();};return;
+        read=[stored]{return stored->text();};write=[stored](const QVariant& v){stored->setText(v.toString());};return;
+    }
+    if(field.multiple){
+        auto* group=new QWidget(this);group->setObjectName("value_"+field.key);
+        auto* options=new QHBoxLayout(group);options->setContentsMargins(0,0,0,0);options->setSpacing(8);
+        const auto choices=field.choices;
+        const auto separator=field.selectionSeparator;
+        QList<QCheckBox*> boxes;
+        for(int i=0;i<choices.size();++i){
+            auto* box=new QCheckBox(field.choiceLabels.value(i,choices[i]),group);
+            box->setAccessibleName(field.label+" · "+box->text());boxes.append(box);options->addWidget(box);
+            connect(box,&QCheckBox::toggled,this,&ParameterControl::valueChanged);
+        }
+        options->addStretch();layout->addWidget(group,1);setFocusProxy(boxes.front());
+        read=[boxes,choices,separator]{
+            QStringList selected;
+            for(int i=0;i<boxes.size();++i)if(boxes[i]->isChecked())selected<<choices[i];
+            return selected.join(separator);
+        };
+        write=[this,boxes,choices,separator](const QVariant& value){
+            const auto selected=value.toString().split(separator,Qt::SkipEmptyParts);
+            bool changed=false;
+            for(int i=0;i<boxes.size();++i){
+                const bool checked=selected.contains(choices[i]);
+                changed|=checked!=boxes[i]->isChecked();
+                const QSignalBlocker block(boxes[i]);boxes[i]->setChecked(checked);
+            }
+            if(changed)emit valueChanged();
+        };
+        write(initial);return;
+    }
+    if(!field.choices.isEmpty()){
+        const auto choices=field.choices;
+        const int savedIndex=int(choices.indexOf(initial.toString()));
+        const int defaultIndex=qMax(0,int(choices.indexOf(field.initial.toString())));
+        const int currentIndex=savedIndex>=0?savedIndex:defaultIndex;
+        if(choices.size()<=4){
+            auto* group=new QButtonGroup(this);
+            group->setObjectName("value_"+field.key);
+            for(int row=0;row<choices.size();++row){
+                const auto label=field.choiceLabels.value(row,choices[row]);
+                auto* radio=new QRadioButton(label,this);
+                radio->setAccessibleName(field.label+" · "+label);
+                if(label!=choices[row])radio->setToolTip(choices[row]);
+                group->addButton(radio,row);layout->addWidget(radio);
+            }
+            layout->addStretch();
+            group->button(currentIndex)->setChecked(true);
+            setFocusProxy(group->checkedButton());
+            connect(group,&QButtonGroup::idToggled,this,[this,group](int id,bool checked){
+                if(checked){setFocusProxy(group->button(id));emit valueChanged();}
+            });
+            read=[group,choices]{return choices.value(group->checkedId());};
+            write=[group,choices](const QVariant& value){
+                if(auto* option=group->button(int(choices.indexOf(value.toString()))))option->setChecked(true);
+            };
+            return;
+        }
+        auto* box=new QComboBox(this);
+        box->setObjectName("value_"+field.key);box->setAccessibleName(field.label);
+        box->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        box->setMinimumContentsLength(8);
+        for(qsizetype row=0;row<field.choices.size();++row){
+            const auto& value=field.choices[row];
+            box->addItem(field.choiceLabels.value(row,value),value);
+        }
+        box->setCurrentIndex(currentIndex);
+        box->setToolTip(box->currentText());
+        connect(box,&QComboBox::currentTextChanged,box,&QComboBox::setToolTip);
+        connect(box,&QComboBox::currentIndexChanged,this,&ParameterControl::valueChanged);
+        layout->addWidget(box);setFocusProxy(box);
+        read=[box]{return box->currentData();};
+        write=[box](const QVariant& value){
+            const int row=box->findData(value.toString());
+            if(row>=0)box->setCurrentIndex(row);
+        };
+        return;
     }
     auto* slider=new ParameterSlider(Qt::Horizontal,this);
     slider->setObjectName("slider_"+field.key);slider->setAccessibleName(field.label);
     slider->setMinimumWidth(80);slider->setToolTip("双击滑条恢复默认值");layout->addWidget(slider,1);
-    if(!field.choices.isEmpty()){
-        const auto choices=field.choices;
-        auto* box=new ChoiceSpinBox(choices);
-        box->setObjectName("value_"+field.key);box->setAccessibleName(field.label);
-        box->setToolTip(choices.join(" / "));box->setKeyboardTracking(false);
-        box->setMinimumWidth(92);
-        slider->setRange(0,choices.size()-1);
-        const int def=choices.indexOf(field.initial.toString()),index=choices.indexOf(initial.toString());
-        box->setValue(index<0?def:index);slider->setValue(box->value());
-        connect(box,&QSpinBox::valueChanged,slider,&QSlider::setValue);
-        connect(slider,&QSlider::valueChanged,box,&QSpinBox::setValue);
-        slider->reset=[box,def]{box->setValue(def);};
-        layout->addWidget(box);setFocusProxy(box);
-        read=[box,choices]{box->interpretText();return choices[box->value()];};
-        return;
-    }
     auto* box=new QDoubleSpinBox;
     box->setObjectName("value_"+field.key);box->setAccessibleName(field.label);
     box->setDecimals(field.decimals);box->setRange(field.minimum,field.maximum);
@@ -161,7 +203,9 @@ ParameterControl::ParameterControl(const Field& field,const QVariant& initial,QW
         box->setValue(double(stops.isEmpty()?lo+index:stops[index])/units);
     });
     connect(box,&QDoubleSpinBox::valueChanged,slider,sync);sync(box->value());
+    connect(box,&QDoubleSpinBox::valueChanged,this,&ParameterControl::valueChanged);
     slider->reset=[box,def=field.initial.toDouble()]{box->setValue(def);};
     layout->addWidget(box);setFocusProxy(box);
     read=[box]{box->interpretText();return box->value();};
+    write=[box](const QVariant& v){box->setValue(v.toDouble());};
 }

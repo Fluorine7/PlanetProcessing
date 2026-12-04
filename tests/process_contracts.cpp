@@ -105,6 +105,23 @@ int main(int argc,char** argv){
             run(directory,"pp_image",{"segment-plan",rawSer,segmentPlan,"seconds","1.5","fps","2"});
             for(auto [name,file]:{std::pair{QString("红"),red},std::pair{QString("绿"),green},std::pair{QString("蓝"),blue}})
                 run(directory,"pp_image",{"extract-channel",rgbFile,file,"channel",name});
+            const auto weighted=root.filePath("weighted.fits");
+            run(directory,"pp_image",{"rgb-combine",red,weighted,"green",green,"blue",blue,"red-gain","1.25","green-gain","0.8","blue-gain","0.5"});
+            const auto original=sms::readImage(rgbFile.toStdWString()),mixed=sms::readImage(weighted.toStdWString());
+            const float gains[]{1.25f,.8f,.5f};
+            for(size_t pixel=0;pixel<original.p.size();++pixel)
+                require(std::abs(mixed.p[pixel]-original.p[pixel]*gains[pixel%3])<1e-6f,"RGB channel gain did not stay with its channel");
+            auto listFor=[&](const QString& plane){
+                QFile list(plane+".smslist");require(list.open(QIODevice::WriteOnly),"channel sequence fixture");
+                const auto line=QFileInfo(plane).fileName().toUtf8()+'\n';
+                require(list.write(line+line)==line.size()*2,"save channel sequence fixture");return list.fileName();
+            };
+            const auto redList=listFor(red),greenList=listFor(green),blueList=listFor(blue);
+            const auto combined=root.filePath("weighted.smslist");
+            run(directory,"pp_image",{"apply-frames",redList,combined,"frame-operation","rgb-combine","green",greenList,"blue",blueList,
+                "red-gain","1.25","green-gain","0.8","blue-gain","0.5"});
+            sms::SerReader reconstructed(combined.toStdWString());
+            require(reconstructed.info.frames==2&&reconstructed.frame(1).p==mixed.p,"matching three channel recordings changed weighted pixels");
         }
         for(auto& t:catalog()){
             require(engineName(t.engine)!="pp_original"&&std::none_of(t.fields.begin(),t.fields.end(),[](const Field& f){return f.key=="exe";}),"unexpected external engine or executable selector");
@@ -306,6 +323,25 @@ int main(int argc,char** argv){
                     const auto source=sms::readImage(input.toStdWString());require(result.c==1,"channel count");
                     for(size_t i=0;i<result.p.size();++i)require(result.p[i]==source.p[3*i],"wrong channel extracted");
                 }else require(result.c==3,t.id+" lost RGB");
+                if(!legacy&&acceptsStillAndSequence(t)){
+                    const auto list=QDir(folder).filePath("input.smslist");
+                    QFile sequence(list);require(sequence.open(QIODevice::WriteOnly),"create framewise fixture");
+                    const auto line=input.toUtf8()+'\n';
+                    require(sequence.write(line+line)==line.size()*2,"save framewise fixture");sequence.close();
+                    require(accepts(t,list),t.id+" did not accept sequence");
+                    auto frameParams=p;frameParams["sequence-output"]="浮点 FITS 序列";
+                    require(QDir(folder).mkdir("video"),"create framewise outputs");
+                    const auto video=outputPath(t,QDir(folder).filePath("video"),list,frameParams);
+                    run(directory,engineName(t.engine),argumentsFor(t,list,video,frameParams));
+                    sms::SerReader frames(video.toStdWString());
+                    require(frames.info.frames==2,t.id+" changed frame count");
+                    const auto last=frames.frame(1);
+                    require(last.w==result.w&&last.h==result.h&&last.c==result.c,t.id+" changed output geometry");
+                    for(size_t i=0;i<last.p.size();++i){
+                        if(std::abs(last.p[i]-result.p[i])>1e-5f)
+                            throw std::runtime_error((t.id+" still and framewise pixels differ").toStdString());
+                    }
+                }
             }else if(t.id=="disk-atlas"){
                 const auto atlas=sms::readImage(data["file"].toString().toStdWString()),coverage=sms::readImage(data["coverage"].toString().toStdWString());
                 require(atlas.w==128&&atlas.h==64&&atlas.c==3&&coverage.c==1&&coverage.at(0,32)==1&&coverage.at(64,32)==0,"atlas sampling or visibility");

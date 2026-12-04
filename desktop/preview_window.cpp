@@ -1,6 +1,10 @@
 #include "preview_window.h"
 #include "image_view.h"
+#include "preview_playback.h"
+#include "process_job.h"
+#include "segment_plan.h"
 #include "statistics_panel.h"
+#include <QJsonArray>
 #include <QtWidgets>
 
 PreviewWindow::PreviewWindow(){
@@ -8,8 +12,15 @@ PreviewWindow::PreviewWindow(){
     auto* pane=new QWidget;auto* layout=new QVBoxLayout(pane);layout->setContentsMargins(5,5,5,5);
     pages=new QStackedWidget;view=new ImageView;view->setObjectName("previewPicture");
     message=new QLabel;message->setAlignment(Qt::AlignCenter);message->setTextFormat(Qt::PlainText);message->setWordWrap(true);
+    message->setObjectName("previewMessage");
     pages->addWidget(view);pages->addWidget(message);layout->addWidget(pages,1);
     caption=new QLabel;caption->setTextFormat(Qt::PlainText);caption->setWordWrap(true);layout->addWidget(caption);
+    outputControls=new QWidget;auto* outputRow=new QHBoxLayout(outputControls);outputRow->setContentsMargins(0,0,0,0);
+    outputRow->addWidget(new QLabel("预览结果"));previewOutputs=new QComboBox;previewOutputs->setObjectName("previewOutputs");
+    previewOutputs->setAccessibleName("预览结果");outputRow->addWidget(previewOutputs,1);
+    layout->addWidget(outputControls);outputControls->hide();
+    connect(previewOutputs,&QComboBox::currentIndexChanged,this,&PreviewWindow::selectJobOutput);
+    playback=std::make_unique<PreviewPlayback>(pane);layout->addWidget(playback->controls());
     jointControls=new QWidget;auto* stepsRow=new QHBoxLayout(jointControls);stepsRow->setContentsMargins(0,0,0,0);
     stepsRow->addWidget(new QLabel("预览顺序"));jointSteps=new QComboBox;jointSteps->setObjectName("jointSteps");
     stepsRow->addWidget(jointSteps,1);
@@ -31,9 +42,28 @@ PreviewWindow::PreviewWindow(){
     stats=new QCheckBox("像素统计");stats->setObjectName("showStatistics");compareRow->addWidget(stats);compareRow->addStretch();
     cropSelection=new QPushButton("用选区裁切…");cropSelection->setObjectName("cropSelection");compareRow->addWidget(cropSelection);cropSelection->hide();
     connect(cropSelection,&QPushButton::clicked,this,[this]{
-        if(cropRequested&&rawStatic&&!statsRegion.isEmpty()&&property("loaded").toBool())cropRequested(property("source").toString(),statsRegion,owner);
+        if(cropRequested&&!cropSelection->isHidden()&&!statsRegion.isEmpty()&&property("loaded").toBool())
+            cropRequested(property("source").toString(),statsRegion,owner);
     });
     statistics=new StatisticsPanel;statistics->hide();layout->addWidget(statistics);
+    playback->frameReady=[this](QImage raster,QSize sourceSize,int frame,const QJsonObject& record){
+        const auto size=raster.size();
+        setProperty("sequenceFrame",frame);setProperty("rasterSize",size);setProperty("loaded",true);
+        view->setFrame(std::move(raster),sourceSize);pages->setCurrentWidget(view);
+        if(stats->isChecked()){
+            if(!record.isEmpty())statistics->setRecord(record);
+            statistics->setEnabled(!record.isEmpty());
+        }
+        updateComparison();
+    };
+    playback->failed=[this](const QString& error){
+        const auto text=QString("无法读取预览帧")+ (error.isEmpty()?QString():(" · "+error));
+        if(property("loaded").toBool())caption->setText(text);
+        else {message->setText(text);pages->setCurrentWidget(message);}
+    };
+    view->viewChanged=[this]{
+        if(playback->active())playback->configure(stats->isChecked(),statsRegion,view->needsDetail());
+    };
     statistics->resetRegion=[this]{if(!statsRegion.isEmpty()){statsRegion={};view->setInspectionRegion({});rerender();}};
     connect(stats,&QCheckBox::toggled,this,[this](bool on){
         statistics->setVisible(on);
@@ -82,10 +112,18 @@ PreviewWindow::PreviewWindow(){
 PreviewWindow::~PreviewWindow(){
     process.blockSignals(true);
     if(process.state()!=QProcess::NotRunning){process.kill();process.waitForFinished();}
+    view->viewChanged={};
+    playback.reset();
 }
 void PreviewWindow::request(const QString& path,const Tool* tool,const QVariantMap& params,QWidget* source,bool debounce,int sequenceFrame){
+    const auto stamp=params.value("source-stamp").toULongLong();
+    const bool media=!tool&&sequenceFrame>=0&&source&&source->property("documentPreview").toBool()&&!isImage(path);
     clearPoints();
+    if(media&&owner==source&&jobSteps.isEmpty()&&playback->matches(path)){
+        playback->seek(sequenceFrame);return;
+    }
     owner=source;++requested;pending=false;delay.stop();
+    clearJob();stats->show();
     documentPreview=!tool&&source&&source->property("documentPreview").toBool();
     const QFileInfo file(path);
     const auto key=file.absoluteFilePath()+'|'+QString::number(file.size())+'|'+QString::number(file.lastModified().toMSecsSinceEpoch());
@@ -108,19 +146,20 @@ void PreviewWindow::request(const QString& path,const Tool* tool,const QVariantM
     const bool same=context==regionContext;
     if(!same){regionContext=context;statsRegion={};view->setInspectionRegion({});}
     setProperty("loaded",false);setProperty("source",path);setWindowTitle("预览 · "+(tool?tool->name:QString("原图")));
-    caption->setText(QFileInfo(path).fileName());caption->setToolTip(path);
+    const auto name=assetName?assetName(path):QFileInfo(path).fileName();
+    caption->setText(name);caption->setToolTip(path);
     if(!same||sequenceFrame>=0)pages->setCurrentWidget(message);
     statistics->setEnabled(false);
     arguments.clear();
     if(process.state()==QProcess::Running)process.kill();
     if(sequenceFrame<0 && !isImage(path)){message->setText("请选择一幅静态图像");return;}
     if(!directory.isValid()){message->setText("无法创建预览临时目录");return;}
+    if(media){presentMedia(path,sequenceFrame);return;}
     arguments={"preview",path,directory.filePath("frame.bmp"),"native","1"};
     if(sequenceFrame>=0){
         arguments<<"frame"<<QString::number(sequenceFrame);
-        const auto stamp=params.value("source-stamp").toULongLong();
         if(stamp)arguments<<"source-stamp"<<QString::number(stamp);
-        caption->setText(QFileInfo(path).fileName()+QString("   ·   第 %1 帧").arg(sequenceFrame+1));
+        caption->setText(name+QString("   ·   第 %1 帧").arg(sequenceFrame+1));
     }
     setProperty("sequenceFrame",sequenceFrame);
     updateComparison();
@@ -133,6 +172,142 @@ void PreviewWindow::request(const QString& path,const Tool* tool,const QVariantM
     if(debounce)delay.start(200);else startPending();
 }
 void PreviewWindow::showStatistics(){stats->setChecked(true);}
+void PreviewWindow::clearJob(){
+    playback->close();
+    jobRunner.reset();
+    if(jobDirectory&&process.state()!=QProcess::NotRunning){
+        process.kill();process.waitForFinished();
+    }
+    jobDirectory.reset();jobSteps.clear();jobCaption.clear();jobResultName.clear();
+    const QSignalBlocker block(previewOutputs);previewOutputs->clear();outputControls->hide();
+}
+void PreviewWindow::requestJob(const QString& path,const QVector<ProcessStep>& steps,QWidget* source,bool debounce){
+    clearPoints();owner=source;++requested;pending=false;delay.stop();
+    clearJob();pipeline.clear();arguments.clear();jobSteps=steps;
+    documentPreview=rawStatic=comparable=false;
+    statsRegion={};regionContext.clear();view->setInspectionRegion({});statistics->setEnabled(false);
+    stats->show();setProperty("loaded",false);setProperty("source",path);setProperty("sequenceFrame",-1);
+    caption->setToolTip(path);updateComparison();
+    pages->setCurrentWidget(message);
+    if(process.state()==QProcess::Running)process.kill();
+    if(steps.isEmpty()||!accepts(*steps.front().tool,path)){message->setText("请选择与处理流程兼容的素材");return;}
+    if(!directory.isValid()){message->setText("无法创建预览临时目录");return;}
+    message->setText("正在试运行预览…");pending=true;
+    if(debounce)delay.start(350);else startPending();
+}
+void PreviewWindow::startJob(){
+    jobDirectory=std::make_shared<QTemporaryDir>(directory.filePath("job-XXXXXX"));
+    if(!jobDirectory->isValid()){message->setText("无法创建预览临时目录");return;}
+    jobPublished=false;
+    jobRunner=std::make_unique<ContainerRun>(this);
+    jobRunner->progress=[this](const QString& text){message->setText(text);};
+    jobRunner->publish=[this](const JobTarget&,const Tool& tool,const QString& output,const QByteArray& reply,bool){
+        presentJob(tool,output,reply);jobPublished=true;
+    };
+    jobRunner->finished=[this](int,int failures,bool){
+        if(failures)message->setText("预览未完成\n"+message->text());
+        else if(previewOutputs->count()>0){
+            outputControls->setVisible(previewOutputs->count()>1);
+            selectJobOutput(previewOutputs->currentIndex());
+        }
+    };
+    jobRunner->start({{property("source").toString(),{}}},jobSteps,true,jobDirectory->path());
+}
+void PreviewWindow::presentText(const QString& text){
+    stats->setChecked(false);stats->hide();message->setText(text);pages->setCurrentWidget(message);
+    setProperty("rasterSize",QSize{});setProperty("loaded",true);
+}
+void PreviewWindow::presentMedia(const QString& path,int frame,std::shared_ptr<QTemporaryDir> lease){
+    if(path.endsWith(".gif",Qt::CaseInsensitive)){stats->setChecked(false);stats->hide();}
+    setProperty("sequenceFrame",-1);setProperty("loaded",false);
+    message->setText("正在准备播放…");pages->setCurrentWidget(message);updateComparison();
+    playback->configure(stats->isChecked(),statsRegion,false);
+    playback->open(path,frame,std::move(lease));
+}
+void PreviewWindow::presentJob(const Tool& tool,const QString& output,const QByteArray& reply){
+    if(tool.id=="segment-plan"){
+        if(jobPublished)return;
+        const auto plan=readSegmentPlan(output);
+        QStringList lines{QString("共 %1 段 · %2 秒/段").arg(plan.rows.size()).arg(plan.seconds)};
+        for(int i=0;i<qMin<qsizetype>(6,plan.rows.size());++i){
+            const auto& row=plan.rows[i];
+            lines<<QString("第 %1 段   帧 %2–%3").arg(i+1).arg(quint64(row.first)+1).arg(quint64(row.last)+1);
+        }
+        if(plan.rows.size()>6)lines<<"…";
+        presentText(plan.error.isEmpty()?lines.join('\n'):plan.error);
+        return;
+    }
+    if(tool.id=="as3"){
+        if(jobPublished)return;
+        QFile session(output);QStringList lines;
+        if(session.open(QIODevice::ReadOnly)){
+            while(!session.atEnd()&&lines.size()<9){
+                const auto line=QString::fromUtf8(session.readLine(2048)).trimmed();
+                if(!line.isEmpty())lines<<line;
+            }
+        }
+        presentText(lines.isEmpty()?QString("已生成 .as3 叠加会话"):lines.join('\n'));
+        return;
+    }
+    const auto data=QJsonDocument::fromJson(reply).object();
+    if(tool.id=="latitude-convert"||tool.id=="surface-distance"||tool.id=="longitude-rate"||tool.id=="wj-measurement-time"){
+        if(jobPublished)return;
+        const auto record=data[tool.id=="wj-measurement-time"?"measurement":"coordinates"].toObject();
+        const QMap<QString,QString> labels{{"planetographic_deg","行星地理纬度（°）"},{"planetocentric_deg","行星地心纬度（°）"},
+            {"angular_distance_deg","角距离（°）"},{"arc_km","弧长（km）"},{"degrees_per_day","经度漂移（°/日）"},
+            {"prograde_m_s","相对风速（m/s）"},{"sidereal_hours","特征恒星周期（小时）"}};
+        QStringList lines;
+        for(auto it=labels.cbegin();it!=labels.cend();++it)if(record[it.key()].isDouble())
+            lines<<it.value()+"  "+QString::number(record[it.key()].toDouble(),'g',8);
+        presentText(lines.isEmpty()?QString::fromUtf8(QJsonDocument(record).toJson(QJsonDocument::Indented)).trimmed():lines.join('\n'));
+        return;
+    }
+    auto paths=productPaths(tool,output,reply);
+    if(paths.isEmpty())paths<<data.value("output").toString()<<output;
+    QMap<QString,QString> names;
+    if(tool.id=="extract-channel")for(const auto& item:data["outputs"].toArray()){
+        const auto entry=item.toObject();names.insert(entry["file"].toString(),entry["channel"].toString());
+    }
+    auto canRead=[](const QString& path){
+        return QFileInfo(path).isFile()&&(isImage(path)||accepts(*findTool("extract-frame"),path)||path.endsWith(".gif",Qt::CaseInsensitive));
+    };
+    const QSignalBlocker block(previewOutputs);
+    for(const auto& path:paths){
+        QString media;
+        if(canRead(path))media=path;
+        else if(QFileInfo(path).isDir()){
+            QDirIterator outputs(path,{"*.fit","*.fts","*.fits","*.tif","*.tiff","*.png","*.ser","*.avi","*.mp4","*.gif"},
+                                 QDir::Files,QDirIterator::Subdirectories);
+            while(outputs.hasNext()&&media.isEmpty()){
+                const auto file=outputs.next();
+                if(canRead(file))media=isImage(file)?QFileInfo(file).absolutePath():file;
+            }
+        }
+        if(media.isEmpty()||previewOutputs->findData(media)>=0)continue;
+        const auto label=names.value(media,QFileInfo(media).fileName());
+        previewOutputs->addItem(QString("%1. %2").arg(previewOutputs->count()+1).arg(label),media);
+    }
+    if(previewOutputs->count()==0&&!jobPublished){
+        presentText("已生成预览结果\n"+QFileInfo(output).fileName());return;
+    }
+    jobResultName=tool.id=="analyze"?"质量分析参考图":QString();
+}
+void PreviewWindow::selectJobOutput(int row){
+    const auto media=previewOutputs->itemData(row).toString();
+    if(media.isEmpty())return;
+    const int frame=qMax(0,property("sequenceFrame").toInt());
+    ++requested;pending=false;delay.stop();arguments.clear();playback->close();
+    if(process.state()==QProcess::Running)process.kill();
+    setProperty("loaded",false);statistics->setEnabled(false);stats->show();
+    const bool still=isImage(media);
+    jobCaption=previewOutputs->count()>1?previewOutputs->itemText(row):jobResultName;
+    if(jobCaption.isEmpty())jobCaption=still?"处理结果":"处理后序列";
+    updateComparison();
+    if(!still){presentMedia(media,frame,jobDirectory);return;}
+    setProperty("sequenceFrame",-1);pages->setCurrentWidget(message);message->setText("正在读取预览结果…");
+    arguments={"preview",media,directory.filePath("frame.bmp"),"native","1"};
+    pending=true;startPending();
+}
 void PreviewWindow::setJointSteps(const QStringList& names,int selected){
     jointControls->setVisible(!names.isEmpty());
     if(names.isEmpty()){jointSteps->clear();return;}
@@ -145,25 +320,35 @@ void PreviewWindow::setJointSteps(const QStringList& names,int selected){
     setWindowTitle(names.size()==1?"预览 · "+names.first():QString("联合预览"));
 }
 void PreviewWindow::rerender(){
+    if(playback->active()){
+        statistics->setEnabled(false);
+        playback->configure(stats->isChecked(),statsRegion,view->needsDetail());
+        return;
+    }
     if(arguments.isEmpty())return;
     ++requested;pending=true;delay.stop();setProperty("loaded",false);statistics->setEnabled(false);
-    caption->setText(QFileInfo(property("source").toString()).fileName()+"   ·   正在更新…");
+    const auto path=property("source").toString();
+    caption->setText((assetName?assetName(path):QFileInfo(path).fileName())+"   ·   正在更新…");
     if(process.state()==QProcess::Running)process.kill();
     startPending();
 }
 void PreviewWindow::updateComparison(){
-    cropSelection->setVisible(rawStatic&&stats->isChecked()&&!statsRegion.isEmpty());
+    const bool cropTarget=rawStatic||(owner&&owner->property("cropForm").toBool());
+    cropSelection->setVisible(cropTarget&&stats->isChecked()&&!statsRegion.isEmpty());
     compare->setVisible(comparable);
     const bool on=comparable&&compare->isChecked();
     divider->setVisible(on);view->setComparison(on?original:QImage{},divider->value()*.01);
-    const auto file=QFileInfo(property("source").toString()).fileName();
+    const auto path=property("source").toString();
+    const auto file=assetName?assetName(path):QFileInfo(path).fileName();
     const int frame=property("sequenceFrame").toInt();
-    caption->setText(file+(frame>=0?QString("   ·   第 %1 帧").arg(frame+1):QString())+
+    caption->setText(file+(jobCaption.isEmpty()?QString():("   ·   "+jobCaption))+
+        (frame>=0?QString("   ·   第 %1 帧").arg(frame+1):QString())+
         (on&&!original.isNull()?QString("   ·   左：原图    右：处理结果"):QString()));
 }
 void PreviewWindow::startPending(){
     if(!pending || delay.isActive() || process.state()!=QProcess::NotRunning)return;
     pending=false;running=requested;QFile::remove(directory.filePath("frame.bmp"));
+    if(!jobSteps.isEmpty()&&arguments.isEmpty()){startJob();return;}
     auto job=arguments;
     if(!pipeline.isEmpty()){
         QSaveFile file(directory.filePath("steps.json"));
@@ -182,6 +367,7 @@ void PreviewWindow::startPending(){
 void PreviewWindow::closeEvent(QCloseEvent* event){
     clearPoints();
     ++requested;pending=false;delay.stop();owner.clear();original={};originalKey.clear();view->setComparison({},.5);
+    clearJob();
     if(process.state()==QProcess::Running)process.kill();
     QMdiSubWindow::closeEvent(event);
     if(event->isAccepted()&&dismissed)dismissed();

@@ -1,4 +1,5 @@
 #include "workspace.h"
+#include "asset_input.h"
 #include "preview_window.h"
 #include "parameter_control.h"
 #include <QtWidgets>
@@ -19,7 +20,7 @@ public:
     QString source,reference;
     int frame=0;
     QVector<QRect> boxes;
-    SampleEditor(const QString& outputRoot,QLineEdit* destination,int initial,bool background)
+    SampleEditor(const QString& outputRoot,FileParameter* destination,int initial,bool background)
         :root(outputRoot),destination(destination),background(background){
         auto* layout=new QVBoxLayout(this);
         auto* instructions=new QLabel(background?"在不同方向的空白天空左击取样，至少选三个不共线的方框。避开星体、光晕和叠加黑边。右击框内可删除。":"在预览中左击添加对齐点，右击框内删除。拖动画面可平移，滚轮可放大。");
@@ -43,14 +44,14 @@ public:
         auto* apply=new QPushButton(background?"应用到背景校正":"应用到叠加参数");apply->setObjectName("applyPoints");row->addWidget(apply);
         connect(remove,&QPushButton::clicked,this,[this]{const int i=list->currentRow();if(i>=0){boxes.removeAt(i);refresh();}});
         connect(apply,&QPushButton::clicked,this,[this]{save();});
-        if(!destination->text().trimmed().isEmpty())load(destination->text().trimmed());
+        if(!destination->path().isEmpty())load(destination->path());
         refresh();
     }
     void showCurrent(){
         showImage(reference.isEmpty()?source:reference,reference.isEmpty()?frame:-1);updateOverlay();
     }
 private:
-    QString root;QPointer<QLineEdit> destination;bool background;
+    QString root;QPointer<FileParameter> destination;bool background;
     ParameterControl* size;QListWidget* list;QLabel* state;QSize lastSize;
     void load(const QString& file){
         QFile input(file);if(!input.open(QIODevice::ReadOnly)){state->setText(input.errorString());return;}
@@ -91,7 +92,7 @@ private:
     void save(){
         if(!destination)return;
         if(background&&boxes.size()<3){state->setText("请至少选择三个背景取样框");return;}
-        if(boxes.isEmpty()){destination->clear();state->setText("已切换为自动布点");return;}
+        if(boxes.isEmpty()){destination->setPath({});state->setText("已切换为自动布点");return;}
         if(preview&&preview->follows(this))lastSize=preview->imageSize();
         if(!lastSize.isValid()){state->setText("请先显示参考图，等待图像读取完成");return;}
         for(auto box:boxes)if(!fitsBox(lastSize,centerOf(box),box.width())){state->setText("列表中有方框超过图像边缘");return;}
@@ -100,23 +101,22 @@ private:
         QByteArray contents="# x,y,size (zero-based source pixels)\n";
         for(auto box:boxes){const auto p=centerOf(box);contents+=QByteArray::number(p.x())+','+QByteArray::number(p.y())+','+QByteArray::number(box.width())+'\n';}
         QSaveFile file(path);if(!file.open(QIODevice::WriteOnly)||file.write(contents)!=contents.size()||!file.commit()){state->setText(file.errorString());return;}
-        destination->setText(path);state->setText(QString(background?"已应用 %1 个背景取样框":"已将 %1 个对齐点应用到叠加参数").arg(boxes.size()));
+        destination->setPath(path);state->setText(QString(background?"已应用 %1 个背景取样框":"已将 %1 个对齐点应用到叠加参数").arg(boxes.size()));
     }
 };
 }
 
-void Workspace::editSamplePoints(const QString& source,int size,QLineEdit* destination,bool background){
+void Workspace::editSamplePoints(const QString& source,int size,FileParameter* destination,bool background){
     auto* editor=new SampleEditor(resultsDir,destination,size,background);editor->source=source;editor->setObjectName(background?"backgroundSampleEditor":"pointEditor");
-    if(background)editor->frame=-1;
-    else if(auto* doc=assetWindow(source))editor->frame=doc->findChild<QSpinBox*>("frameNumber")->value()-1;
+    editor->frame=frameForPreview(source);
     auto* w=area->addSubWindow(editor);w->setAttribute(Qt::WA_DeleteOnClose);w->setWindowTitle(background?"背景取样":"手工对齐点");w->resize(420,345);w->show();
     connect(destination,&QObject::destroyed,w,&QWidget::close);
     editor->showImage=[this,editor](const QString& p,int frame){showPreview(p,nullptr,{},editor,false,frame);editor->preview=preview;};
     editor->showCurrent();
 }
 
-void Workspace::measureDisk(QWidget* pane,QComboBox* input,QLabel* state,const QString& prefix){
-    const auto selected=[pane,input,prefix]{return prefix=="d2-"?pane->findChild<QLineEdit*>("file_second")->text().trimmed():input->currentText().trimmed();};
+void Workspace::measureDisk(QWidget* pane,AssetInput* input,QLabel* state,const QString& prefix){
+    const auto selected=[pane,input,prefix]{return prefix=="d2-"?pane->findChild<FileParameter*>("file_second")->path():input->path();};
     const auto path=selected();
     const bool sequence=accepts(*findTool("extract-frame"),path);
     if(!sequence&&!isImage(path)){state->setText("请先选择行星图像或录像");return;}

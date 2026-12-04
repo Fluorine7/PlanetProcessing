@@ -17,8 +17,9 @@ class QAction;
 class QMenu;
 class QLineEdit;
 class QLabel;
-class QComboBox;
 class QPushButton;
+class AssetInput;
+class FileParameter;
 
 class Workspace final : public QMainWindow {
     Q_OBJECT
@@ -34,6 +35,7 @@ public:
     bool loadWorkspace(const QString& path,QString& message);
     QString selectedAsset() const;
     QStringList assets() const;
+    QString assetName(const QString& path) const;
     QString resultsDir;
 signals:
     void assetSelectionChanged(const QStringList& openPaths,const QString& current);
@@ -45,33 +47,39 @@ private:
     QList<Shortcut*> shortcuts;
     QPointer<QMdiSubWindow> lastAsset;
     void syncAssets();
-    QAction *undoImage,*redoImage;
+    QAction *undoImage,*redoImage,*renameImage;
     QMenu* historyMenu;
     void updateHistoryActions();
     void showRevision(QMdiSubWindow*,int index);
+    void renameAsset(QMdiSubWindow*);
     QTemporaryDir previews;
     QPointer<PreviewWindow> preview;
-    struct PreviewStep {QPointer<QPushButton> toggle;QPointer<QComboBox> input;const Tool* tool;QVariantMap params;};
+    struct PreviewStep {QPointer<QPushButton> toggle;QPointer<AssetInput> input;const Tool* tool;QVariantMap params;};
     QVector<PreviewStep> previewSteps;
     void refreshJointPreview(bool open=false,int row=-1);
     void leaveJointPreview();
-    void bindPreviewButton(QPushButton*,const Tool&,QComboBox*,std::function<QVariantMap()>);
+    void bindPreviewButton(QPushButton*,const Tool&,AssetInput*,std::function<QVariantMap()>);
     void updatePreviewStep(QPushButton*,const QVariantMap&);
-    void showPreview(const QString& path,const Tool* tool,const QVariantMap& params,QWidget* source,bool debounce=false,int sequenceFrame=-1);
+    void showPreview(const QString& path,const Tool* tool,const QVariantMap& params,QWidget* source,bool debounce=false,int sequenceFrame=-1,
+                     const QVector<ProcessStep>& recipe={});
     QMdiSubWindow* openContainer(const Tool&,const QVariantMap&,const QString& target);
     QVector<ProcessStep> droppedSteps(const QMimeData*,bool& copy) const;
     QMdiSubWindow* assetWindow(const QString& path) const;
+    int frameForPreview(const QString& path) const;
+    static QString targetProblem(const Tool&,const QString& path,QMdiSubWindow*);
+    QHash<QString,QString> recordSources;
+    QString recordProblem(const ProcessStep&,const QString& path) const;
     void pickFiles();
     void pickFolder();
     QMdiSubWindow* openEphemeris(const QVariantMap&,bool timeline=false);
     void addResult(const Tool&,const QString& output,const QByteArray& data,
-                   QMdiSubWindow* target,const QString& input,bool copy);
+                   QMdiSubWindow* target,const QString& input,bool copy,bool openAnalysis=true);
     void analysisPlot(const QString& path);
     void segmentTable(const QString& path);
     void showMeasurementTable(const QString& path);
     void locateByUtc(QMdiSubWindow* document);
-    void editSamplePoints(const QString& source,int size,QLineEdit* destination,bool background);
-    void measureDisk(QWidget* pane,QComboBox* input,QLabel* state,const QString& prefix={});
+    void editSamplePoints(const QString& source,int size,FileParameter* destination,bool background);
+    void measureDisk(QWidget* pane,AssetInput* input,QLabel* state,const QString& prefix={});
     void note(const QString&);
     void loadPins();
     QVariantList pinStates() const;
