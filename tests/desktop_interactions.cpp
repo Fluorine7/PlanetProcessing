@@ -313,7 +313,9 @@ static void checkContainers(Workspace& host,QString a,QString b){
     require(desk->subWindowList(QMdiArea::StackingOrder).back()==preview,"activating an image covered the preview");
     require(host.assets().size()==2 && !QFileInfo::exists(host.resultsDir),"preview created a published result");
     stretch->findChild<QDoubleSpinBox*>("value_mid")->setValue(.22);
-    auto* images=host.openTool(*findTool("image-container"));auto* imageList=images->findChild<QListWidget*>();
+    auto* images=host.openTool(*findTool("image-container"));auto* imageList=images->findChild<QListWidget*>("containerList");
+    auto* imageResults=images->findChild<QListWidget*>("containerResults");
+    auto* imageTabs=images->findChild<QTabWidget*>("imageContainerTabs");
     QMimeData files;files.setUrls({QUrl::fromLocalFile(a),QUrl::fromLocalFile(b)});
     require(dropAt(&files,imageList->viewport()),"file drop rejected");images->findChild<QPushButton*>("addOpen")->click();
     require(imageList->count()==2,"image collection lost or duplicated inputs");
@@ -343,16 +345,26 @@ static void checkContainers(Workspace& host,QString a,QString b){
         "pipeline did not use captured order, previous output and parameters");
     std::unique_ptr<ProcessDrop> batch=request(chain);
     require(dropAt(batch.get(),imageList->viewport()),"pipeline drop on collection rejected");
-    until([&]{return images->widget()->property("completed").toBool() && imageList->count()==4;});
+    until([&]{return images->widget()->property("completed").toBool() && imageResults->count()==2;});
+    require(imageList->count()==2&&imageTabs->currentIndex()==0,"batch results changed the input queue or interrupted its view");
     require(host.assets().size()==3,"batch flooded the desktop with result windows");
     for(int i=0;i<2;++i){
-        auto record=recipe(imageList->item(i+2)->data(Qt::UserRole).toString());
+        auto record=recipe(imageResults->item(i)->data(Qt::UserRole).toString());
         require(record["parameters"].toObject()["mid"].toDouble()==.31 && recipe(record["input"].toString())["input"]==imageList->item(i)->data(Qt::UserRole).toString(),"batch used the wrong input or editor revision");
     }
+    imageTabs->setCurrentIndex(1);
+    const auto firstOutput=imageResults->item(0)->data(Qt::UserRole).toString();
+    const auto secondOutput=imageResults->item(1)->data(Qt::UserRole).toString();
+    imageResults->setCurrentRow(0);imageResults->item(1)->setSelected(true);
+    images->findChild<QPushButton*>("openSelected")->click();
+    require(asset(host,firstOutput)&&asset(host,secondOutput),"opening selected results did not open both documents");
+    asset(host,firstOutput)->close();asset(host,secondOutput)->close();
+    until([&]{return host.assets().size()==3;});
+    imageTabs->setCurrentIndex(0);
     usm->findChild<QCheckBox*>("createCopy")->setChecked(false);
     require(dropAt(request(usm).get(),imageList->viewport()),"in-place batch rejected");
     until([&]{return images->widget()->property("completed").toBool();});
-    require(imageList->count()==4 && imageList->item(0)->data(Qt::UserRole)!=a && document->property("asset")!=b,"in-place batch failed to update documents and rows");
+    require(imageList->count()==2 && imageResults->count()==2 && imageList->item(0)->data(Qt::UserRole)!=a && document->property("asset")!=b,"in-place batch failed to update documents and rows");
     require(QImage(b).pixelColor(0,0)==QColor(45,112,96),"batch overwrote original source");
     auto* failTool=host.openTool(*findTool("stretch"),{{"white",.2},{"black",.9}},a);
     require(dropAt(request(failTool).get(),steps->viewport()),"failed to add last step");
@@ -364,7 +376,7 @@ static void checkContainers(Workspace& host,QString a,QString b){
     auto restored=request(savedChain);
     require(!restored->copy && restored->steps[0].tool->id=="unsharp" && restored->steps[1].values["mid"].toDouble()==.31,"saved chain did not round-trip");
     QVariantList sources{QVariantMap{{"path",a+".missing"}},QVariantMap{{"path",a},{"label","图像 A"}}};
-    auto* mixed=host.openTool(*findTool("image-container"),{{"images",sources}});auto* rows=mixed->findChild<QListWidget*>();
+    auto* mixed=host.openTool(*findTool("image-container"),{{"images",sources}});auto* rows=mixed->findChild<QListWidget*>("containerList");
     require(rows->count()==2 && rows->item(1)->text()=="图像 A","saved image list did not round-trip");
     require(dropAt(restored.get(),rows->viewport()),"restored container drop rejected");
     until([&]{return mixed->findChild<QLabel*>("containerState")->text().contains("成功 1，失败 1");});
@@ -506,6 +518,7 @@ static void checkFramewiseSequence(Workspace& host,const QDir& dir){
 
     auto* collection=host.openTool(*findTool("image-container"));
     auto* list=collection->findChild<QListWidget*>("containerList");
+    auto* results=collection->findChild<QListWidget*>("containerResults");
     QMimeData video;video.setUrls({QUrl::fromLocalFile(source)});video.setData(assetDragMime,"1");
     require(dropAt(&video,list->viewport())&&list->count()==1&&list->item(0)->data(Qt::UserRole)==source,
             "image container did not accept the recording as one item");
@@ -515,11 +528,14 @@ static void checkFramewiseSequence(Workspace& host,const QDir& dir){
     position->setValue(3);until([&]{return preview->property("sequenceFrame").toInt()==2;});
     auto* batch=host.openTool(*findTool("crop"),{{"crop-width",42},{"crop-height",34}},source);
     require(dropAt(request(batch).get(),list->viewport()),"image container would not process a recording");
-    until([&]{return collection->widget()->property("completed").toBool()&&list->count()==2;});
-    const auto batchOutput=list->item(1)->data(Qt::UserRole).toString();
-    require(isSequence(batchOutput)&&recipe(batchOutput)["input"].toString()==source,"video result was not appended to the container");
-    list->setCurrentRow(1);collection->findChild<QPushButton*>("previewSelected")->click();
+    until([&]{return collection->widget()->property("completed").toBool()&&results->count()==1;});
+    const auto batchOutput=results->item(0)->data(Qt::UserRole).toString();
+    require(list->count()==1&&isSequence(batchOutput)&&recipe(batchOutput)["input"].toString()==source,"video output did not stay apart from the input");
+    collection->findChild<QTabWidget*>("imageContainerTabs")->setCurrentIndex(1);
+    results->setCurrentRow(0);collection->findChild<QPushButton*>("previewSelected")->click();
     until([&]{return preview->property("loaded").toBool()&&preview->property("source")==batchOutput&&preview->property("rasterSize").toSize()==QSize(42,34);});
+    results->itemDoubleClicked(results->item(0));
+    require(asset(host,batchOutput),"double-click did not open the video result");
 }
 
 static void checkChannelOutputs(Workspace& host,const QDir& dir,const QString& still){
@@ -884,15 +900,17 @@ int main(int argc,char** argv) {
         }
         if(app.arguments().value(1)=="--pipp-images"){
             auto* collection=host.openTool(*findTool("image-container"));
-            auto* list=collection->findChild<QListWidget*>();QMimeData mime;
+            auto* list=collection->findChild<QListWidget*>("containerList");
+            auto* results=collection->findChild<QListWidget*>("containerResults");QMimeData mime;
             const auto sources=app.arguments().mid(2);require(sources.size()==2,"expected two real images");
             mime.setUrls({QUrl::fromLocalFile(sources[0]),QUrl::fromLocalFile(sources[1])});
             require(dropAt(&mime,list->viewport())&&list->count()==2,"real source image drop failed");
             auto* tool=host.openTool(*findTool("pipp-resize"),{{"width",80},{"height",64},{"aspect","指定宽高"},{"createCopy",true}},sources[0]);
             require(dropAt(request(tool).get(),list->viewport()),"PIPP image container drop rejected");
-            until([&]{return collection->widget()->property("completed").toBool()&&list->count()==4;});
+            until([&]{return collection->widget()->property("completed").toBool()&&results->count()==2;});
+            require(list->count()==2,"PIPP copies entered the input list");
             for(int i=0;i<2;++i){
-                const auto path=list->item(i+2)->data(Qt::UserRole).toString();
+                const auto path=results->item(i)->data(Qt::UserRole).toString();
                 require(path.endsWith(".fits")&&recipe(path)["input"]==sources[i],"PIPP result did not preserve input association");
                 QFile file(path);require(file.open(QIODevice::ReadOnly),"missing PIPP result");
                 const auto header=QString::fromLatin1(file.read(2880));
@@ -975,9 +993,10 @@ int main(int argc,char** argv) {
                 if(w->widget()->objectName()=="process-container")chain=w;
                 if(w->widget()->objectName()=="image-container")collection=w;
             }
-            require(chain&&collection,"packaged containers");auto* list=collection->findChild<QListWidget*>();
+            require(chain&&collection,"packaged containers");auto* list=collection->findChild<QListWidget*>("containerList");
+            auto* results=collection->findChild<QListWidget*>("containerResults");
             require(dropAt(request(chain).get(),list->viewport()),"packaged batch drop rejected");
-            until([&]{return list->count()==4&&collection->widget()->property("completed").toBool();});
+            until([&]{return results->count()==2&&collection->widget()->property("completed").toBool();});
             auto* ephem=host.openTool(ephemerisTool(),{{"body","Jupiter"},{"utc","2011-02-24T18:12:42Z"}});
             auto* calculation=ephem->findChild<QPushButton*>("wjRun");require(calculation->isEnabled(),"system WinJUPOS discovery");
             calculation->click();until([&]{return ephem->property("completed").toBool();});
@@ -1006,13 +1025,14 @@ int main(int argc,char** argv) {
                 if(w->widget()->objectName()=="process-container")restoredChain=w;
                 if(w->widget()->objectName()=="image-container")restoredList=w;
             }
-            require(restoredChain&&restoredList,"missing restored containers");auto* list=restoredList->findChild<QListWidget*>();
+            require(restoredChain&&restoredList,"missing restored containers");auto* list=restoredList->findChild<QListWidget*>("containerList");
+            auto* results=restoredList->findChild<QListWidget*>("containerResults");
             require(list->count()==2&&dropAt(request(restoredChain).get(),list->viewport()),"observing batch rejected");
-            until([&]{return list->count()==4&&restoredList->widget()->property("completed").toBool();});
+            until([&]{return results->count()==2&&restoredList->widget()->property("completed").toBool();});
             auto* previewButton=restoredChain->findChild<QPushButton*>("previewChain");restored.findChild<QMdiArea*>()->setActiveSubWindow(asset(restored,second));
             previewButton->click();auto* preview=restored.findChild<QMdiSubWindow*>("sharedPreview");
             until([&]{return preview&&preview->property("loaded").toBool();});
-            for(int i=2;i<4;++i)require(QFileInfo(list->item(i)->data(Qt::UserRole).toString()).size()>2880,"missing observing batch product");
+            for(int i=0;i<2;++i)require(QFileInfo(results->item(i)->data(Qt::UserRole).toString()).size()>2880,"missing observing batch product");
             std::cout<<"Restored two real images and two ordered steps; drag-to-collection generated both FITS copies and shared preview loaded.\n";return 0;
         }
         if(app.arguments().contains("--capture-workflow")||app.arguments().contains("--capture-atlas")){
@@ -1093,7 +1113,8 @@ int main(int argc,char** argv) {
             QVariantList steps{QVariantMap{{"id","register"},{"values",QVariantMap{{"reference",a}}},{"copy",true}},
                                QVariantMap{{"id","stretch"},{"values",QVariantMap{{"mid",.32}}},{"copy",false}}};
             host.openTool(*findTool("process-container"),{{"steps",steps},{"createCopy",false}});
-            host.openTool(*findTool("image-container"),{{"images",QVariantList{QVariantMap{{"path",b},{"label","比较图"}}}}});
+            host.openTool(*findTool("image-container"),{{"images",QVariantList{QVariantMap{{"path",b},{"label","比较图"}}}},
+                {"results",QVariantList{QVariantMap{{"path",processed},{"label","已有结果"}}}},{"showResults",true}});
             host.pin(*findTool("process-container"),{{"steps",steps}},"月面流程",{30,115});
             const auto path=dir.filePath("观测.ppworkspace");QString msg;require(host.saveWorkspace(path,msg),"save workspace");
             QFile saved(path);require(saved.open(QIODevice::ReadOnly),"read stored workspace");
@@ -1110,7 +1131,10 @@ int main(int argc,char** argv) {
                 if(w->widget()->objectName()=="image-container")collection=w;
                 if(w->findChild<QDoubleSpinBox*>("value_mid"))form=w;
             }
-            require(chain&&collection&&form&&collection->findChild<QListWidget*>()->item(0)->text()=="比较图","container restoration");
+            require(chain&&collection&&form&&collection->findChild<QListWidget*>("containerList")->item(0)->text()=="比较图","container restoration");
+            auto* previous=collection->findChild<QListWidget*>("containerResults");
+            require(previous->count()==1&&previous->item(0)->data(Qt::UserRole).toString()==processed&&previous->item(0)->text()=="已有结果"&&
+                collection->findChild<QTabWidget*>("imageContainerTabs")->currentIndex()==1,"workspace did not restore the result list separately");
             auto payload=request(chain);require(payload->steps.size()==2&&payload->steps[0].tool->id=="register"&&payload->steps[0].values["reference"]==a&&payload->steps[1].values["mid"]==.32&&!payload->copy,"process chain or linked path changed");
             require(form->findChild<AssetInput*>("input")->path()==processed&&!request(form)->copy&&request(form)->values["mid"]==.29,"process input/parameters");
             desk->setActiveSubWindow(restoredImage);auto* undo=restored.findChild<QAction*>("undoImage");
@@ -1126,7 +1150,7 @@ int main(int argc,char** argv) {
             auto* search=host.findChild<QLineEdit*>("processSearch");require(search,"library search is missing");
             search->setText("行星 地图拼接");QMetaObject::invokeMethod(search,"returnPressed");
             auto* atlas=host.findChild<QMdiArea*>()->activeSubWindow();require(request(atlas)->tool.id=="disk-atlas","search did not open selected process");search->clear();
-            auto* collection=host.openTool(*findTool("image-container"));auto* list=collection->findChild<QListWidget*>();
+            auto* collection=host.openTool(*findTool("image-container"));auto* list=collection->findChild<QListWidget*>("containerList");
             const auto manifest=dir.filePath("拍摄顺序.smslist");QFile source(manifest);require(source.open(QIODevice::WriteOnly),"write manifest");
             source.write("\xEF\xBB\xBF# custom sequence\r\nB.png\r\nA.png\r\nB.png\r\n");source.close();
             QMimeData dropList;dropList.setUrls({QUrl::fromLocalFile(manifest)});require(dropAt(&dropList,list->viewport())&&list->count()==2,"manifest import/deduplication");

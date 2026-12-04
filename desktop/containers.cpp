@@ -5,6 +5,7 @@
 #include "preview_window.h"
 #include "asset_input.h"
 #include <QtWidgets>
+#include <algorithm>
 
 namespace {
 enum RowRole { Path=Qt::UserRole, Step, RowId };
@@ -87,32 +88,58 @@ public:
 
 class ImageContainer final : public ContainerPanel {
     ProcessHandle* handle=new ProcessHandle(this);
-    QPushButton *files,*opened,*remove,*asSequence,*previewSelected;
-    QListWidgetItem* findPath(const QString& path) const{
-        for(int i=0;i<list->count();++i)if(list->item(i)->data(Path).toString().compare(path,Qt::CaseInsensitive)==0)return list->item(i);
+    QTabWidget* tabs=new QTabWidget;
+    QListWidget* results=new QListWidget;
+    QPushButton *files,*opened,*openSelected,*remove,*asSequence,*previewSelected;
+    QListWidget* currentList() const{return tabs->currentIndex()==0?list:results;}
+    static QListWidgetItem* findPath(const QListWidget& rows,const QString& path){
+        for(int i=0;i<rows.count();++i)if(rows.item(i)->data(Path).toString().compare(path,Qt::CaseInsensitive)==0)return rows.item(i);
         return nullptr;
     }
     void setMedia(QListWidgetItem* row,const QString& path,const QString& label){
         row->setData(Path,path);row->setText(label.isEmpty()?host.assetName(path):label);row->setToolTip(path);
         row->setSizeHint({1,list->fontMetrics().height()+10});
     }
-    void append(const QString& file,const QString& label={}){
+    void append(QListWidget& rows,const QString& file,const QString& label={}){
         const auto path=QFileInfo(file).absoluteFilePath();
-        if((isImage(path)||isSequence(path))&&!findPath(path))insertMedia(path,label);
+        if((isImage(path)||isSequence(path))&&!findPath(rows,path))insertMedia(rows,path,label);
     }
-    void insertMedia(const QString& path,const QString& label={}){
+    void insertMedia(QListWidget& rows,const QString& path,const QString& label={}){
         auto* row=new QListWidgetItem;
-        setMedia(row,path,label);list->addItem(row);
+        setMedia(row,path,label);rows.addItem(row);
     }
-    void previewMedia(QListWidgetItem* row){
+    void previewMedia(QListWidget* rows,QListWidgetItem* row){
         if(!row)return;
         const auto path=row->data(Path).toString();
-        host.showPreview(path,nullptr,{},list,false,host.frameForPreview(path));
+        host.showPreview(path,nullptr,{},rows,false,host.frameForPreview(path));
     }
-    QStringList stillPaths() const{
+    void openMedia(const QList<QListWidgetItem*>& items){
+        QStringList paths;
+        for(auto* row:items)paths<<row->data(Path).toString();
+        int missing=0;
+        for(const auto& path:paths){
+            if(isImage(path)||isSequence(path))host.openAsset(path);
+            else ++missing;
+        }
+        if(missing)state->setText(QString("有 %1 个所选素材无法打开").arg(missing));
+    }
+    static QList<QListWidgetItem*> selectedInOrder(QListWidget& rows){
+        auto selected=rows.selectedItems();
+        std::sort(selected.begin(),selected.end(),[&](auto* a,auto* b){return rows.row(a)<rows.row(b);});
+        return selected;
+    }
+    void moveSelection(QListWidget& from,QListWidget& to){
+        if(runner->busy())return;
+        for(auto* item:selectedInOrder(from)){
+            auto* moved=from.takeItem(from.row(item));
+            if(findPath(to,moved->data(Path).toString()))delete moved;
+            else to.addItem(moved);
+        }
+    }
+    static QStringList stillPaths(const QListWidget& rows){
         QStringList stills;
-        for(int i=0;i<list->count();++i){
-            const auto path=list->item(i)->data(Path).toString();if(isImage(path))stills<<path;
+        for(int i=0;i<rows.count();++i){
+            const auto path=rows.item(i)->data(Path).toString();if(isImage(path))stills<<path;
         }
         return stills;
     }
@@ -129,12 +156,12 @@ class ImageContainer final : public ContainerPanel {
         QSet<QString> known;for(int i=0;i<list->count();++i)known.insert(list->item(i)->data(Path).toString().toCaseFolded());
         for(const auto& file:paths){
             const auto key=file.toCaseFolded();if(known.contains(key))continue;
-            known.insert(key);insertMedia(file);
+            known.insert(key);insertMedia(*list,file);
         }
         updateButtons();
     }
     void openSequence(){
-        const auto stills=stillPaths();if(stills.isEmpty())return;
+        const auto stills=stillPaths(*currentList());if(stills.isEmpty())return;
         const auto folder=QDir(QDir(host.resultsDir).filePath("image-lists"));if(!folder.mkpath(".")){state->setText("无法创建图像列表目录");return;}
         const auto base=QFileInfo(stills.front()).completeBaseName().left(50);
         const auto path=folder.filePath(base+QString("-%1幅-").arg(stills.size())+QUuid::createUuid().toString(QUuid::Id128).left(8)+".smslist");
@@ -145,11 +172,22 @@ class ImageContainer final : public ContainerPanel {
         if(!f.commit()){state->setText(f.errorString());return;}
         host.openAsset(path);state->setText(QString("已按列表顺序打开 %1 幅静态图像").arg(stills.size()));
     }
-    QVariantMap preset() const override{
-        QVariantList images;for(int i=0;i<list->count();++i){
-            auto* row=list->item(i);images<<QVariantMap{{"path",row->data(Path)},{"label",row->text()}};
+    static QVariantList storeMedia(const QListWidget& rows){
+        QVariantList items;for(int i=0;i<rows.count();++i){
+            auto* row=rows.item(i);items<<QVariantMap{{"path",row->data(Path)},{"label",row->text()}};
         }
-        return {{"images",images}};
+        return items;
+    }
+    void restoreMedia(QListWidget& rows,const QVariantList& items){
+        QSet<QString> restored;
+        for(const auto& item:items){
+            const auto entry=item.toMap();const auto path=entry["path"].toString();
+            const auto key=path.toCaseFolded();if(path.isEmpty()||restored.contains(key))continue;restored.insert(key);
+            insertMedia(rows,path,entry["label"].toString());
+        }
+    }
+    QVariantMap preset() const override{
+        return {{"images",storeMedia(*list)},{"results",storeMedia(*results)},{"showResults",currentList()==results}};
     }
     bool applyRecipe(const QVector<ProcessStep>& steps,bool copy,bool submit){
         if(runner->busy()||steps.isEmpty()||!list->count())return false;
@@ -169,19 +207,25 @@ class ImageContainer final : public ContainerPanel {
     }
     void updateButtons() override{
         const bool idle=!runner->busy();
-        files->setEnabled(idle);opened->setEnabled(idle);remove->setEnabled(idle&&list->currentRow()>=0);
+        const auto* rows=currentList();const bool onInputs=rows==list;
+        const bool selected=!rows->selectedItems().isEmpty();
+        files->setEnabled(idle&&onInputs);opened->setEnabled(idle&&onInputs);remove->setEnabled(idle&&selected);
         bool hasStill=false;
-        for(int i=0;idle&&!hasStill&&i<list->count();++i)hasStill=isImage(list->item(i)->data(Path).toString());
+        for(int i=0;idle&&!hasStill&&i<rows->count();++i)hasStill=isImage(rows->item(i)->data(Path).toString());
         asSequence->setEnabled(hasStill);list->setDragEnabled(idle);
-        handle->setEnabled(idle&&list->count()>0);
-        previewSelected->setEnabled(list->currentItem()!=nullptr);
+        handle->setEnabled(idle&&onInputs&&list->count()>0);
+        previewSelected->setEnabled(rows->currentItem()!=nullptr);openSelected->setEnabled(selected);
+        tabs->setTabText(1,results->count()?QString("处理结果 (%1)").arg(results->count()):QString("处理结果"));
     }
 public:
     ImageContainer(Workspace& host,const Tool& type,const QVariantMap& saved):ContainerPanel(host,type,
-        "可拖入图像、录像和序列。点击列表项预览，拖入处理程序可批量应用。"){
-        list->setProperty("containerPreview",true);
+        "将素材和处理程序拖入「素材」页批量处理。点击条目预览，双击打开。"){
+        tabs->setObjectName("imageContainerTabs");results->setObjectName("containerResults");
+        results->setAlternatingRowColors(true);
+        delete layout->replaceWidget(list,tabs);
+        tabs->addTab(list,"素材");tabs->addTab(results,"处理结果");
         files=button(tools,"addFiles","添加素材…");opened=button(tools,"addOpen","加入已打开素材");tools->addStretch();
-        previewSelected=button(tools,"previewSelected","预览");remove=button(tools,"remove","移除");
+        openSelected=button(tools,"openSelected","打开所选");previewSelected=button(tools,"previewSelected","预览");remove=button(tools,"remove","移除");
         asSequence=button(actions,"openSequence","按列表打开图像序列");
         actions->insertWidget(0,handle);
         handle->setToolTip("拖到处理窗口或程序容器列表，按其中的参数处理本容器内的素材");
@@ -190,21 +234,37 @@ public:
             batch->apply=[this](const QVector<ProcessStep>& steps,bool copy,bool submit){return applyRecipe(steps,copy,submit);};
             return batch;
         };
-        asSequence->setToolTip("按顺序将静态图像组成 .smslist，录像和已有序列保留为独立条目");
+        asSequence->setToolTip("将当前页的静态图像按顺序组成图像序列");
         connect(asSequence,&QPushButton::clicked,this,[this]{openSequence();});
         list->setDragDropMode(QAbstractItemView::InternalMove);list->setDefaultDropAction(Qt::MoveAction);
-        list->setSelectionMode(QAbstractItemView::ExtendedSelection);
+        for(auto* rows:{static_cast<QListWidget*>(list),results}){
+            rows->setSelectionMode(QAbstractItemView::ExtendedSelection);
+            rows->setProperty("containerPreview",true);
+            connect(rows->model(),&QAbstractItemModel::rowsInserted,this,[this]{updateButtons();});
+            connect(rows->model(),&QAbstractItemModel::rowsRemoved,this,[this]{updateButtons();});
+            connect(rows,&QListWidget::itemSelectionChanged,this,[this]{updateButtons();});
+            connect(rows,&QListWidget::currentItemChanged,this,[this]{updateButtons();});
+            connect(rows,&QListWidget::itemClicked,this,[this,rows](QListWidgetItem* row){previewMedia(rows,row);});
+            connect(rows,&QListWidget::itemDoubleClicked,this,[this](QListWidgetItem* row){openMedia({row});});
+            rows->setContextMenuPolicy(Qt::CustomContextMenu);
+            connect(rows,&QListWidget::customContextMenuRequested,this,[this,rows](QPoint pos){
+                if(rows->selectedItems().isEmpty())return;
+                QMenu menu;auto* open=menu.addAction("打开所选");
+                auto* move=menu.addAction(rows==list?"移到处理结果":"移到素材");move->setEnabled(!runner->busy());
+                const auto* action=menu.exec(rows->viewport()->mapToGlobal(pos));
+                if(action==open)openMedia(selectedInOrder(*rows));
+                else if(action==move)moveSelection(*rows,rows==list?*results:*list);
+            });
+        }
+        connect(tabs,&QTabWidget::currentChanged,this,[this]{updateButtons();});
         connect(files,&QPushButton::clicked,this,[this]{
             for(const auto& f:QFileDialog::getOpenFileNames(this,"添加图像、录像或序列",{},mediaFileFilter()))
-                if(f.endsWith(".smslist",Qt::CaseInsensitive))addList(f);else append(f);
+                if(f.endsWith(".smslist",Qt::CaseInsensitive))addList(f);else append(*list,f);
         });
-        connect(list->model(),&QAbstractItemModel::rowsInserted,this,[this]{updateButtons();});
-        connect(list->model(),&QAbstractItemModel::rowsRemoved,this,[this]{updateButtons();});
-        connect(opened,&QPushButton::clicked,this,[this]{for(const auto& path:this->host.assets())append(path);});
-        connect(remove,&QPushButton::clicked,this,[this]{for(auto* row:list->selectedItems())delete row;updateButtons();});
-        connect(list,&QListWidget::itemSelectionChanged,this,[this]{updateButtons();});
-        connect(list,&QListWidget::itemClicked,this,[this](QListWidgetItem* row){previewMedia(row);});
-        connect(previewSelected,&QPushButton::clicked,this,[this]{previewMedia(list->currentItem());});
+        connect(opened,&QPushButton::clicked,this,[this]{for(const auto& path:this->host.assets())append(*list,path);});
+        connect(remove,&QPushButton::clicked,this,[this]{for(auto* row:currentList()->selectedItems())delete row;updateButtons();});
+        connect(openSelected,&QPushButton::clicked,this,[this]{openMedia(selectedInOrder(*currentList()));});
+        connect(previewSelected,&QPushButton::clicked,this,[this]{auto* rows=currentList();previewMedia(rows,rows->currentItem());});
         list->externalDrop=[this](const QMimeData* mime,bool submit){
             if(runner->busy())return false;
             if(mime->hasUrls()){
@@ -213,7 +273,7 @@ public:
                     const auto f=url.toLocalFile();
                     if(!isImage(f)&&!isSequence(f))continue;
                     const bool manifest=!mime->hasFormat(assetDragMime)&&QFileInfo(f).isFile()&&f.endsWith(".smslist",Qt::CaseInsensitive);
-                    accepted=true;if(submit){if(manifest)addList(f);else append(f);}
+                    accepted=true;if(submit){if(manifest)addList(f);else append(*list,f);}
                 }
                 return accepted;
             }
@@ -221,27 +281,24 @@ public:
             return applyRecipe(steps,copy,submit);
         };
         runner->publish=[this](const JobTarget& source,const Tool& tool,const QString& output,const QByteArray& reply,bool copy){
-            auto* row=findPath(source.path);if(!row&&!copy)return;
+            auto* row=findPath(*list,source.path);if(!row&&!copy)return;
             const auto paths=productPaths(tool,output,reply);
             const auto title=(row?row->text():QFileInfo(source.path).fileName())+" · "+tool.name;
             if(paths.isEmpty()){this->host.addResult(tool,output,reply,source.window,source.path,copy);return;}
             if(!copy&&source.window)this->host.addResult(tool,output,reply,source.window,source.path,false);
             for(int i=0;i<paths.size();++i){
                 const auto& path=paths[i];
-                if(copy||i>0)append(path,paths.size()>1?QFileInfo(path).fileName():title);
+                if(copy||i>0)append(*results,path,paths.size()>1?QFileInfo(path).fileName():title);
                 else{
                     setMedia(row,path,title);
                     if(list->currentItem()==row && this->host.preview && this->host.preview->follows(list))
-                        previewMedia(row);
+                        previewMedia(list,row);
                 }
             }
         };
-        QSet<QString> restored;
-        for(const auto& image:saved.value("images").toList()){
-            const auto entry=image.toMap();const auto path=entry["path"].toString();
-            const auto key=path.toCaseFolded();if(path.isEmpty()||restored.contains(key))continue;restored.insert(key);
-            insertMedia(path,entry["label"].toString());
-        }
+        restoreMedia(*list,saved.value("images").toList());
+        restoreMedia(*results,saved.value("results").toList());
+        tabs->setCurrentIndex(saved.value("showResults",false).toBool()?1:0);
         updateButtons();
     }
 };

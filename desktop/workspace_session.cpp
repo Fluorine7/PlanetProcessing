@@ -24,9 +24,11 @@ QVariantMap mapParameters(const Tool& tool,QVariantMap params,const QDir& base,b
     for(const auto& f:tool.fields)if(f.file&&params.contains(f.key))params[f.key]=storedPath(base,params[f.key].toString(),reading);
     if(tool.id=="analyze"&&params.contains("ranking"))params["ranking"]=storedPath(base,params["ranking"].toString(),reading);
     if(tool.id=="image-container"){
-        auto images=params.value("images").toList();
-        for(auto& item:images){auto row=item.toMap();row["path"]=storedPath(base,row.value("path").toString(),reading);item=row;}
-        params["images"]=images;
+        for(const auto* key:{"images","results"})if(params.contains(key)){
+            auto items=params.value(key).toList();
+            for(auto& item:items){auto row=item.toMap();row["path"]=storedPath(base,row.value("path").toString(),reading);item=row;}
+            params[key]=items;
+        }
     }else if(tool.id=="process-container"){
         auto steps=params.value("steps").toList();
         for(auto& item:steps){
