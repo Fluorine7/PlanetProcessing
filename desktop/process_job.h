@@ -30,7 +30,8 @@ public:
     explicit ContainerRun(QWidget* parent);
     ~ContainerRun() override;
     bool busy() const {return !targets.isEmpty();}
-    void start(QVector<JobTarget> inputs,QVector<ProcessStep> recipe,bool makeCopy,const QString& root);
+    void start(QVector<JobTarget> inputs,QVector<ProcessStep> recipe,bool makeCopy,const QString& root,
+               int referenceSampleLimit=-1);
     void cancel();
     void setProgressPanel(ProgressPanel* panel){display=panel;}
     std::function<void(const QString&)> progress;
@@ -49,6 +50,7 @@ private:
     QVector<Product> products;
     QString directory,input,output,channelSource,analysisKey;
     int targetIndex=0,stepIndex=0,errors=0;
+    int referenceSamples=-1;
     bool copy=true,cancelled=false;
     ProgressStream progressStream;
     QPointer<ProgressPanel> display;

@@ -350,9 +350,16 @@ static double transparencyScale(const FrameScore& frame,float floor){
     double contrast=std::max(frame.contrast,floor);
     return 1/(contrast*contrast);
 }
-Analysis Pipeline::analyze(){
-    auto start=Clock::now();Analysis a;a.roi=opt.roi;
+Analysis Pipeline::buildReference(int sampleLimit) const{
+    Analysis a;a.roi=opt.roi;
     auto indices=frameIndices(ser.info,opt);
+    if(sampleLimit>0&&indices.size()>size_t(sampleLimit)){
+        std::vector<uint32_t> sample;
+        sample.reserve(sampleLimit);
+        for(size_t i=0;i<size_t(sampleLimit);++i)
+            sample.push_back(indices[(i*indices.size()+indices.size()/2)/size_t(sampleLimit)]);
+        indices=std::move(sample);
+    }
     a.frames.reserve(indices.size());
     for(auto index:indices)a.frames.push_back({index});
     a.effectiveNoise=opt.noiseRobust?opt.noiseRobust:estimateNoise(load(indices[indices.size()/2]));
@@ -421,6 +428,13 @@ Analysis Pipeline::analyze(){
         if(progress)progress("Building reference",i+1,refs);
     }
     for(int y=0;y<best.h;++y)for(int x=0;x<best.w;++x)for(int c=0;c<best.c;++c)a.reference.at(x,y,c)=weights.at(x,y)>0?a.reference.at(x,y,c)/weights.at(x,y):best.at(x,y,c);
+    checkCancel();
+    return a;
+}
+Analysis Pipeline::analyze(){
+    auto start=Clock::now();
+    auto a=buildReference();
+    const int n=int(a.frames.size());
     a.aps=opt.local?makeAPs(a.reference,opt):std::vector<AP>{};
     if(uint64_t(n)*a.aps.size()>200000000)throw std::runtime_error("Too many AP/frame scores; increase AP size or restrict frame range");
     if(opt.localQuality)a.localScores.resize(size_t(n)*a.aps.size());

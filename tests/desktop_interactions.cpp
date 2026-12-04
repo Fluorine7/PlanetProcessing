@@ -1057,13 +1057,48 @@ static void checkDrizzleWorkflow(Workspace& host,const QDir& scratch,const QStri
     if(!args.value(3).isEmpty())host.resultsDir=args[3];
     source=QFileInfo(source).absoluteFilePath();
     host.show();host.openAsset(source);
-    const QVariantMap common{{"drizzle-kernel","gaussian"},{"drizzle-sigma",.55},{"percent",30},
+    const QVariantMap common{{"drizzle-kernel","gaussian"},{"drizzle-sigma",.55},{"percent",30},{"ap-size",24},
         {"ap-brightness",.031},{"ap-contrast",.0018},{"ap-center-brightness",.027},
+        {"preview-range","完整帧范围"},
         {"last",observed?95:7},{"stack-output","浮点 FITS（含可用 UTC）"}};
     auto standalone=common;standalone["drizzle"]="2.5";
     auto script=common;script["scale"]="2.5";script["selection"]="对齐点局部择优";
     auto run=[&](const QString& id,const QVariantMap& settings,bool preview){
         auto* panel=host.openTool(*findTool(id),settings,source);
+        auto* apButton=panel->findChild<QPushButton*>("previewAutomaticAp");
+        require(apButton,"missing automatic AP preview");
+        apButton->click();
+        auto* shared=host.findChild<QMdiSubWindow*>("sharedPreview");
+        until([&]{return shared&&shared->property("loaded").toBool()&&shared->property("apCount").isValid();},
+              std::source_location::current(),30000);
+        const int initialPoints=shared->property("apCount").toInt();
+        const auto reference=shared->property("apReference").toString();
+        require(initialPoints>0&&QFileInfo(reference).isFile(),"automatic AP preview has no reference or points");
+        auto* outlines=shared->findChild<QCheckBox*>("automaticApOutlines");
+        auto* picture=shared->findChild<QWidget*>("previewPicture");
+        const auto centers=picture->grab().toImage();
+        outlines->click();
+        require(picture->grab().toImage()!=centers,"showing AP outlines did not update the reference overlay");
+        for(const auto* name:{"slider_ap-brightness","slider_ap-contrast","slider_ap-center-brightness"}){
+            auto* threshold=panel->findChild<QSlider*>(name);
+            const auto original=threshold->value();
+            threshold->setSliderDown(true);threshold->setSliderPosition(threshold->maximum());
+            until([&]{return shared->property("apCount").isValid()&&shared->property("apCount").toInt()==0;});
+            require(threshold->isSliderDown()&&shared->property("apReference").toString()==reference,
+                    "threshold did not update before release on the same reference");
+            threshold->setSliderPosition(original);threshold->setSliderDown(false);
+            until([&]{return shared->property("apCount").toInt()==initialPoints;});
+        }
+        auto* size=panel->findChild<QSlider*>("slider_ap-size");
+        const auto originalSize=size->value();
+        size->setSliderDown(true);size->setSliderPosition(size->minimum());
+        until([&]{return shared->property("apCount").toInt()!=initialPoints;});
+        require(size->isSliderDown()&&shared->property("apReference").toString()==reference,
+                "AP size did not update before release on the same reference");
+        size->setSliderPosition(originalSize);size->setSliderDown(false);
+        until([&]{return shared->property("apCount").toInt()==initialPoints;});
+        if(observed)std::cout<<id.toStdString()<<" AP "<<initialPoints<<" · "<<shared->windowTitle().toStdString()<<"\n";
+        shared->close();
         if(preview){
             auto* toggle=panel->findChild<QPushButton*>("previewButton");toggle->click();
             auto* view=host.findChild<QMdiSubWindow*>("sharedPreview");
@@ -1079,7 +1114,9 @@ static void checkDrizzleWorkflow(Workspace& host,const QDir& scratch,const QStri
         const auto report=QJsonDocument::fromJson(metadata.readAll()).object();
         QFile analysis(result.dir().filePath("analysis.json"));
         require(analysis.open(QIODevice::ReadOnly),"missing AP analysis report");
-        const auto thresholds=QJsonDocument::fromJson(analysis.readAll()).object()["processing"].toObject();
+        const auto record=QJsonDocument::fromJson(analysis.readAll()).object();
+        const auto thresholds=record["processing"].toObject();
+        require(record["alignment_points"].toArray().size()==initialPoints,"full-range AP preview counts differ from the actual stack");
         require(std::abs(thresholds["ap_min_brightness"].toDouble()-.031)<1e-6&&
                 std::abs(thresholds["ap_min_contrast"].toDouble()-.0018)<1e-6&&
                 std::abs(thresholds["ap_min_center_brightness"].toDouble()-.027)<1e-6,
@@ -1096,6 +1133,8 @@ static void checkDrizzleWorkflow(Workspace& host,const QDir& scratch,const QStri
     };
     const auto individual=run("drizzle",standalone,true);
     require(run("script-as4",script,true)==individual,"standalone and AS4 selected different reconstruction pipelines");
+    script["selection"]="全局排名选帧";
+    run("script-as4",script,false);
 }
 
 int main(int argc,char** argv) {

@@ -1,6 +1,7 @@
 #pragma once
 #include "catalog.h"
 #include <QMdiSubWindow>
+#include <QFutureWatcher>
 #include <QImage>
 #include <QPointer>
 #include <QProcess>
@@ -19,13 +20,16 @@ class QPushButton;
 class StatisticsPanel;
 class QComboBox;
 class ProgressPanel;
+namespace sms { struct Image; }
 
 class PreviewWindow final : public QMdiSubWindow {
 public:
     PreviewWindow();
     ~PreviewWindow() override;
     void request(const QString& path,const Tool* tool,const QVariantMap& params,QWidget* source,bool debounce,int sequenceFrame=-1);
-    void requestJob(const QString& path,const QVector<ProcessStep>& steps,QWidget* source,bool debounce);
+    void requestJob(const QString& path,const QVector<ProcessStep>& steps,QWidget* source,bool debounce,bool alignment=false);
+    void requestAlignmentPoints(const QString& path,const ProcessStep& step,QWidget* source);
+    bool followsAlignment(QWidget* source) const {return alignmentPreview&&follows(source);}
     bool follows(QWidget* source) const {return isVisible() && owner==source;}
     bool followsDocument() const {return isVisible() && documentPreview;}
     bool standaloneView() const {return isVisible() && ((rawStatic&&!containerPreview)||documentPreview||pointOwner);}
@@ -51,6 +55,11 @@ private:
     void presentMedia(const QString& path,int frame,std::shared_ptr<QTemporaryDir> lease={});
     void updateComparison();
     void rerender();
+    void resetAlignment();
+    void queueAlignmentScan();
+    void scanAlignmentPoints();
+    void showAlignmentMarkers();
+    void presentAlignmentReference(const QString& path,const QJsonObject& metadata);
     QTemporaryDir directory;
     std::shared_ptr<QTemporaryDir> jobDirectory;
     std::unique_ptr<ContainerRun> jobRunner;
@@ -90,4 +99,22 @@ private:
     QString regionContext;
     QMetaObject::Connection pointOwner;
     void clearPoints();
+
+    struct AlignmentScan {
+        QString path,error;
+        std::shared_ptr<const sms::Image> reference;
+        QImage raster;
+        QVector<QRect> boxes;
+    };
+    bool alignmentPreview=false,alignmentPending=false,alignmentBusy=false;
+    QString alignmentPath;
+    QVariantMap alignmentSettings,alignmentParameters;
+    std::shared_ptr<const sms::Image> alignmentReference;
+    QVector<QRect> alignmentBoxes;
+    QTimer alignmentRefresh;
+    QFutureWatcher<AlignmentScan> alignmentScan;
+    QMetaObject::Connection alignmentOwner;
+    QWidget* alignmentControls;
+    QLabel* alignmentCount;
+    QCheckBox* alignmentOutlines;
 };

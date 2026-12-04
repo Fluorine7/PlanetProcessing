@@ -38,6 +38,7 @@ const QVector<Tool>& catalog() {
             n("ap-brightness","自动 AP 框最低亮度",.04,0,1,3),
             n("ap-contrast","自动 AP 框最低纹理",.002,0,.5,4),
             n("ap-center-brightness","自动 AP 中心最低亮度",.04,0,1,3)};
+        const auto previewRange=choice("preview-range","预览计算范围",{"自动抽样","完整帧范围"});
         auto edgePoints = choice("edge-aps", "边缘对齐点", {"关闭", "启用"});
         edgePoints.initial = QString("启用");
         edgePoints.switchFlag = true;
@@ -162,7 +163,7 @@ const QVector<Tool>& catalog() {
         sequence("as3-stack","按叠加会话运行",stacking,"Σ","stack",{session});
         auto points=file("aps","手工对齐点（可选）");points.fileFilter="对齐点列表 (*.csv)";
         for(auto& item:items)if(item.engine==Engine::Stack&&item.command=="stack"){
-            if(item.id!="as3-stack")item.fields<<apThresholds<<edgePoints<<expandCanvas<<points;
+            if(item.id!="as3-stack")item.fields<<apThresholds<<edgePoints<<expandCanvas<<points<<previewRange;
             if(item.id=="stack"||item.id=="drizzle")item.fields<<quality<<n("noise","抗噪级别（0 自动）",4,0,8);
             item.fields<<choice("stack-output","结果格式",{"16 位 TIFF","浮点 FITS（含可用 UTC）"});
         }
@@ -429,6 +430,7 @@ const QVector<Tool>& catalog() {
         for(auto& t:items){
             if(t.id.startsWith("as4-")){
                 t.name.remove("原版");t.group=stacking;t.engine=Engine::Stack;t.command="stack";
+                t.fields<<previewRange;
                 
                 for(auto& f:t.fields){f.label.remove("原版");if(f.key=="session")f.label="AP 会话（留空自动建立）";}
             }
@@ -643,7 +645,7 @@ QStringList argumentsFor(const Tool& t,const QString& input,const QString& outpu
     else if(t.engine==Engine::Stack) args={t.command,input,"--output",output};
     else args={"--input",input,"--export",output,"--hf-strength","0","--lf-strength","0"};
     for(const auto& f:t.fields) {
-        if(f.key=="sequence-output")continue;
+        if(f.key=="sequence-output"||f.key=="preview-range")continue;
         const auto v=f.key=="drizzle-kernel"&&params.contains("pixfrac")&&!params.contains(f.key)?
             QString("square"):params.value(f.key,f.initial).toString();
         if(t.id=="as3-stack"&&f.key=="as3"){args.insert(2,"--as3");args.insert(3,v);continue;}

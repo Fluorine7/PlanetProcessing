@@ -64,6 +64,7 @@ private:
     void leaveJointPreview();
     void bindPreviewButton(QPushButton*,const Tool&,AssetInput*,std::function<QVariantMap()>);
     void updatePreviewStep(QPushButton*,const QVariantMap&);
+    bool preparePreview(QWidget* source,bool debounce);
     void showPreview(const QString& path,const Tool* tool,const QVariantMap& params,QWidget* source,bool debounce=false,int sequenceFrame=-1,
                      const QVector<ProcessStep>& recipe={});
     QMdiSubWindow* openContainer(const Tool&,const QVariantMap&,const QString& target);

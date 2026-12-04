@@ -2,10 +2,12 @@
 #include "core.h"
 #include "image_view.h"
 #include "preview_playback.h"
+#include "preview_pixels.h"
 #include "process_job.h"
 #include "segment_plan.h"
 #include "statistics_panel.h"
 #include <QJsonArray>
+#include <QtConcurrentRun>
 #include <QtWidgets>
 
 PreviewWindow::PreviewWindow(){
@@ -18,6 +20,39 @@ PreviewWindow::PreviewWindow(){
     jobProgress=new ProgressPanel(pane);
     layout->addWidget(jobProgress);
     caption=new QLabel;caption->setTextFormat(Qt::PlainText);caption->setWordWrap(true);layout->addWidget(caption);
+    alignmentControls=new QWidget;
+    auto* alignmentRow=new QHBoxLayout(alignmentControls);alignmentRow->setContentsMargins(0,0,0,0);
+    alignmentCount=new QLabel;alignmentCount->setObjectName("automaticApCount");
+    alignmentOutlines=new QCheckBox("显示对齐框");alignmentOutlines->setObjectName("automaticApOutlines");
+    alignmentRow->addWidget(alignmentCount,1);alignmentRow->addWidget(alignmentOutlines);
+    layout->addWidget(alignmentControls);alignmentControls->hide();
+    connect(alignmentOutlines,&QCheckBox::toggled,this,&PreviewWindow::showAlignmentMarkers);
+    alignmentRefresh.setSingleShot(true);alignmentRefresh.setInterval(45);
+    connect(&alignmentRefresh,&QTimer::timeout,this,&PreviewWindow::scanAlignmentPoints);
+    connect(&alignmentScan,&QFutureWatcher<AlignmentScan>::finished,this,[this]{
+        alignmentBusy=false;
+        auto future=alignmentScan.future();
+        const auto result=future.takeResult();
+        if(alignmentPreview&&result.path==alignmentPath){
+            if(!result.error.isEmpty()){
+                message->setText("无法预览自动 AP · "+result.error);
+                alignmentCount->setText("参考图读取失败");
+                pages->setCurrentWidget(message);
+            }else{
+                alignmentReference=result.reference;
+                if(!result.raster.isNull()){
+                    const QSize size(alignmentReference->w,alignmentReference->h);
+                    view->setFrame(result.raster,size);
+                    setProperty("rasterSize",size);setProperty("loaded",true);
+                    pages->setCurrentWidget(view);
+                }
+                alignmentBoxes=result.boxes;
+                setProperty("apCount",int(alignmentBoxes.size()));
+                showAlignmentMarkers();
+            }
+        }
+        scanAlignmentPoints();
+    });
     outputControls=new QWidget;auto* outputRow=new QHBoxLayout(outputControls);outputRow->setContentsMargins(0,0,0,0);
     outputRow->addWidget(new QLabel("预览结果"));previewOutputs=new QComboBox;previewOutputs->setObjectName("previewOutputs");
     previewOutputs->setAccessibleName("预览结果");outputRow->addWidget(previewOutputs,1);
@@ -184,6 +219,7 @@ void PreviewWindow::request(const QString& path,const Tool* tool,const QVariantM
 }
 void PreviewWindow::showStatistics(){stats->setChecked(true);}
 void PreviewWindow::clearJob(){
+    resetAlignment();
     playback->close();
     jobRunner.reset();
     jobProgress->reset();
@@ -193,19 +229,115 @@ void PreviewWindow::clearJob(){
     jobDirectory.reset();jobSteps.clear();jobCaption.clear();jobResultName.clear();jobSampling.clear();
     const QSignalBlocker block(previewOutputs);previewOutputs->clear();outputControls->hide();
 }
-void PreviewWindow::requestJob(const QString& path,const QVector<ProcessStep>& steps,QWidget* source,bool debounce){
+void PreviewWindow::requestJob(const QString& path,const QVector<ProcessStep>& steps,QWidget* source,bool debounce,bool alignment){
     clearPoints();owner=source;++requested;pending=false;delay.stop();
     clearJob();pipeline.clear();arguments.clear();jobSteps=steps;
+    alignmentPreview=alignment;
     documentPreview=containerPreview=rawStatic=comparable=false;
     statsRegion={};regionContext.clear();view->setInspectionRegion({});statistics->setEnabled(false);
-    stats->show();setProperty("loaded",false);setProperty("source",path);setProperty("sequenceFrame",-1);
+    if(alignment){const QSignalBlocker block(stats);stats->setChecked(false);statistics->hide();view->regionSelected={};}
+    stats->setVisible(!alignment);setProperty("loaded",false);setProperty("source",path);setProperty("sequenceFrame",-1);
     caption->setToolTip(path);updateComparison();
     pages->setCurrentWidget(message);
     if(process.state()==QProcess::Running)process.kill();
     if(steps.isEmpty()||!accepts(*steps.front().tool,path)){message->setText("请选择与处理流程兼容的素材");return;}
     if(!directory.isValid()){message->setText("无法创建预览临时目录");return;}
-    message->setText("正在试运行预览…");pending=true;
+    message->setText(alignment?"正在准备 AP 参考图…":"正在试运行预览…");pending=true;
     if(debounce)delay.start(350);else startPending();
+}
+void PreviewWindow::requestAlignmentPoints(const QString& path,const ProcessStep& step,QWidget* source){
+    auto referenceStep=step;
+    QVariantMap parameters;
+    for(const auto* key:{"ap-size","ap-brightness","ap-contrast","ap-center-brightness","edge-aps","aps"})
+        parameters[key]=referenceStep.values.take(key);
+    const auto file=QFileInfo(path);
+    auto settings=referenceStep.values;
+    settings.insert("preview-source",file.absoluteFilePath());
+    settings.insert("preview-source-size",file.size());
+    settings.insert("preview-source-time",file.lastModified());
+    settings.insert("preview-tool",step.tool->id);
+    const bool waiting=pending||(jobRunner&&jobRunner->busy())||alignmentPending||alignmentBusy;
+    if(!followsAlignment(source)||settings!=alignmentSettings||(!waiting&&!property("loaded").toBool())){
+        requestJob(path,{referenceStep},source,true,true);
+        alignmentSettings=std::move(settings);
+        alignmentControls->show();
+        alignmentCount->setText("正在准备参考图…");
+        setWindowTitle("预览 · 自动 AP 打点");
+        alignmentOwner=connect(source,&QObject::destroyed,this,[this]{
+            if(alignmentPreview&&!owner)close();
+        },Qt::QueuedConnection);
+    }
+    if(parameters!=alignmentParameters){
+        alignmentParameters=std::move(parameters);
+        queueAlignmentScan();
+    }
+}
+void PreviewWindow::resetAlignment(){
+    disconnect(alignmentOwner);
+    alignmentPreview=alignmentPending=false;
+    alignmentRefresh.stop();
+    alignmentPath.clear();
+    alignmentSettings.clear();alignmentParameters.clear();alignmentBoxes.clear();
+    alignmentReference.reset();
+    alignmentControls->hide();
+    setProperty("apCount",QVariant());setProperty("apReference",QVariant());
+}
+void PreviewWindow::presentAlignmentReference(const QString& path,const QJsonObject& metadata){
+    alignmentPath=path;
+    if(path.isEmpty()){
+        message->setText("处理引擎没有生成参考图");
+        return;
+    }
+    setProperty("apReference",path);
+    if(jobSampling.isEmpty())
+        jobSampling=QString("估质 %1 帧").arg(metadata["evaluated_frames"].toInt());
+    jobCaption=QString("%1 帧合成参考图").arg(metadata["reference_frames"].toInt());
+    if(metadata["initial_reference_only"].toBool())jobCaption+=" · 二次参考会重新布点";
+    updateComparison();
+    queueAlignmentScan();
+}
+void PreviewWindow::queueAlignmentScan(){
+    if(alignmentPath.isEmpty())return;
+    alignmentPending=true;
+    if(!alignmentRefresh.isActive())alignmentRefresh.start();
+}
+void PreviewWindow::scanAlignmentPoints(){
+    if(alignmentBusy||!alignmentPending||alignmentRefresh.isActive()||alignmentPath.isEmpty())return;
+    alignmentBusy=true;alignmentPending=false;
+    sms::Options options;
+    options.apSize=alignmentParameters.value("ap-size",48).toInt();
+    options.apMinBrightness=alignmentParameters.value("ap-brightness",.04).toFloat();
+    options.apMinContrast=alignmentParameters.value("ap-contrast",.002).toFloat();
+    options.apMinCenterBrightness=alignmentParameters.value("ap-center-brightness",.04).toFloat();
+    options.apCloseToEdge=alignmentParameters.value("edge-aps")=="启用";
+    alignmentScan.setFuture(QtConcurrent::run([path=alignmentPath,reference=alignmentReference,lease=jobDirectory,options]{
+        AlignmentScan result;
+        result.path=path;result.reference=reference;
+        try{
+            if(!reference){
+                auto image=sms::readImage(path.toStdWString());
+                const auto size=sms::RasterSize{image.w,image.h}.fit({2400,1800});
+                result.raster=previewPixels(image,{size.w,size.h});
+                result.reference=std::make_shared<sms::Image>(sms::gray(std::move(image)));
+            }
+            const auto points=sms::makeAPs(*result.reference,options);
+            result.boxes.reserve(qsizetype(points.size()));
+            for(const auto& p:points)result.boxes.push_back({p.x-p.size/2,p.y-p.size/2,p.size,p.size});
+        }catch(const std::exception& error){result.error=QString::fromUtf8(error.what());}
+        return result;
+    }));
+}
+void PreviewWindow::showAlignmentMarkers(){
+    const auto count=alignmentBoxes.size();
+    alignmentCount->setText(QString("自动 AP %1 个%2").arg(count).arg(alignmentParameters.value("aps").toString().isEmpty()
+        ?QString():QString(" · 当前叠加使用手工点")));
+    if(alignmentOutlines->isChecked())view->setLandmarks(alignmentBoxes,true);
+    else{
+        QVector<QRect> centers;
+        centers.reserve(count);
+        for(const auto& box:alignmentBoxes)centers.push_back({box.x()+box.width()/2,box.y()+box.height()/2,1,1});
+        view->setLandmarks(std::move(centers),true);
+    }
 }
 void PreviewWindow::startJob(){
     jobDirectory=std::make_shared<QTemporaryDir>(directory.filePath("job-XXXXXX"));
@@ -217,13 +349,15 @@ void PreviewWindow::startJob(){
     auto& first=recipe.front();
     const auto& tool=*first.tool;
     const bool script=tool.engine==Engine::Script;
+    const bool global=script&&first.values.value("selection","全局排名选帧")=="全局排名选帧";
+    const bool reuse=global&&!first.values.value("ranking").toString().isEmpty();
+    const bool exactCount=alignmentPreview&&global&&first.values.value("top").toInt()>0;
+    const bool full=first.values.value("preview-range")=="完整帧范围"||reuse||exactCount;
     const bool canSample=script||((tool.engine==Engine::Stack&&tool.command=="stack"&&tool.id!="as3-stack")&&
         std::any_of(tool.fields.cbegin(),tool.fields.cend(),[](const auto& field){return field.key=="step";}));
-    if(canSample){
-        const bool reuse=script&&first.values.value("selection","全局排名选帧")=="全局排名选帧"&&
-            !first.values.value("ranking").toString().isEmpty();
+    if(canSample||alignmentPreview){
         if(reuse)jobSampling="完整预览 · 按已有质量记录";
-        else if(first.values.value("preview-range")=="完整帧范围")jobSampling="完整帧范围预览";
+        else if(full)jobSampling="完整帧范围预览";
         else try{
             const sms::SerReader reader(source.toStdWString(),nullptr,sms::SequenceMetadata::Preview);
             const qint64 start=first.values.value("first",0).toInt(),stop=first.values.value("last",-1).toInt();
@@ -235,9 +369,10 @@ void PreviewWindow::startJob(){
                 const auto count=(finish-start)/step+1;
                 constexpr qint64 budget=240;
                 const auto multiple=(count+budget-1)/budget;
-                if(multiple>1&&step*multiple<=100000){
-                    first.values["step"]=step*multiple;
-                    const auto used=(count+multiple-1)/multiple;
+                if(multiple>1&&(alignmentPreview||step*multiple<=100000)){
+                    const bool stride=canSample&&step*multiple<=100000;
+                    if(stride)first.values["step"]=step*multiple;
+                    const auto used=stride?(count+multiple-1)/multiple:budget;
                     setProperty("sampledFrames",int(used));
                     jobSampling=QString("抽样 %1 / %2 帧 · 范围 %3–%4 · 正式运行不受影响")
                         .arg(used).arg(count).arg(start+1).arg(finish+1);
@@ -254,13 +389,16 @@ void PreviewWindow::startJob(){
         presentJob(tool,output,reply);jobPublished=true;
     };
     jobRunner->finished=[this](int,int failures,bool){
-        if(failures)message->setText("预览未完成\n"+message->text());
+        if(failures){
+            message->setText("预览未完成\n"+message->text());
+            if(alignmentPreview)alignmentCount->setText("参考图生成失败");
+        }
         else if(previewOutputs->count()>0){
             outputControls->setVisible(previewOutputs->count()>1);
             selectJobOutput(previewOutputs->currentIndex());
         }
     };
-    jobRunner->start({{source,{}}},recipe,true,jobDirectory->path());
+    jobRunner->start({{source,{}}},recipe,true,jobDirectory->path(),alignmentPreview?(full?0:240):-1);
 }
 void PreviewWindow::presentText(const QString& text){
     stats->setChecked(false);stats->hide();message->setText(text);pages->setCurrentWidget(message);
@@ -274,6 +412,10 @@ void PreviewWindow::presentMedia(const QString& path,int frame,std::shared_ptr<Q
     playback->open(path,frame,std::move(lease));
 }
 void PreviewWindow::presentJob(const Tool& tool,const QString& output,const QByteArray& reply){
+    if(alignmentPreview){
+        presentAlignmentReference(productPaths(tool,output,reply).value(0),QJsonDocument::fromJson(reply).object());
+        return;
+    }
     if(tool.id=="segment-plan"){
         if(jobPublished)return;
         const auto plan=readSegmentPlan(output);

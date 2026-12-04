@@ -253,11 +253,11 @@ ContainerRun::~ContainerRun(){
     process.blockSignals(true);
     if(process.state()!=QProcess::NotRunning){process.kill();process.waitForFinished();}
 }
-void ContainerRun::start(QVector<JobTarget> inputs,QVector<ProcessStep> recipe,bool makeCopy,const QString& root){
+void ContainerRun::start(QVector<JobTarget> inputs,QVector<ProcessStep> recipe,bool makeCopy,const QString& root,int referenceSampleLimit){
     if(busy()||inputs.isEmpty()||recipe.isEmpty())return;
     targets=std::move(inputs);steps.clear();
     for(const auto& item:recipe)steps.append(workflowStages(item));
-    copy=makeCopy;directory=root;
+    copy=makeCopy;directory=root;referenceSamples=referenceSampleLimit;
     targetIndex=0;stepIndex=0;errors=0;cancelled=false;input=channelSource=targets.front().path;
     if(display)display->start();
     nextStep();
@@ -287,8 +287,13 @@ void ContainerRun::nextStep(const QString& ranking){
         }
     }
     process.setWorkingDirectory(job);
+    auto args=argumentsFor(*step.tool,input,output,step.values);
+    if(referenceSamples>=0&&stepIndex+1==steps.size()){
+        args[0]="reference-preview";
+        if(referenceSamples>0)args<<"--reference-samples"<<QString::number(referenceSamples);
+    }
     process.start(QDir(QCoreApplication::applicationDirPath()).filePath(engineName(step.tool->engine)+".exe"),
-                  argumentsFor(*step.tool,input,output,step.values));
+                  args);
 }
 void ContainerRun::continueBranches(){
     if(display)display->finishStep();

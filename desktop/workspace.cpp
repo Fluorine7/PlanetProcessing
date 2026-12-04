@@ -484,7 +484,12 @@ QVector<ProcessStep> Workspace::droppedSteps(const QMimeData* mime,bool& copy) c
 }
 void Workspace::showPreview(const QString& path,const Tool* tool,const QVariantMap& params,QWidget* source,bool debounce,int sequenceFrame,
                             const QVector<ProcessStep>& recipe){
-    if(debounce && (!preview || !preview->follows(source)))return;
+    if(!preparePreview(source,debounce))return;
+    if(recipe.isEmpty())preview->request(path,tool,params,source,debounce,sequenceFrame);
+    else preview->requestJob(path,recipe,source,debounce);
+}
+bool Workspace::preparePreview(QWidget* source,bool debounce){
+    if(debounce && (!preview || !preview->follows(source)))return false;
     if(source!=this&&!debounce)leaveJointPreview();
     if(!preview){
         preview=new PreviewWindow;
@@ -511,8 +516,7 @@ void Workspace::showPreview(const QString& path,const Tool* tool,const QVariantM
         revealWindow(preview);
         preview->raise();
     }
-    if(recipe.isEmpty())preview->request(path,tool,params,source,debounce,sequenceFrame);
-    else preview->requestJob(path,recipe,source,debounce);
+    return true;
 }
 void Workspace::bindPreviewButton(QPushButton* button,const Tool& tool,AssetInput* input,std::function<QVariantMap()> values){
     button->setCheckable(true);
@@ -1212,6 +1216,37 @@ QMdiSubWindow* Workspace::openTool(const Tool& tool,const QVariantMap& preset,co
             editSamplePoints(source,values()["ap-size"].toInt(),points,false,fieldControls.value("edge-aps"));
         });
     }
+    if(auto* threshold=fieldControls.value("ap-center-brightness");
+       threshold&&(tool.command=="stack"||tool.engine==Engine::Script)){
+        auto* section=scriptPanel?scriptPanel->section("ap-size"):form;
+        auto* button=new QPushButton("预览自动 AP 打点");
+        button->setObjectName("previewAutomaticAp");
+        int row=0;QFormLayout::ItemRole role;
+        section->getWidgetPosition(threshold,&row,&role);
+        section->insertRow(row+1,QString(),button);
+        auto update=[=,this,&tool](bool open){
+            if(!open&&(!preview||!preview->followsAlignment(pane)))return;
+            if(!button->isEnabled()){
+                if(preview&&preview->followsAlignment(pane))preview->close();
+                return;
+            }
+            if(preparePreview(pane,!open))preview->requestAlignmentPoints(input->path(),{&tool,values()},pane);
+        };
+        connect(button,&QPushButton::clicked,pane,[update]{update(true);});
+        auto refresh=[update]{update(false);};
+        connect(input,&AssetInput::pathChanged,pane,refresh);
+        for(auto* control:fieldControls)connect(control,&ParameterControl::valueChanged,pane,refresh);
+        for(auto* control:fileControls)connect(control,&FileParameter::pathChanged,pane,refresh);
+        if(auto* session=pane->findChild<FileParameter*>("file_session")){
+            auto availability=[=]{
+                const bool automatic=session->path().isEmpty();
+                button->setEnabled(automatic);
+                button->setToolTip(automatic?QString():QString("清空已有会话后可预览自动打点。"));
+                refresh();
+            };
+            connect(session,&FileParameter::pathChanged,pane,availability);availability();
+        }
+    }
     if(auto* samples=pane->findChild<FileParameter*>("file_samples")){
         auto* edit=new QPushButton("在预览上选背景…");edit->setObjectName("editBackgroundSamples");choose->addWidget(edit);
         connect(edit,&QPushButton::clicked,pane,[=,this]{
@@ -1344,7 +1379,9 @@ QMdiSubWindow* Workspace::openTool(const Tool& tool,const QVariantMap& preset,co
             const auto* next=findTool(modes->itemData(row).toString());if(!next||next->id==tool.id)return;
             auto saved=window->property("modeParameters").toMap();saved[tool.id]=values();
             auto params=saved.value(next->id).toMap();params["createCopy"]=copy->isChecked();
-            const bool follow=preview&&preview->follows(pane);const auto geometry=window->geometry();
+            const bool follow=preview&&preview->follows(pane);
+            const bool followAlignment=follow&&preview->followsAlignment(pane);
+            const auto geometry=window->geometry();
             auto* replacement=openTool(*next,params,input->path());replacement->setProperty("modeParameters",saved);
             if(join&&join->isChecked()){
                 const auto it=std::find_if(previewSteps.begin(),previewSteps.end(),[join](const PreviewStep& step){return step.toggle==join;});
@@ -1357,7 +1394,7 @@ QMdiSubWindow* Workspace::openTool(const Tool& tool,const QVariantMap& preset,co
             }
             replacement->setGeometry(geometry);window->close();
             if(follow){
-                if(auto* button=replacement->findChild<QPushButton*>("previewButton"))button->click();
+                if(auto* button=replacement->findChild<QPushButton*>(followAlignment?"previewAutomaticAp":"previewButton");button&&button->isEnabled())button->click();
                 else preview->close();
             }
         });

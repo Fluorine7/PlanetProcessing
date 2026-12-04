@@ -19,7 +19,7 @@ public:
     void fit();
     QVariantMap viewState() const;
     void restoreView(const QVariantMap& state);
-    void setLandmarks(QVector<QRect> boxes);
+    void setLandmarks(QVector<QRect> boxes,bool compact=false);
     std::function<void(QPoint,Qt::MouseButton)> pointPicked;
     bool fitting() const {return fitToWindow;}
     std::function<void()> viewChanged;
@@ -46,6 +46,7 @@ private:
     QPoint regionStart;
     bool selecting=false;
     QVector<QRect> landmarks;
+    bool compactLandmarks=false;
     QPointF pointOrigin;
     bool pointArmed=false;
     QPoint sourcePixel(QPointF position) const;

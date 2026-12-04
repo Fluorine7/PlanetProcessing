@@ -137,6 +137,16 @@ int wmain(int argc,wchar_t** argv){
         expect(analysis.referenceIndex>=3&&analysis.referenceIndex<=8&&analysis.referenceFramesUsed==3,
             "The midpoint reference rule did not restrict the actual reference frames");
         expect(analysis.anchor.w>=16&&analysis.effectiveNoise>=1,"Automatic anchor or noise level missing");
+        bool registered=false;
+        Pipeline referencePipeline(text,options,[&](const std::string& phase,int,int){
+            if(phase=="Stabilization and local quality")registered=true;
+        });
+        const auto fullReference=referencePipeline.buildReference();
+        expect(fullReference.reference.p==analysis.reference.p&&fullReference.referenceIndex==analysis.referenceIndex&&!registered,
+            "Reference preview must use the actual stack reference without running AP stabilization");
+        const auto sparseReference=referencePipeline.buildReference(4);
+        expect(sparseReference.frames.size()==4&&!sparseReference.reference.empty()&&!registered,
+            "Sampled reference preview must respect its frame budget");
         Options retention=options;
         retention.keepBestPercent=25;
         int stabilized=0,stabilizationTotal=0;

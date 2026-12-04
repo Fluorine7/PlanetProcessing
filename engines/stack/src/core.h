@@ -248,6 +248,7 @@ class Pipeline {
 public:
     Pipeline(const SerReader&,Options,Progress={},std::atomic<bool>* cancel=nullptr);
     Image load(uint32_t) const;
+    Analysis buildReference(int sampleLimit=0) const;
     Analysis analyze();
     StackResult stack(const Analysis&,int count,const std::string& progressPrefix={});
     std::vector<StackResult> run(const Analysis* existing=nullptr);

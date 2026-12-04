@@ -114,6 +114,7 @@ int wmain(int argc,wchar_t** argv){
         fs::path sessionPath,detector;
         std::vector<fs::path> applications;
         int startOptions=3,top=0;
+        int referenceSampleLimit=0;
         bool reverseFieldRotation=false;
         bool stabilized=false,explicitOutput=false;
         if(!_wcsicmp(source.extension().c_str(),L".as3"))sessionPath=source;
@@ -136,6 +137,10 @@ int wmain(int argc,wchar_t** argv){
         }
         for(int i=startOptions;i<argc;++i){std::string key=utf8(argv[i]);auto value=[&](){if(++i>=argc)throw std::runtime_error("Missing value for "+key);return utf8(argv[i]);};
             if(key=="--output"){o.output=fs::path(wide(value()));explicitOutput=true;}
+            else if(command=="reference-preview"&&key=="--reference-samples"){
+                referenceSampleLimit=integer(value());
+                if(referenceSampleLimit<1||referenceSampleLimit>100000)throw std::runtime_error("Invalid reference sample limit");
+            }
             else if(key=="--method"){auto v=value();if(v!="lucky"&&v!="speckle"&&v!="fourier")throw std::runtime_error("Unknown method");o.method=v=="fourier"?Options::Method::Fourier:v=="speckle"?Options::Method::Speckle:Options::Method::Lucky;}
             else if(key=="--target"){auto v=value();if(v!="surface"&&v!="planet")throw std::runtime_error("Unknown target");o.target=v=="planet"?Options::Target::Planet:Options::Target::Surface;}
             else if(key=="--percent"){o.percentages=floats(value());o.counts.clear();}
@@ -303,6 +308,18 @@ int wmain(int argc,wchar_t** argv){
             return 0;
         }
         if(command=="inspect"){auto& x=input().info;std::cout<<"{\"width\":"<<x.w<<",\"height\":"<<x.h<<",\"bits\":"<<x.bits<<",\"color\":"<<x.color<<",\"endian\":"<<x.endian<<",\"frames\":"<<x.frames<<",\"bytes\":"<<x.fileBytes<<",\"format\":\""<<jsonEscape(x.format)<<"\",\"nominal_fps\":"<<x.nominalFps<<",\"timestamps\":"<<(x.hasTimestamps?"true":"false")<<",\"observer\":\""<<jsonEscape(x.observer)<<"\",\"instrument\":\""<<jsonEscape(x.instrument)<<"\",\"capture_metadata\":"<<captureMetadataJson(readCaptureMetadata(x.source))<<"}\n";return 0;}
+        if(command=="reference-preview"){
+            if(!explicitOutput)throw std::runtime_error("Specify --output for the reference preview");
+            auto& s=input();
+            const auto a=Pipeline(s,o,progress).buildReference(referenceSampleLimit);
+            fs::create_directories(o.output);
+            const auto path=o.output/"reference.fits";
+            writeFits(path,a.reference);
+            std::cout<<"{\"outputs\":[{\"file\":\""<<jsonEscape(utf8(path.wstring()))
+                <<"\"}],\"evaluated_frames\":"<<a.frames.size()<<",\"reference_frames\":"<<a.referenceFramesUsed
+                <<",\"reference_index\":"<<a.referenceIndex<<",\"initial_reference_only\":"<<(o.doubleReference?"true":"false")<<"}\n";
+            return 0;
+        }
         if(command=="stack"||command=="analyze"){auto& s=input();Pipeline p(s,o,progress);
             if(command=="analyze"){
                 fs::create_directories(o.output);

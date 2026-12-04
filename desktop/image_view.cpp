@@ -48,7 +48,7 @@ void ImageView::setComparison(QImage original,double fraction){
     split=std::clamp(fraction,0.,1.);update();
 }
 void ImageView::setInspectionRegion(QRect value){region=value;selecting=false;update();}
-void ImageView::setLandmarks(QVector<QRect> boxes){landmarks=std::move(boxes);update();}
+void ImageView::setLandmarks(QVector<QRect> boxes,bool compact){landmarks=std::move(boxes);compactLandmarks=compact;update();}
 QPoint ImageView::sourcePixel(QPointF position) const{
     const auto bounds=imageRect();
     return {std::clamp(int(std::floor((position.x()-bounds.x())*sourceSize.width()/bounds.width())),0,sourceSize.width()-1),
@@ -118,13 +118,14 @@ void ImageView::paintEvent(QPaintEvent*){
         p.setPen(QPen(QColor("#ffe586"),1,Qt::DashLine));p.drawRect(marker);
     }
     const auto scale=bounds.width()/sourceSize.width();
+    const double marker=compactLandmarks?std::clamp(3*scale,1.,3.):5.;
     for(const auto& box:landmarks){
         const QRectF mapped(bounds.left()+box.x()*scale,bounds.top()+box.y()*scale,box.width()*scale,box.height()*scale);
         if(!mapped.adjusted(-9,-9,9,9).intersects(rect()))continue;
         const QPointF center(bounds.left()+(box.x()+box.width()/2+.5)*scale,bounds.top()+(box.y()+box.height()/2+.5)*scale);
         for(auto pen:{QPen(Qt::black,3),QPen(QColor("#77f1d6"),1)}){
             p.setPen(pen);if(box.width()>1)p.drawRect(mapped);
-            p.drawLine(center-QPointF(5,0),center+QPointF(5,0));p.drawLine(center-QPointF(0,5),center+QPointF(0,5));
+            p.drawLine(center-QPointF(marker,0),center+QPointF(marker,0));p.drawLine(center-QPointF(0,marker),center+QPointF(0,marker));
         }
     }
 }
