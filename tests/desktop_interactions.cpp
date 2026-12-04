@@ -866,6 +866,39 @@ int main(int argc,char** argv) {
             orientation->setCurrentIndex(orientation->findData("右转 90°"));
             size(originalSize.transposed());
             require(request(orient)->values["orientation"]=="右转 90°","preview dropdown lost its selected value");
+            orient->findChild<QPushButton*>("previewButton")->click();
+
+            auto mono = [&](const QString& name, int level) {
+                QImage image(56, 40, QImage::Format_Grayscale8);
+                image.fill(level);
+                const auto path = dir.filePath(name + ".png");
+                require(image.save(path), "write joint RGB fixture");
+                return path;
+            };
+            const auto red = mono("planet_R", 65);
+            const auto green = mono("planet_G", 145);
+            const auto blue = mono("planet_B", 95);
+            const auto luma = mono("planet_L", 130);
+            const auto otherRed = mono("brighter_R", 180);
+            host.openAsset(red);
+            host.openAsset(green);
+            auto* sharpen = host.openTool(*findTool("unsharp"), {{"amount", 0}});
+            auto* assembly = host.openTool(*findTool("rgb-combine"), {{"green", green}, {"blue", blue}, {"luma", luma}});
+            auto* redInput = assembly->findChild<AssetInput*>("input");
+            redInput->setPath(red, true);
+            sharpen->findChild<QPushButton*>("previewButton")->click();
+            assembly->findChild<QPushButton*>("previewButton")->click();
+            auto previewColor = [&] {
+                const auto raster = preview->findChild<QWidget*>("previewPicture")->grab().toImage();
+                return raster.pixelColor(raster.rect().center());
+            };
+            size({56, 40});
+            require(host.selectedAsset() == green && preview->property("source") == red &&
+                previewColor().red() < previewColor().green(), "joint LRGB preview substituted the active green image for R");
+            redInput->setPath(otherRed, true);
+            size({56, 40});
+            require(preview->property("source") == otherRed && previewColor().red() > previewColor().green(),
+                "changing the explicitly selected R did not update the joint LRGB preview");
             return 0;
         }
         if(app.arguments().value(1)=="--follow-image"){

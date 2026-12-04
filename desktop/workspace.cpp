@@ -525,7 +525,18 @@ void Workspace::refreshJointPreview(bool open,int row){
                !QStringList{"latitude-convert","surface-distance","longitude-rate","wj-measurement-time"}.contains(tool.id);
     });
     const auto& first=previewSteps.first();
-    const auto path=first.input&&(!fast||previewSteps.size()==1||selectedAsset().isEmpty())?first.input->path():selectedAsset();
+    const auto active = selectedAsset();
+    auto path = first.input && (!fast || previewSteps.size() == 1 || active.isEmpty()) ? first.input->path() : active;
+    if (fast) {
+        // In a direct image pipeline, RGB assembly receives R from the primary
+        // input. Use the explicit R selection even when the assembly is a later step.
+        for (const auto& step : previewSteps) {
+            if (step.tool->id == "rgb-combine" && step.input && step.input->hasHeldPath() && !step.input->path().isEmpty()) {
+                path = step.input->path();
+                break;
+            }
+        }
+    }
     if((!fast||!isImage(path))&&!recipe.isEmpty()){
         showPreview(path,nullptr,{},this,!open,-1,recipe);
     }else if(previewSteps.size()==1&&first.tool->id!="process-container"){
@@ -1164,8 +1175,11 @@ QMdiSubWindow* Workspace::openTool(const Tool& tool,const QVariantMap& preset,co
     for(auto* edit:fileControls)connect(edit,&FileParameter::pathChanged,pane,changed);
     connect(copy,&QCheckBox::toggled,pane,changed);
     connect(input,&AssetInput::pathChanged,pane,[=,this,&tool]{
-        if(join->isChecked()&&!previewSteps.isEmpty()&&previewSteps.front().input==input&&preview&&
-           preview->property("source")!=input->path())refreshJointPreview();
+        if (!join->isChecked() || previewSteps.isEmpty() || !preview) return;
+        if ((previewSteps.front().input == input || tool.id == "rgb-combine") &&
+            preview->property("source") != input->path()) {
+            refreshJointPreview();
+        }
     });
     auto* window=sub(area,pane,tool.name,qualityReview?QSize(635,490):
         QSize(tool.fields.size()>7?540:480,qBound(276,234+int(tool.fields.size())*36,600)));
