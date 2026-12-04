@@ -119,6 +119,7 @@ StackResult stackSequence(const Sequence& sequence,const Settings& settings,cons
     std::unique_ptr<FloatStore> store;if(cached)store=std::make_unique<FloatStore>(pixelCount,indices.size());
     // Allocate only mode-specific streaming state, rather than N full frames.
     std::vector<Accumulator> accumulators;if(!cached)accumulators.resize(pixelCount);
+    if(progress)progress(0,indices.size(),L"叠加预处理");
     for(size_t ordinal=0;ordinal<indices.size();++ordinal){
         checkCancel(cancel);size_t index=indices[ordinal];const auto& f=sequence.frames[index];std::error_code ec;
         StackSource record;record.index=index;record.path=f.path;record.bytes=fs::file_size(f.path);record.writeTicks=fs::last_write_time(f.path).time_since_epoch().count();
@@ -142,16 +143,17 @@ StackResult stackSequence(const Sequence& sequence,const Settings& settings,cons
         }});
         checkCancel(cancel);if(cached)store->append(values);
         if(fs::file_size(f.path)!=record.bytes||fs::last_write_time(f.path).time_since_epoch().count()!=record.writeTicks)throw std::runtime_error("Stack input changed while reading: "+utf8(f.path.filename().wstring()));result.sources.push_back(record);
-        if(progress)progress(ordinal+1,indices.size(),L"叠加预处理 "+std::to_wstring(ordinal+1)+L" / "+std::to_wstring(indices.size())+L" · "+stackModeLabel(options.mode));
+        if(progress)progress(ordinal+1,indices.size(),L"叠加预处理");
     }
     if(cached){
+        if(progress)progress(0,pixelCount,L"统计合成");
         size_t block=std::max<size_t>(1,std::min(pixelCount,48*1024*1024/(indices.size()*sizeof(float))));
         for(size_t first=0;first<pixelCount;first+=block){checkCancel(cancel);size_t count=std::min(block,pixelCount-first);std::vector<float> data(indices.size()*count);
             for(size_t frame=0;frame<indices.size();++frame){checkCancel(cancel);store->read(frame,first,count,data.data()+frame*count);}
             size_t chunks=(count+255)/256;Concurrency::parallel_for(size_t(0),chunks,[&](size_t chunk){checkCancel(cancel);std::vector<float> values;values.reserve(indices.size());
                 for(size_t j=chunk*256;j<std::min(count,(chunk+1)*256);++j){values.clear();for(size_t frame=0;frame<indices.size();++frame){float x=data[frame*count+j];if(std::isfinite(x))values.push_back(x);}float v=combine(values,options);output[first+j]=std::isfinite(v)?float(p.low+span*v):0;}
             });
-            if(progress)progress(first+count,pixelCount,L"统计合成 "+std::to_wstring((first+count)*100/pixelCount)+L"% · "+stackModeLabel(options.mode));
+            if(progress)progress(first+count,pixelCount,L"统计合成");
         }
     }else{Concurrency::parallel_for(size_t(0),pixelCount,[&](size_t i){float v=accumulators[i].finish(options.mode);output[i]=std::isfinite(v)?float(p.low+span*v):0;});}
     result.image.updateLuminance();checkCancel(cancel);return result;
@@ -170,10 +172,10 @@ fs::path exportStack(const StackResult& result,const Settings& settings,const fs
         for(size_t i=0;i<result.sources.size();++i){auto& f=result.sources[i];if(i)manifest<<',';manifest<<"\n{\"index\":"<<f.index+1<<",\"path\":"<<jsonString(utf8(f.path.wstring()))<<",\"bytes\":"<<f.bytes<<",\"write_ticks\":"<<f.writeTicks<<",\"gain\":"<<f.gain<<",\"transform\":["<<f.transform.a<<','<<f.transform.b<<','<<f.transform.c<<','<<f.transform.d<<','<<f.transform.tx<<','<<f.transform.ty<<"]}";}manifest<<"\n]}\n";manifest.flush();};
     writeManifest(false,"");
     try{
-        if(progress)progress(0,3,L"按当前参数处理叠加结果…");auto rgb=renderStack(result,settings,false);checkCancel(cancel);
-        writeRGB(run/L"trajectory.partial.tif",rgb,true);checkCancel(cancel);fs::rename(run/L"trajectory.partial.tif",run/L"trajectory.tif");if(progress)progress(1,3,L"已导出 16 位彩色 TIFF");
-        writeRGB(run/L"trajectory.partial.png",rgb,false);checkCancel(cancel);fs::rename(run/L"trajectory.partial.png",run/L"trajectory.png");if(progress)progress(2,3,L"已导出 PNG");
-        writeFits(run/L"stack_linear.partial.fits",result.image);checkCancel(cancel);fs::rename(run/L"stack_linear.partial.fits",run/L"stack_linear.fits");if(progress)progress(3,3,L"已导出线性 32 位 FITS");
+        if(progress)progress(0,3,L"写入叠加结果");auto rgb=renderStack(result,settings,false);checkCancel(cancel);
+        writeRGB(run/L"trajectory.partial.tif",rgb,true);checkCancel(cancel);fs::rename(run/L"trajectory.partial.tif",run/L"trajectory.tif");if(progress)progress(1,3,L"写入叠加结果");
+        writeRGB(run/L"trajectory.partial.png",rgb,false);checkCancel(cancel);fs::rename(run/L"trajectory.partial.png",run/L"trajectory.png");if(progress)progress(2,3,L"写入叠加结果");
+        writeFits(run/L"stack_linear.partial.fits",result.image);checkCancel(cancel);fs::rename(run/L"stack_linear.partial.fits",run/L"stack_linear.fits");if(progress)progress(3,3,L"写入叠加结果");
         writeManifest(true,"");
     }catch(const std::exception& e){writeManifest(false,e.what());throw;}
     return run;

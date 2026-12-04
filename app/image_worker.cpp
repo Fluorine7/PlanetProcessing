@@ -1,4 +1,5 @@
 #include "core.h"
+#include "work_progress.h"
 #include "sequence.h"
 #include "observation.h"
 #include "quality_ranking.h"
@@ -116,7 +117,10 @@ static void exportRanking(const QString& input,const QString& output,const Param
     const int keep=exact?int(exact):std::max(1,int(std::lround(fraction*.01*ranking.ranked.size())));
     std::vector<uint32_t> selected;selected.reserve(keep);
     for(int i=0;i<keep;++i)selected.push_back(uint32_t(ranking.ranked[i].frame));
-    std::sort(selected.begin(),selected.end());reader.exportSer(output.toStdWString(),selected);
+    std::sort(selected.begin(),selected.end());
+    reader.exportSer(output.toStdWString(),selected,nullptr,false,[](size_t done,size_t total){
+        pp::workProgress("写入择优帧 SER",done,total);
+    });
     report({{"file",output},{"frames",keep},{"valid",int(ranking.ranked.size())}});
 }
 static QSize previewSize(QSize input,const Params& p){
@@ -263,7 +267,7 @@ static void centerSequence(const QString& input,const QString& output,const Para
         }else row["skipped"]="constant frame";
         auto line=QJsonDocument(row).toJson(QJsonDocument::Compact)+'\n';
         if(index.write(line)!=line.size())throw std::runtime_error("Cannot write frame index");
-        if(i%8==0||i+1==meta.frames)std::cerr<<"Center "<<i+1<<"/"<<meta.frames<<"\n";
+        if(pp::progressSample(i+1,meta.frames))pp::workProgress("居中与裁切",i+1,meta.frames);
     }
     if(!written)throw std::runtime_error("No frame contained measurable contrast");
     if(!index.commit())throw std::runtime_error("Cannot finish frame index");
@@ -288,7 +292,10 @@ static sms::Image luminanceFilter(sms::Image image, const QString& op, const Par
         filtered = solar::waveletSharpen(luminance, number(p,"hfSize",1,.25,64), number(p,"hfGain",80,0,400),
             number(p,"lfSize",12,.25,64), number(p,"lfGain",0,0,400), number(p,"noise",0,0,100));
     } else if (op == "rl") {
-        filtered = pp::richardsonLucy(luminance,number(p,"psf",2.5,.1,10),int(number(p,"iterations",8,1,60)),number(p,"blend",.65,0,1));
+        std::function<void(int,int)> progress;
+        if(p.value("report-iterations")=="1")
+            progress=[](int done,int total){pp::workProgress("Richardson–Lucy 反卷积迭代",done,total);};
+        filtered = pp::richardsonLucy(luminance,number(p,"psf",2.5,.1,10),int(number(p,"iterations",8,1,60)),number(p,"blend",.65,0,1),progress);
     } else if (op == "wiener") {
         filtered = solar::wienerDeconvolve(luminance, number(p,"strength",1,0,6), number(p,"psf",1,.1,6));
     } else if(automatic) {
@@ -508,6 +515,8 @@ static QJsonObject applyFramesOutput(const sms::SerReader& reader,const QString&
             recordings.emplace(key,std::move(sequence));
         }
     }
+    const auto phase=operation=="extract-channel"?
+        (params.value("channel","亮度")+" · 提取通道并写入").toStdString():std::string("逐帧处理与写入");
     auto transform=[&](uint32_t index,sms::Observation& observation){
         try{
             const auto path=reader.imagePath(index);
@@ -517,10 +526,6 @@ static QJsonObject applyFramesOutput(const sms::SerReader& reader,const QString&
             for(const auto& [key,sequence]:recordings)auxiliary[key]={sequence->frame(index),frameObservation(*sequence,index)};
             auto result=process(std::move(image),operation,params,observation,nullptr,&auxiliary);
             if(result.empty())throw std::runtime_error("没有生成图像");
-            if(index%16==0||index+1==reader.info.frames){
-                if(operation=="extract-channel")std::cerr<<params.value("channel","亮度").toStdString()<<" · ";
-                std::cerr<<"逐帧处理 "<<index+1<<" / "<<reader.info.frames<<'\n'<<std::flush;
-            }
             return result;
         }catch(const std::exception& e){
             throw std::runtime_error("第 "+std::to_string(index+1)+" 帧："+e.what());
@@ -531,7 +536,7 @@ static QJsonObject applyFramesOutput(const sms::SerReader& reader,const QString&
         return writeProcessedSer(reader,output,[&](uint32_t index){
             auto observation=frameObservation(reader,index);
             return transform(index,observation);
-        });
+        },phase);
     }
     if(destination.suffix().compare("smslist",Qt::CaseInsensitive)!=0)
         throw std::runtime_error("逐帧处理输出须为 SER 或 FITS 序列列表");
@@ -541,6 +546,7 @@ static QJsonObject applyFramesOutput(const sms::SerReader& reader,const QString&
     if(!manifest.open(QIODevice::WriteOnly))throw std::runtime_error(manifest.errorString().toStdString());
     QSize size;int channels=0;
     for(uint32_t index=0;index<reader.info.frames;++index){
+        if(pp::progressSample(index,reader.info.frames))pp::workProgress(phase,index,reader.info.frames);
         const auto captured=frameObservation(reader,index);
         auto observation=captured;
         const auto image=transform(index,observation);
@@ -553,6 +559,7 @@ static QJsonObject applyFramesOutput(const sms::SerReader& reader,const QString&
         if(manifest.write(line)!=line.size())throw std::runtime_error(manifest.errorString().toStdString());
     }
     if(!manifest.commit())throw std::runtime_error(manifest.errorString().toStdString());
+    pp::workProgress(phase,reader.info.frames,reader.info.frames);
     frames.setAutoRemove(false);
     return {{"file",output},{"frames",qint64(reader.info.frames)},{"width",size.width()},{"height",size.height()},{"channels",channels}};
 }
@@ -590,6 +597,7 @@ int main(int argc, char** argv) {
         for (int i = 4; i < args.size(); i += 2) params.insert(args[i],args[i+1]);
         params["source-file"]=input;
         if (op == "preview") { preview(input,output,params); return 0; }
+        pp::workProgress("Preparing source");
         if(op=="apply-frames"){report(applyFrames(input,output,params));return 0;}
         if (op == "center") { centerSequence(input,output,params); return 0; }
         if(op=="planet-screen"){report(screenPlanetFrames(input,output,params));return 0;}
@@ -623,8 +631,11 @@ int main(int argc, char** argv) {
                     return 0;
                 }
             }
+            pp::workProgress("处理图像");
+            params["report-iterations"]="1";
             result=process(std::move(image),op,params,observation,&measurement);
         }
+        pp::workProgress("写入图像和处理记录");
         writeRaster(output,result,observation);
         QString recordName="geometry";
         if(op.startsWith("drift-"))recordName="drift";

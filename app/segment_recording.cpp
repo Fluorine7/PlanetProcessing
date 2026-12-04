@@ -1,4 +1,5 @@
 #include "segment_recording.h"
+#include "work_progress.h"
 #include "segment_plan.h"
 #include <QDir>
 #include <QFileInfo>
@@ -34,6 +35,8 @@ SegmentPlan makePlan(const sms::SerReader& reader,const Params& params){
         return value;
     };
     quint32 first=plan.first;quint64 start=tick(first),previous=start;bool advanced=false;
+    const quint64 frames=quint64(plan.last)-plan.first+1;
+    pp::workProgress("检查逐帧时间并划分片段",0,frames);
     auto append=[&](quint32 last){plan.rows.push_back({first,last,start,tick(first+(last-first)/2),previous});};
     for(quint64 n=quint64(first)+1;n<=plan.last;++n){
         const quint32 i=quint32(n);const auto t=tick(i);
@@ -43,9 +46,12 @@ SegmentPlan makePlan(const sms::SerReader& reader,const Params& params){
         }else if(t-start>=duration){append(i-1);first=i;start=t;}
         advanced|=t>previous;
         previous=t;
+        const auto done=n-plan.first+1;
+        if(pp::progressSample(done,frames))pp::workProgress("检查逐帧时间并划分片段",done,frames);
     }
     if(plan.last>plan.first&&!advanced)throw std::runtime_error("所选帧没有向前递增的时间，请指定帧率");
     append(plan.last);
+    if(frames==1)pp::workProgress("检查逐帧时间并划分片段",1,1);
     return plan;
 }
 QJsonObject exportSegments(const sms::SerReader& reader,const QString& output,const Params& params){
@@ -74,7 +80,10 @@ QJsonObject exportSegments(const sms::SerReader& reader,const QString& output,co
         const auto filename=QString("%1_f%2-%3.ser").arg(i+1,4,10,QChar('0')).arg(quint64(segment.first)+1).arg(quint64(segment.last)+1);
         std::vector<uint32_t> frames(size_t(segment.last-segment.first)+1);
         std::iota(frames.begin(),frames.end(),segment.first);
-        reader.exportSer(stage.filePath(filename).toStdWString(),frames,nullptr,true);
+        const auto phase="导出片段 "+std::to_string(i-first+1)+"/"+std::to_string(last-first+1);
+        reader.exportSer(stage.filePath(filename).toStdWString(),frames,nullptr,true,[&](size_t done,size_t total){
+            pp::workProgress(phase,done,total);
+        });
         if(i==first)firstFile=QDir(target).filePath(filename);
         QJsonObject item{{"file",filename},{"source",plan.source},{"source_stamp",QString::number(plan.stamp)},
                 {"segment",qint64(i)+1},{"first_zero_based",qint64(segment.first)},{"last_zero_based",qint64(segment.last)},
@@ -82,6 +91,7 @@ QJsonObject exportSegments(const sms::SerReader& reader,const QString& output,co
         const auto line=QJsonDocument(item).toJson(QJsonDocument::Compact)+'\n';
         if(manifest.write(line)!=line.size())throw std::runtime_error("写入分段清单失败");
     }
+    pp::workProgress("写入分段清单");
     if(!manifest.flush())throw std::runtime_error("分段清单写入失败");manifest.close();
     if(!QDir().rename(stage.path(),target))throw std::runtime_error("无法发布分段目录");
     stage.setAutoRemove(false);

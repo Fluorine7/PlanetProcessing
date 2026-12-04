@@ -1,4 +1,5 @@
 #include "solar.hpp"
+#include "work_progress.h"
 #include <windows.h>
 #include <psapi.h>
 #include <chrono>
@@ -58,7 +59,14 @@ int wmain(int argc,wchar_t** argv){
         auto start=Clock::now();Sequence seq=loadSequence(input);size_t available=seq.frames.size();std::vector<Frame> subset;
         for(size_t i=0;i<seq.frames.size();i+=stride){subset.push_back(seq.frames[i]);if(limit>0&&subset.size()>=size_t(limit))break;}seq.frames=std::move(subset);if(!explicitReference){auto first=std::find_if(seq.frames.begin(),seq.frames.end(),[](auto& f){return f.readable;});reference=size_t(first-seq.frames.begin());}seq.reference=reference;
         if(reference>=seq.frames.size())throw std::runtime_error("Reference is outside selected sequence");
-        auto progress=[](size_t current,size_t total,const std::wstring& message){if(current==1||current==total||current%25==0)std::cerr<<utf8(message)<<'\n';};
+        auto progress=[last=Clock::time_point{},stage=std::wstring{}](size_t current,size_t total,const std::wstring& message) mutable {
+            const auto now=Clock::now();
+            if(total<=4||current<=1||current==total||message!=stage||now-last>=std::chrono::milliseconds(120)){
+                pp::workProgress(utf8(message),current,total);
+                stage=message;
+                last=now;
+            }
+        };
         if(!std::isfinite(settings.northAngle)||std::abs(settings.northAngle)>180)throw std::runtime_error("North angle must be between -180 and 180 degrees");
         if(!gongUTC.empty()){
             auto gong=fetchGong(gongUTC,gongCache,progress);auto image=readImage(seq.frames[reference].path);
@@ -83,7 +91,14 @@ int wmain(int argc,wchar_t** argv){
         double processingSeconds=0,readSeconds=0;uint64_t pixels=0;double checksum=0;
         if(benchmark){Image ref=readImage(seq.frames[seq.reference].path);Profile p=profile(ref);for(auto& f:seq.frames){if(!f.enabled||!f.readable)continue;
             auto timer=Clock::now();auto image=readImage(f.path);readSeconds+=seconds(timer);timer=Clock::now();auto rgb=process(image,ref,p,settings,f.transform,f.gain);processingSeconds+=seconds(timer);pixels+=uint64_t(rgb.w)*rgb.h;for(size_t i=0;i<rgb.p.size();i+=997)checksum+=rgb.p[i];}}
-        fs::path exported;double exportSeconds=0;if(!output.empty()){auto timer=Clock::now();exported=exportSequence(seq,settings,output,format,format==ExportFormat::Gif&&width==0?960:width,fps,progress);exportSeconds=seconds(timer);}
+        fs::path exported;double exportSeconds=0;
+        if(!output.empty()){
+            const auto timer=Clock::now();
+            const auto enabled=std::count_if(seq.frames.begin(),seq.frames.end(),[](const auto& frame){return frame.enabled&&frame.readable;});
+            progress(0,size_t(enabled),L"处理与导出帧");
+            exported=exportSequence(seq,settings,output,format,format==ExportFormat::Gif&&width==0?960:width,fps,progress);
+            exportSeconds=seconds(timer);
+        }
         PROCESS_MEMORY_COUNTERS counters{};GetProcessMemoryInfo(GetCurrentProcess(),&counters,sizeof(counters));size_t readable=0,enabled=0,disks=0,reliable=0;std::vector<double> scores;
         for(auto& f:seq.frames){readable+=f.readable;enabled+=f.enabled;disks+=f.metrics.disk.valid;reliable+=f.confidence>.15;scores.push_back(f.metrics.score);}std::sort(scores.begin(),scores.end());
         std::ostringstream json;json<<std::setprecision(10)<<"{\n  \"version\": \"1.4-native\",\n  \"input\": "<<jsonString(utf8(seq.folder.wstring()))<<",\n  \"available_frames\": "<<available<<",\n  \"selected_frames\": "<<seq.frames.size()<<",\n  \"readable_frames\": "<<readable<<",\n  \"enabled_frames\": "<<enabled<<",\n  \"disk_frames\": "<<disks<<",\n  \"confident_alignment_frames\": "<<reliable<<",\n  \"reference_size\": ["<<seq.w<<','<<seq.h<<"],\n  \"analysis_seconds\": "<<analysisSeconds<<",\n  \"read_seconds\": "<<readSeconds<<",\n  \"processing_seconds\": "<<processingSeconds<<",\n  \"processing_megapixels_per_second\": "<<(processingSeconds>0?pixels/processingSeconds/1e6:0)<<",\n  \"export_seconds\": "<<exportSeconds<<",\n  \"elapsed_seconds\": "<<seconds(start)<<",\n  \"peak_working_set_mb\": "<<double(counters.PeakWorkingSetSize)/1048576<<",\n  \"quality_min_median_max\": ["<<scores.front()<<','<<scores[scores.size()/2]<<','<<scores.back()<<"],\n  \"output\": "<<jsonString(utf8(exported.wstring()))<<",\n  \"checksum\": "<<checksum<<"\n}\n";

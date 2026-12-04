@@ -12,7 +12,7 @@
 namespace sms {
 using Clock=std::chrono::steady_clock;
 static double elapsed(Clock::time_point t){return std::chrono::duration<double>(Clock::now()-t).count();}
-static bool reportFrame(int done,int total){return done==total||done%std::max(8,total/400)==0;}
+static bool reportFrame(int done,int total){return done==1||done==total||done%std::max(8,total/400)==0;}
 static uint64_t trackingTagFor(const SerInfo& info,const Options& opt,const Image& dark,const Image& flat,const Image& defects){
     // In-process cache identity, including actual calibration pixels rather
     // than filenames. Do not let a changed master or interpolation setting
@@ -294,6 +294,7 @@ Image Pipeline::makeMaster(const SerReader& ser,const Options& opt,bool subtract
     bool raw=isMosaicColor(color);
     if(raw&&source.dark.c==3)throw std::runtime_error("A raw CFA master needs a single-plane dark");
     auto indices=frameIndices(ser.info,opt);
+    if(progress)progress("Building calibration master",0,int(indices.size()));
     auto first=source.loadFrame(indices.front(),raw);
     std::vector<double> sum(first.p.begin(),first.p.end());
     for(size_t frame=1;frame<indices.size();++frame){
@@ -303,6 +304,7 @@ Image Pipeline::makeMaster(const SerReader& ser,const Options& opt,bool subtract
             progress("Building calibration master",int(frame+1),int(indices.size()));
     }
     for(size_t pixel=0;pixel<sum.size();++pixel)first.p[pixel]=float(sum[pixel]/indices.size());
+    if(progress&&indices.size()==1)progress("Building calibration master",1,1);
     return first;
 }
 static Rect pickAnchor(const Image& frame){
@@ -352,6 +354,7 @@ Analysis Pipeline::analyze(){
     for(auto index:indices)a.frames.push_back({index});
     a.effectiveNoise=opt.noiseRobust?opt.noiseRobust:estimateNoise(load(indices[indices.size()/2]));
     int n=int(a.frames.size());int completed=0;std::atomic<bool> failed=false;std::string failure;
+    if(progress)progress("Quality analysis",0,n);
     #pragma omp parallel for schedule(dynamic)
     for(int i=0;i<n;++i){if(failed.load(std::memory_order_relaxed))continue;try{Image im=load(a.frames[i].index);if(std::max(im.w,im.h)>1200){float s=1200.f/std::max(im.w,im.h);im=resize(im,std::max(8,int(im.w*s)),std::max(8,int(im.h*s)));}a.frames[i].quality=quality(im,a.effectiveNoise,opt.qualityEstimator);
         if(opt.rejectAbrupt)a.frames[i].level=float(mean(im));
@@ -407,6 +410,7 @@ Analysis Pipeline::analyze(){
     refs=std::min(refs,int(referenceIndices.size()));
     a.referenceFramesUsed=refs;
     a.reference=Image(best.w,best.h,best.c);Image weights(best.w,best.h);
+    if(progress)progress("Building reference",0,refs);
     for(int i=0;i<refs;++i){Image im=load(referenceIndices[i]);auto rigid=bestMatcher.match(gray(im),rotationFor(referenceIndices[i],a.referenceIndex));Shift s=rigid.shift;
         if(opt.planetCentroid&&opt.target==Options::Target::Planet&&rigid.angle==0){Shift cog=centroidShift(bestGray,gray(im),opt.planetThreshold);if(std::hypot(s.x-cog.x,s.y-cog.y)>10)s=cog;}
         float cs=float(std::cos(rigid.angle*pi/180)),sn=float(std::sin(rigid.angle*pi/180)),cx=(im.w-1)*.5f,cy=(im.h-1)*.5f;
@@ -429,6 +433,7 @@ Analysis Pipeline::analyze(){
 }
 void Pipeline::alignFrames(Analysis& a) const {
     int n=int(a.frames.size()),completed=0;std::atomic<bool> failed=false;std::string failure;
+    if(progress)progress("Stabilization and local quality",0,n);
     a.trackingCache.clear();a.trackingCacheTag=0;a.trackingCacheBytes=0;
     // Only SER has one stable file whose timestamp can guard reuse. Cache the
     // highest global-quality frames first, within a strict 256 MiB image cap.
@@ -569,7 +574,11 @@ static Rect largestValidRectangle(const Image& mask){
             while(!stack.empty()&&heights[stack.back()]>current){int h=heights[stack.back()];stack.pop_back();int left=stack.empty()?0:stack.back()+1,area=(x-left)*h;if(area>bestArea){bestArea=area;best={left,y-h+1,x-left,h};}}stack.push_back(x);}}
     if(bestArea==0)throw std::runtime_error("No common valid image rectangle; disable crop or restrict the recording");return best;
 }
-StackResult Pipeline::stack(const Analysis& a,int count){
+StackResult Pipeline::stack(const Analysis& a,int count,const std::string& progressPrefix){
+    Progress report;
+    if(progress)report=[&](const std::string& phase,int done,int total){
+        progress(progressPrefix+phase,done,total);
+    };
     auto start=Clock::now();checkCancel();int n=int(a.frames.size()),m=int(a.aps.size());
     StackResult result;
     if(a.reference.empty()||n==0)throw std::runtime_error("Analysis required");
@@ -648,7 +657,7 @@ StackResult Pipeline::stack(const Analysis& a,int count){
         std::vector<Shift> phases;
         phases.reserve(work.size());
         for(int i:work)phases.push_back(a.frames[i].shift);
-        if(progress)progress("Drizzle phase coverage",0,1);
+        if(report)report("Drizzle phase coverage",0,0);
         result.drizzleProfile=drizzleProfile(opt.drizzleKernel,opt.drizzleSigma,opt.pixfrac,opt.drizzle,mosaic!=0,phases,cancel);
         result.drizzleBayer=mosaic!=0;
         if(opt.drizzleQualityWeights){
@@ -673,6 +682,8 @@ StackResult Pipeline::stack(const Analysis& a,int count){
         1./std::max(1.,2*pi*profile->parameter*profile->parameter):1.;
     auto accumulatePass=[&](bool clipping){
         const int jobs=int(work.size());
+        const char* phase=clipping?"Sigma clipping and stacking":"Local alignment and stacking";
+        if(report)report(phase,0,jobs);
         for(int job=0;job<jobs;++job){checkCancel();const int i=work[job];
             if(!clipping){
                 ++result.contributingFrames;
@@ -822,7 +833,7 @@ StackResult Pipeline::stack(const Analysis& a,int count){
             }
             if(!clipping&&(speckle||fourier)&&global[i])++globallySelected;
             result.accumulationSeconds+=elapsed(stage);
-            if(progress&&reportFrame(job+1,jobs))progress(clipping?"Sigma clipping and stacking":"Local alignment and stacking",job+1,jobs);
+            if(report&&reportFrame(job+1,jobs))report(phase,job+1,jobs);
         }
     };
     accumulatePass(false);
@@ -870,12 +881,12 @@ StackResult Pipeline::stack(const Analysis& a,int count){
     }
     std::vector<double>().swap(accumulated);std::vector<double>().swap(weights);
     std::vector<double>().swap(channelWeights);
-    if(speckle){auto stage=Clock::now();checkCancel();if(progress)progress("Knox-Thompson speckle reconstruction",0,1);Image reconstruction=speckleReconstruct(burst,opt,progress,cancel);
+    if(speckle){auto stage=Clock::now();checkCancel();if(report)report("Knox-Thompson speckle reconstruction",0,0);Image reconstruction=speckleReconstruct(burst,opt,report,cancel);
         // Blend frequency reconstruction with the locally aligned stack to protect borders.
         for(int y=0;y<oh;++y)for(int x=0;x<ow;++x){float rx=canvasX+(x+.5f)/opt.drizzle-.5f,ry=canvasY+(y+.5f)/opt.drizzle-.5f;if(rx<0||ry<0||rx>w-1||ry>h-1)continue;for(int ch=0;ch<c;++ch)output.at(x,y,ch)=(1-opt.speckleStrength)*output.at(x,y,ch)+opt.speckleStrength*reconstruction.sample(rx,ry,ch,opt.resampling);}
         result.speckleSeconds=elapsed(stage);
     }
-    if(fourier){auto stage=Clock::now();checkCancel();Image reconstruction=fourierReconstruct(burst,opt,progress,cancel);
+    if(fourier){auto stage=Clock::now();checkCancel();Image reconstruction=fourierReconstruct(burst,opt,report,cancel);
         // Preserve the full local-quality stack. The bounded Fourier cache is
         // used only to estimate an enhancement relative to its own mean, so
         // sampling fewer frames cannot replace the stack's optimized base.
@@ -948,9 +959,17 @@ std::vector<StackResult> Pipeline::run(const Analysis* existing){
     Analysis generated;
     if(!existing)generated=analyze();
     const Analysis& a=existing?*existing:generated;
+    const int analysisOutputs=opt.saveSession?3:2;
+    int analysisSaved=0;
+    if(progress)progress("Writing analysis",analysisSaved,analysisOutputs);
     writeAnalysis(opt.output/"analysis.json",a,opt,ser.info);
-    if(opt.saveSession)writeAs4Session(opt.output/"settings.as3",ser.info,opt,&a);
+    if(progress)progress("Writing analysis",++analysisSaved,analysisOutputs);
+    if(opt.saveSession){
+        writeAs4Session(opt.output/"settings.as3",ser.info,opt,&a);
+        if(progress)progress("Writing analysis",++analysisSaved,analysisOutputs);
+    }
     writeTiff(opt.output/"reference.tif",a.reference);
+    if(progress)progress("Writing analysis",++analysisSaved,analysisOutputs);
     int valid=int(std::count_if(a.frames.begin(),a.frames.end(),[](auto f){return f.valid;}));
     if(!valid)throw std::runtime_error("No valid frames");
     std::map<int,float> counts;
@@ -972,21 +991,29 @@ std::vector<StackResult> Pipeline::run(const Analysis* existing){
             auto custom=opt.outputPrefix+renderOutputName(pattern,ser.info,opt,a,count,percent,true);
             if(custom!=name)sharpened=std::move(custom);
         }
-        auto r=stack(a,count);
+        const auto prefix=counts.size()>1?"Stack "+std::to_string(results.size()+1)+"/"+std::to_string(counts.size())+": ":std::string{};
+        auto r=stack(a,count,prefix);
         r.requestedPercent=percent;
+        const bool sharpenResult=opt.sharpenAmount>0||sharpenKernel.has_value();
+        const int outputs=int(opt.outputTiff)+int(opt.outputPng)+int(opt.outputFits)+1+int(!r.coverage.empty())+int(sharpenResult);
+        const auto writing=prefix+"Writing stack results";
+        int saved=0;
+        auto savedOne=[&]{++saved;if(progress)progress(writing,saved,outputs);};
+        if(progress)progress(writing,0,outputs);
         fs::create_directories(folder);
         auto saveImages=[&](const std::wstring& stem,const Image& image){
-            if(opt.outputTiff)writeTiff(folder/(stem+L".tif"),image,opt.tiffCompression);
-            if(opt.outputPng)writePng(folder/(stem+L".png"),image);
-            if(opt.outputFits)writeFits(folder/(stem+L".fits"),image,r.observation);
+            if(opt.outputTiff){writeTiff(folder/(stem+L".tif"),image,opt.tiffCompression);savedOne();}
+            if(opt.outputPng){writePng(folder/(stem+L".png"),image);savedOne();}
+            if(opt.outputFits){writeFits(folder/(stem+L".fits"),image,r.observation);savedOne();}
         };
         if(opt.outputFits&&r.timedFrames==r.contributingFrames)
             r.observation=spanObservation(r.observation,r.earliestTicks,r.latestTicks);
         r.file=folder/(name+(opt.outputTiff?L".tif":opt.outputPng?L".png":L".fits"));
         saveImages(name,r.image);
         writeStackReport(folder/(name+L".json"),r);
-        if(!r.coverage.empty())writeTiff(folder/(name+L"_coverage.tif"),r.coverage,opt.tiffCompression);
-        if(opt.sharpenAmount>0||sharpenKernel){
+        savedOne();
+        if(!r.coverage.empty()){writeTiff(folder/(name+L"_coverage.tif"),r.coverage,opt.tiffCompression);savedOne();}
+        if(sharpenResult){
             Image sharp=r.image;
             if(sharpenKernel)sharpen(sharp,*sharpenKernel);
             else sharpen(sharp,opt.sharpenAmount);
@@ -996,6 +1023,7 @@ std::vector<StackResult> Pipeline::run(const Analysis* existing){
             if(opt.outputTiff)writeTiff(folder/(sharpened+L".tif"),sharp,opt.tiffCompression);
             else if(opt.outputPng)writePng(folder/(sharpened+L".png"),sharp);
             else writeFits(folder/(sharpened+L".fits"),sharp,r.observation);
+            savedOne();
         }
         // Keep only the latest full-size image in memory when producing many percentages.
         if(!results.empty()){results.back().image=Image{};results.back().coverage=Image{};}results.push_back(std::move(r));

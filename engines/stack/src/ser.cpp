@@ -206,7 +206,8 @@ uint64_t SerReader::timestamp(uint32_t index) const {
     return !sequence&&info.hasTimestamps?u64(mapping->data+178+info.frameBytes*info.frames+uint64_t(index)*8):0;
 }
 void SerReader::exportSer(const fs::path& destination,const std::vector<uint32_t>& indices,
-                          std::atomic<bool>* cancel,bool updateStartTime) const{
+                          std::atomic<bool>* cancel,bool updateStartTime,
+                          const std::function<void(size_t,size_t)>& progress) const{
     if(indices.empty()||indices.size()>size_t(INT_MAX))throw std::runtime_error("Invalid number of exported frames");
     for(auto index:indices)if(index>=info.frames)throw std::runtime_error("Export frame index out of range");
     if(destination.empty()||fs::exists(destination))throw std::runtime_error("SER output already exists or is empty");
@@ -258,12 +259,16 @@ void SerReader::exportSer(const fs::path& destination,const std::vector<uint32_t
     }
     write(header.data(),header.size());
     std::vector<uint16_t> converted;
+    if(progress)progress(0,indices.size());
+    auto lastUpdate=std::chrono::steady_clock::now();
+    // Report completed frames even for a single contiguous SER range.
+    const size_t blockFrames=size_t(std::max<uint64_t>(1,(16ull*1024*1024)/std::max<uint64_t>(1,info.frameBytes)));
     for(size_t begin=0;begin<indices.size();){
         const auto index=indices[begin];
         if(cancel&&cancel->load())throw std::runtime_error("Cancelled");
         if(!sequence){
             size_t end=begin+1;
-            while(end<indices.size()&&uint64_t(indices[end-1])+1==indices[end])++end;
+            while(end<indices.size()&&(!progress||end-begin<blockFrames)&&uint64_t(indices[end-1])+1==indices[end])++end;
             write(mapping->data+178+uint64_t(index)*info.frameBytes,uint64_t(end-begin)*info.frameBytes);
             begin=end;
         }else{
@@ -273,6 +278,11 @@ void SerReader::exportSer(const fs::path& destination,const std::vector<uint32_t
                 converted[i]=uint16_t(std::round(std::clamp(image.p[i],0.f,1.f)*65535));
             write(converted.data(),converted.size()*sizeof(uint16_t));
             ++begin;
+        }
+        const auto now=std::chrono::steady_clock::now();
+        if(progress&&begin<indices.size()&&now-lastUpdate>=std::chrono::milliseconds(120)){
+            progress(begin,indices.size());
+            lastUpdate=now;
         }
     }
     if(!sequence&&info.hasTimestamps){
@@ -294,5 +304,6 @@ void SerReader::exportSer(const fs::path& destination,const std::vector<uint32_t
     output.handle=INVALID_HANDLE_VALUE;
     if(!MoveFileExW(staged.c_str(),destination.c_str(),0))throw std::runtime_error("Cannot commit SER output; destination may already exist");
     output.path.clear();
+    if(progress)progress(indices.size(),indices.size());
 }
 }

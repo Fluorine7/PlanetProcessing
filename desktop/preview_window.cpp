@@ -15,6 +15,8 @@ PreviewWindow::PreviewWindow(){
     message=new QLabel("等待预览…");message->setAlignment(Qt::AlignCenter);message->setTextFormat(Qt::PlainText);message->setWordWrap(true);
     message->setObjectName("previewMessage");
     pages->addWidget(view);pages->addWidget(message);pages->setCurrentWidget(message);layout->addWidget(pages,1);
+    jobProgress=new ProgressPanel(pane);
+    layout->addWidget(jobProgress);
     caption=new QLabel;caption->setTextFormat(Qt::PlainText);caption->setWordWrap(true);layout->addWidget(caption);
     outputControls=new QWidget;auto* outputRow=new QHBoxLayout(outputControls);outputRow->setContentsMargins(0,0,0,0);
     outputRow->addWidget(new QLabel("预览结果"));previewOutputs=new QComboBox;previewOutputs->setObjectName("previewOutputs");
@@ -87,6 +89,7 @@ PreviewWindow::PreviewWindow(){
     connect(&process,&QProcess::errorOccurred,this,[this](QProcess::ProcessError error){
         if(error!=QProcess::FailedToStart)return;
         if (running==requested) {
+            if(!jobRunner)jobProgress->finish(false);
             message->setText("无法启动预览："+process.errorString());
             pages->setCurrentWidget(message);
         }
@@ -100,6 +103,7 @@ PreviewWindow::PreviewWindow(){
         if(running==requested){
             QImage raster;
             if(!code && status==QProcess::NormalExit)raster.load(directory.filePath("frame.bmp"));
+            if(!jobRunner)jobProgress->finish(!raster.isNull());
             if(raster.isNull()){message->setText("预览失败："+(errors.isEmpty()?QString("无法读取图像"):errors));pages->setCurrentWidget(message);}
             else{
                 const auto before=directory.filePath("original.bmp");
@@ -182,6 +186,7 @@ void PreviewWindow::showStatistics(){stats->setChecked(true);}
 void PreviewWindow::clearJob(){
     playback->close();
     jobRunner.reset();
+    jobProgress->reset();
     if(jobDirectory&&process.state()!=QProcess::NotRunning){
         process.kill();process.waitForFinished();
     }
@@ -243,6 +248,7 @@ void PreviewWindow::startJob(){
     }
     setProperty("samplingDescription",jobSampling);
     jobRunner=std::make_unique<ContainerRun>(this);
+    jobRunner->setProgressPanel(jobProgress);
     jobRunner->progress=[this](const QString& text){message->setText(jobSampling.isEmpty()?text:jobSampling+"\n"+text);};
     jobRunner->publish=[this](const JobTarget&,const Tool& tool,const QString& output,const QByteArray& reply,bool){
         presentJob(tool,output,reply);jobPublished=true;
@@ -405,6 +411,10 @@ void PreviewWindow::startPending(){
         job<<"stats"<<"1";
         if(!statsRegion.isEmpty())job<<"stats-x"<<QString::number(statsRegion.x())<<"stats-y"<<QString::number(statsRegion.y())
             <<"stats-width"<<QString::number(statsRegion.width())<<"stats-height"<<QString::number(statsRegion.height());
+    }
+    if(!jobRunner&&(comparable||!pipeline.isEmpty())){
+        jobProgress->start();
+        jobProgress->updateProgress({"正在计算预览"});
     }
     process.start(QDir(QCoreApplication::applicationDirPath()).filePath("pp_image.exe"),job);
 }

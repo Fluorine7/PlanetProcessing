@@ -68,7 +68,11 @@ public:
         auto* help=new QLabel(hint);help->setWordWrap(true);
         layout->addWidget(help);layout->addLayout(tools);layout->addWidget(list,1);
         state->setObjectName("containerState");state->setTextFormat(Qt::PlainText);state->setWordWrap(true);
-        layout->addWidget(state);layout->addLayout(actions);
+        layout->addWidget(state);
+        auto* jobProgress=new ProgressPanel(this);
+        layout->addWidget(jobProgress);
+        runner->setProgressPanel(jobProgress);
+        layout->addLayout(actions);
         auto* save=button(actions,"pinContainer","保存为桌面图标…");actions->addStretch();
         stop=button(actions,"stop","停止");stop->setEnabled(false);
         connect(stop,&QPushButton::clicked,runner,&ContainerRun::cancel);

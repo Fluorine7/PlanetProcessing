@@ -4,6 +4,7 @@ add_library(stack_core src/image.cpp src/ser.cpp src/sequence.cpp src/media.cpp 
 target_include_directories(stack_core PUBLIC src)
 target_link_libraries(stack_core PUBLIC OpenMP::OpenMP_CXX windowscodecs ole32 vfw32 runtimeobject)
 add_executable(sms_cli src/cli.cpp)
+target_include_directories(sms_cli PRIVATE ../../shared)
 target_link_libraries(sms_cli PRIVATE stack_core shell32)
 if(BUILD_TESTING)
   foreach(suite core features resampling precision fourier tracking_cache as4_workflow)

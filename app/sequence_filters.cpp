@@ -1,4 +1,5 @@
 #include "compat_processing.h"
+#include "work_progress.h"
 #include "media.h"
 #include "sequence.h"
 #include "menu_processing.h"
@@ -52,7 +53,7 @@ sms::Image trackedCrop(const sms::Image& im,int x,int y,int w,int h){
 }
 
 QJsonObject writeProcessedSer(const sms::SerReader& reader,const QString& output,
-                             const std::function<sms::Image(uint32_t)>& frameAt){
+                             const std::function<sms::Image(uint32_t)>& frameAt,const std::string& phase){
     auto info=reader.info;
     QSaveFile out(output);if(!out.open(QIODevice::WriteOnly))throw std::runtime_error(out.errorString().toStdString());
     QVector<quint64> times;quint32 count=0;
@@ -62,6 +63,7 @@ QJsonObject writeProcessedSer(const sms::SerReader& reader,const QString& output
     bool hasFitsTimes=!info.hasTimestamps&&sms::isFitsPath(reader.imagePath(0));
     auto write=[&](const void* ptr,qint64 bytes){if(out.write(static_cast<const char*>(ptr),bytes)!=bytes)throw std::runtime_error("无法写入 SER");};
     for(uint32_t i=0;i<reader.info.frames;++i){
+        if(pp::progressSample(i,reader.info.frames))pp::workProgress(phase,i,reader.info.frames);
         const auto frame=frameAt(i);
         if(frame.empty())continue;
         if(!count){
@@ -90,6 +92,7 @@ QJsonObject writeProcessedSer(const sms::SerReader& reader,const QString& output
     if(!out.seek(0))throw std::runtime_error("无法更新 SER 文件头");
     info.frames=count;const auto header=sms::serHeader(info);write(header.data(),header.size());
     if(!out.commit())throw std::runtime_error(out.errorString().toStdString());
+    pp::workProgress(phase,reader.info.frames,reader.info.frames);
     return {{"file",output},{"frames",qint64(count)},{"rejected",qint64(reader.info.frames-count)}};
 }
 

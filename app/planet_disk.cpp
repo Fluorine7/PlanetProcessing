@@ -1,4 +1,5 @@
 #include "planet_disk.h"
+#include "work_progress.h"
 #include "map_ephemeris.h"
 #include "observing_body.h"
 #include <QTemporaryDir>
@@ -142,6 +143,7 @@ QJsonObject planetAtlas(const QString& source,const QString& output,const Params
     }
     const size_t cells=size_t(w)*h;std::vector<double> weights(cells),sum;std::vector<uint32_t> contributors(cells);
     QJsonArray observations;int channels=0;
+    pp::workProgress("投影并拼接行星图",0,inputs.size());
     for(const auto& entry:inputs){
         const auto image=sms::readImage(entry.file);
         if(!channels){channels=image.c;sum.resize(cells*channels);}
@@ -154,6 +156,7 @@ QJsonObject planetAtlas(const QString& source,const QString& output,const Params
         });
         row["file"]=QString::fromStdWString(entry.file.wstring());row["utc"]=QString::fromStdString(sms::utcString(entry.utc));
         row["central_meridian_deg"]=entry.cm;observations.append(row);
+        pp::workProgress("投影并拼接行星图",observations.size(),inputs.size());
     }
     sms::Image atlas(w,h,channels),coverage(w,h);size_t covered=0;
     for(size_t i=0;i<cells;++i){
@@ -357,6 +360,7 @@ sms::Image derotateStack(const QString& source,const Params& p,QJsonObject& reco
     }
     const bool fixed=number(p,"cx",-1,-1,64000)>=0 && number(p,"cy",-1,-1,64000)>=0 && number(p,"radius",0,0,64000)>0;
     uint64_t previous=0,first=0;
+    pp::workProgress("序列自转校正与叠加",0,count);
     for(size_t ordinal=0;ordinal<count;++ordinal){
         const auto i=indices[ordinal];
         double seconds=(double(ref)-i)*dt;
@@ -380,7 +384,7 @@ sms::Image derotateStack(const QString& source,const Params& p,QJsonObject& reco
             for(int c=0;c<sum.c;++c)sum.at(x,y,c)+=float(z)*pixel[c];
             weights[size_t(y)*sum.w+x]+=float(z);
         }
-        if(ordinal%16==0||ordinal+1==count)std::cerr<<"Derotation "<<ordinal+1<<"/"<<count<<"\n";
+        if(pp::progressSample(ordinal+1,count))pp::workProgress("序列自转校正与叠加",ordinal+1,count);
     }
     if(ticks&&first==previous)throw std::runtime_error("所有帧的时间戳相同，请指定帧间隔");
     for(size_t i=0;i<weights.size();++i)if(weights[i]>0)

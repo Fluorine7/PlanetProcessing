@@ -368,7 +368,7 @@ Workspace::Workspace(const QString& settingsPath) : settings(settingsPath,QSetti
     auto* toolbar=addToolBar("工作区");toolbar->setMovable(false);
     toolbar->addAction(open);toolbar->addAction(folder);toolbar->addSeparator();toolbar->addAction(location);
     auto* dock=new QDockWidget("处理程序库",this);dock->setMinimumWidth(218);dock->setFeatures(QDockWidget::DockWidgetMovable|QDockWidget::DockWidgetFloatable);
-    library=new QTreeWidget;library->setHeaderHidden(true);library->setIndentation(14);library->setIconSize({22,22});
+    library=new QTreeWidget;library->setObjectName("processLibrary");library->setHeaderHidden(true);library->setIndentation(14);library->setIconSize({22,22});
     QMap<QString,QTreeWidgetItem*> groups;
     for(const auto& tool:containerTools()+scriptTools()+catalog()+QVector<Tool>{ephemerisTool(),ephemerisTableTool()}){
         if(QStringList{"wj-original","wj-measure","wj-image-derotation","wj-rgb-derotation","wj-video-derotation",
@@ -1352,8 +1352,13 @@ QMdiSubWindow* Workspace::openTool(const Tool& tool,const QVariantMap& preset,co
             auto preset=values();preset["createCopy"]=copy->isChecked();pin(tool,preset,title.trimmed());
         }});
     auto* proc=worker(pane);
+    auto* jobProgress=new ProgressPanel(pane);
+    layout->insertWidget(layout->indexOf(state)+1,jobProgress);
+    auto progressStream=std::make_shared<ProgressStream>();
+    ProgressStream::enable(*proc);
     auto* scriptRunner=scriptPanel?new ContainerRun(pane):nullptr;
     if(scriptRunner){
+        scriptRunner->setProgressPanel(jobProgress);
         scriptRunner->progress=[=,this](const QString& text){state->setText(text);note(text);};
         scriptRunner->publish=[this,window](const JobTarget& target,const Tool& step,const QString& output,const QByteArray& bytes,bool makeCopy){
             addResult(step,output,bytes,target.window,target.path,makeCopy);
@@ -1376,11 +1381,10 @@ QMdiSubWindow* Workspace::openTool(const Tool& tool,const QVariantMap& preset,co
     struct RunDestination { const Tool* tool=nullptr; QPointer<QMdiSubWindow> window; QString input; bool copy=true; };
     auto destination=std::make_shared<RunDestination>();
     connect(stop,&QPushButton::clicked,pane,[proc]{proc->setProperty("cancelled",true);proc->kill();});
-    connect(proc,&QProcess::readyReadStandardError,pane,[proc,state]{
-        auto text=QString::fromUtf8(proc->readAllStandardError()).trimmed();
-        if(text.isEmpty())return;
-        const auto line=text.section('\n',-1).trimmed();proc->setProperty("lastLine",line);state->setText(line);
-    });
+    connect(proc,&QProcess::started,pane,[proc]{if(proc->property("cancelled").toBool())proc->kill();});
+    auto readProgress=[=](bool end){progressStream->append(proc->readAllStandardError(),
+        [=](const JobProgress& event){jobProgress->updateProgress(event);},end);};
+    connect(proc,&QProcess::readyReadStandardError,pane,[=]{readProgress(false);});
     auto execute=[=,this](const Tool& jobTool,QMdiSubWindow* targetWindow,const QVariantMap& params,bool createCopy,QString source={}){
         if(!run->isEnabled()||proc->state()!=QProcess::NotRunning)return;
         const QString selected=targetWindow?targetWindow->property("asset").toString():
@@ -1402,10 +1406,12 @@ QMdiSubWindow* Workspace::openTool(const Tool& tool,const QVariantMap& preset,co
         QString job,output;const auto error=prepareJob(jobTool,path,params,createCopy,resultsDir,job,output);
         if(!error.isEmpty()){state->setText(error);return;}
         auto args=argumentsFor(jobTool,path,output,params);
-        proc->setProperty("output",output);proc->setProperty("job",job);proc->setProperty("cancelled",false);proc->setProperty("lastLine","");
+        proc->setProperty("output",output);proc->setProperty("job",job);proc->setProperty("cancelled",false);
         *destination={&jobTool,targetWindow,path,createCopy};
         if(folderResult)folderResult->hide();
         run->setEnabled(false);handle->setEnabled(false);stop->setEnabled(true);window->setProperty("completed",false);state->setText("正在处理…");
+        progressStream->clear();
+        jobProgress->start();
         if(qualityReview){openRanking->setEnabled(false);updateQualityActions();}
         proc->setWorkingDirectory(job);proc->start(executable(engineName(jobTool.engine)),args);note(jobTool.name+"  ·  "+QFileInfo(path).fileName());
     };
@@ -1453,16 +1459,23 @@ QMdiSubWindow* Workspace::openTool(const Tool& tool,const QVariantMap& preset,co
     };
     connect(proc,&QProcess::errorOccurred,pane,[=,this](QProcess::ProcessError e){
         if(e==QProcess::FailedToStart){state->setText(proc->errorString());run->setEnabled(true);handle->setEnabled(true);stop->setEnabled(false);
+            jobProgress->finish(false);
             if(qualityReview){openRanking->setEnabled(true);updateQualityActions();}
             note(state->text());}
     });
     connect(proc,&QProcess::finished,pane,[=,this](int code,QProcess::ExitStatus result){
+        readProgress(true);
+        const bool stopped=proc->property("cancelled").toBool();
+        jobProgress->finish(!stopped&&!code&&result==QProcess::NormalExit,stopped);
         const auto& jobTool=*destination->tool;
         run->setEnabled(true);handle->setEnabled(true);stop->setEnabled(false);const auto bytes=proc->readAllStandardOutput();
         if(qualityReview){openRanking->setEnabled(true);updateQualityActions();}
         const QString job=proc->property("job").toString();
         if(proc->property("cancelled").toBool()){state->setText("已停止。");state->setToolTip(job);note(jobTool.name+" 已停止");return;}
-        if(code||result!=QProcess::NormalExit){state->setText("处理失败  "+proc->property("lastLine").toString());note(state->text());return;}
+        if(code||result!=QProcess::NormalExit){
+            const auto detail=progressStream->lastMessage();
+            state->setText(detail.isEmpty()?QString("处理引擎异常退出"):"处理失败  "+detail);note(state->text());return;
+        }
         const auto output=proc->property("output").toString();
         addResult(jobTool,output,bytes,destination->window,destination->input,destination->copy,!qualityReview);
         if(qualityReview&&jobTool.id=="analyze"){

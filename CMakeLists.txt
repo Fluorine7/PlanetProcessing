@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(PlanetProcessing VERSION 0.19.7 LANGUAGES C CXX)
+project(PlanetProcessing VERSION 0.19.8 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 add_compile_options(/utf-8 /EHsc /permissive-)
@@ -33,7 +33,7 @@ target_link_libraries(pp_image PRIVATE stack_core solar_core capture_calibration
 add_library(process_catalog STATIC desktop/catalog.cpp desktop/stack_modes.cpp desktop/script_workflow.cpp)
 target_include_directories(process_catalog PRIVATE shared)
 target_link_libraries(process_catalog PUBLIC Qt6::Core)
-set(desktop_sources desktop/workspace.cpp desktop/workspace_session.cpp desktop/point_measurement.cpp desktop/process_drag.cpp desktop/asset_input.cpp desktop/appearance.cpp desktop/stack_script_panel.cpp
+set(desktop_sources desktop/workspace.cpp desktop/workspace_session.cpp desktop/point_measurement.cpp desktop/process_drag.cpp desktop/asset_input.cpp desktop/appearance.cpp desktop/stack_script_panel.cpp desktop/job_progress.cpp
                     desktop/image_view.cpp desktop/parameter_control.cpp desktop/preview_window.cpp desktop/preview_playback.cpp app/image_statistics.cpp
                     desktop/process_job.cpp desktop/containers.cpp desktop/ephemeris.cpp desktop/quality_review.cpp desktop/statistics_panel.cpp desktop/segment_table.cpp desktop/measurement_table.cpp desktop/utc_lookup.cpp)
 qt_add_executable(PlanetProcessing WIN32 desktop/main.cpp ${desktop_sources})
@@ -64,7 +64,8 @@ if(BUILD_TESTING)
   add_test(NAME stacking_script_workflow COMMAND desktop_interactions --stack-script)
   add_test(NAME astrodrizzle_desktop_workflow COMMAND desktop_interactions --drizzle-workflow)
   add_test(NAME stacking_preview_reuse_and_compare COMMAND desktop_interactions --observed-workflow)
-  set_tests_properties(stacking_script_workflow stacking_preview_reuse_and_compare astrodrizzle_desktop_workflow PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+  add_test(NAME processing_progress_panel COMMAND desktop_interactions --job-progress)
+  set_tests_properties(stacking_script_workflow stacking_preview_reuse_and_compare astrodrizzle_desktop_workflow processing_progress_panel PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
   add_test(NAME desktop_statistics COMMAND desktop_interactions --statistics)
   add_test(NAME chain_preview COMMAND desktop_interactions --chain-preview)
   add_test(NAME image_history COMMAND desktop_interactions --history)

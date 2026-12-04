@@ -1,6 +1,7 @@
 #pragma once
 #include "catalog.h"
 #include "script_workflow.h"
+#include "job_progress.h"
 #include <QProcess>
 #include <QPointer>
 #include <QMdiSubWindow>
@@ -31,6 +32,7 @@ public:
     bool busy() const {return !targets.isEmpty();}
     void start(QVector<JobTarget> inputs,QVector<ProcessStep> recipe,bool makeCopy,const QString& root);
     void cancel();
+    void setProgressPanel(ProgressPanel* panel){display=panel;}
     std::function<void(const QString&)> progress;
     std::function<void(const JobTarget&,const Tool&,const QString&,const QByteArray&,bool)> publish;
     std::function<void(int,int,bool)> finished;
@@ -48,5 +50,8 @@ private:
     QString directory,input,output,channelSource,analysisKey;
     int targetIndex=0,stepIndex=0,errors=0;
     bool copy=true,cancelled=false;
+    ProgressStream progressStream;
+    QPointer<ProgressPanel> display;
+    void readProgress(bool end=false);
     QProcess process;
 };

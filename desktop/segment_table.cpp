@@ -56,6 +56,9 @@ void Workspace::segmentTable(const QString& path){
     auto* stop=new QPushButton("停止");stop->setEnabled(false);delivery->addWidget(stop);
     auto* exportButton=new QPushButton("导出所选片段");exportButton->setObjectName("segmentExport");delivery->addWidget(exportButton);
     auto* runner=new ContainerRun(pane);
+    auto* jobProgress=new ProgressPanel(pane);
+    layout->insertWidget(layout->indexOf(table)+1,jobProgress);
+    runner->setProgressPanel(jobProgress);
     connect(stop,&QPushButton::clicked,runner,&ContainerRun::cancel);
     connect(folder,&QPushButton::clicked,pane,[folder]{QDesktopServices::openUrl(QUrl::fromLocalFile(folder->property("path").toString()));});
     connect(intoContainer,&QPushButton::clicked,pane,[this,intoContainer]{openSegmentContainer(intoContainer->property("paths").toStringList());});

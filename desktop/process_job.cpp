@@ -211,12 +211,16 @@ QStringList exportedSegments(const QString& output,const QByteArray& reply){
     return paths.size()==count&&manifest.atEnd()?paths:QStringList{};
 }
 ContainerRun::ContainerRun(QWidget* parent):QObject(parent){
+    ProgressStream::enable(process);
+    connect(&process,&QProcess::readyReadStandardError,this,[this]{readProgress();});
     connect(&process,&QProcess::started,this,[this]{if(cancelled)process.kill();});
     connect(&process,&QProcess::errorOccurred,this,[this](QProcess::ProcessError e){
         if(e==QProcess::FailedToStart)nextTarget(process.errorString());
     });
     connect(&process,&QProcess::finished,this,[this](int code,QProcess::ExitStatus status){
-        const auto reply=process.readAllStandardOutput();const auto error=QString::fromUtf8(process.readAllStandardError()).trimmed();
+        const auto reply=process.readAllStandardOutput();
+        readProgress(true);
+        const auto error=progressStream.lastMessage();
         if(cancelled){finish(true);return;}
         if(code||status!=QProcess::NormalExit){nextTarget(error.isEmpty()?QString("处理引擎异常退出"):error);return;}
         const auto& stage=steps[stepIndex];
@@ -240,6 +244,11 @@ ContainerRun::ContainerRun(QWidget* parent):QObject(parent){
         continueBranches();
     });
 }
+void ContainerRun::readProgress(bool end){
+    progressStream.append(process.readAllStandardError(),[this](const JobProgress& event){
+        if(display&&!cancelled)display->updateProgress(event);
+    },end);
+}
 ContainerRun::~ContainerRun(){
     process.blockSignals(true);
     if(process.state()!=QProcess::NotRunning){process.kill();process.waitForFinished();}
@@ -249,13 +258,17 @@ void ContainerRun::start(QVector<JobTarget> inputs,QVector<ProcessStep> recipe,b
     targets=std::move(inputs);steps.clear();
     for(const auto& item:recipe)steps.append(workflowStages(item));
     copy=makeCopy;directory=root;
-    targetIndex=0;stepIndex=0;errors=0;cancelled=false;input=channelSource=targets.front().path;nextStep();
+    targetIndex=0;stepIndex=0;errors=0;cancelled=false;input=channelSource=targets.front().path;
+    if(display)display->start();
+    nextStep();
 }
 void ContainerRun::nextStep(const QString& ranking){
     if(cancelled){finish(true);return;}
     auto step=steps[stepIndex].process;QString job;
     if(!ranking.isEmpty())step.values["ranking"]=ranking;
     if(step.tool->command=="stack")step.values["channel-source"]=channelSource;
+    progressStream.clear();
+    if(display)display->nextStep(QString("%1/%2 · %3").arg(stepIndex+1).arg(steps.size()).arg(step.tool->name));
     progress(QString("%1 / %2  ·  %3  ·  第 %4 / %5 步  %6").arg(targetIndex+1).arg(targets.size())
         .arg(QFileInfo(input).fileName()).arg(stepIndex+1).arg(steps.size()).arg(step.tool->name));
     const auto error=prepareJob(*step.tool,input,step.values,copy,directory,job,output);
@@ -268,6 +281,7 @@ void ContainerRun::nextStep(const QString& ranking){
             const auto materialized=AnalysisCache::copyAnalysis(QFileInfo(cached).dir(),QDir(output));
             if(!materialized.isEmpty()){
                 progress("复用同一素材、帧范围和分析参数的质量排名");
+                if(display)display->updateProgress({"复用帧质量排名",1,1});
                 pending.push_back({input,stepIndex+1,materialized,channelSource});continueBranches();return;
             }
         }
@@ -277,6 +291,7 @@ void ContainerRun::nextStep(const QString& ranking){
                   argumentsFor(*step.tool,input,output,step.values));
 }
 void ContainerRun::continueBranches(){
+    if(display)display->finishStep();
     if(!pending.isEmpty()){
         const auto branch=pending.takeFirst();input=branch.path;channelSource=branch.channelSource;
         stepIndex=branch.step;nextStep(branch.ranking);return;
@@ -291,6 +306,7 @@ void ContainerRun::nextTarget(const QString& failure){
     pending.clear();products.clear();
     if(cancelled){finish(true);return;}
     if(!failure.isEmpty()){
+        if(display)display->failStep();
         ++errors;progress(QString("%1 · 第 %2 步 %3 失败：%4").arg(QFileInfo(targets[targetIndex].path).fileName())
             .arg(stepIndex+1).arg(steps[stepIndex].process.tool->name,failure));
     }
@@ -298,6 +314,7 @@ void ContainerRun::nextTarget(const QString& failure){
     input=channelSource=targets[targetIndex].path;stepIndex=0;QTimer::singleShot(0,this,[this]{nextStep();});
 }
 void ContainerRun::finish(bool stopped){
+    if(display)display->finish(!stopped&&!errors,stopped);
     pending.clear();products.clear();targets.clear();steps.clear();finished(targetIndex-errors,errors,stopped);
 }
 void ContainerRun::cancel(){

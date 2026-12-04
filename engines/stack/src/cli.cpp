@@ -1,4 +1,5 @@
 #include "core.h"
+#include "work_progress.h"
 #include "sequence.h"
 #include "session.h"
 #include "workflow.h"
@@ -263,7 +264,9 @@ int wmain(int argc,wchar_t** argv){
             if(!o.observerRotation)throw std::runtime_error("Set observer geometry before reversing field rotation");
             o.observerRotation->reverse=true;
         }
-        auto progress=[](const std::string& stage,int done,int total){std::cerr<<stage<<" "<<done<<"/"<<total<<"\n";};
+        auto progress=[](const std::string& stage,int done,int total){pp::workProgress(stage,done,total);};
+        auto serProgress=[](size_t done,size_t total){pp::workProgress("Exporting SER",done,total);};
+        pp::workProgress("Preparing source");
         auto input=[&]()->SerReader&{if(!opened)opened=std::make_unique<SerReader>(source);return *opened;};
         if(command=="detect"){
             if(!explicitOutput||detector.empty())throw std::runtime_error("Specify --detector and --output");
@@ -276,7 +279,7 @@ int wmain(int argc,wchar_t** argv){
             auto& s=input();
             if(command=="export-ser"&&!top){
                 if(stabilized)throw std::runtime_error("Use export-frames --stabilized for registered images");
-                s.exportSer(o.output,frameIndices(s.info,o));
+                s.exportSer(o.output,frameIndices(s.info,o),nullptr,false,serProgress);
                 return 0;
             }
             if(command=="make-dark"||command=="make-flat"){
@@ -293,14 +296,22 @@ int wmain(int argc,wchar_t** argv){
                 Analysis a;
                 if(top||stabilized)a=p.analyze();
                 auto indices=top?bestFrameIndices(a,top):frameIndices(s.info,o);
-                if(command=="export-ser")s.exportSer(o.output,indices);
+                if(command=="export-ser")s.exportSer(o.output,indices,nullptr,false,serProgress);
                 else exportImages(p,o.output,indices,stabilized?&a:nullptr,o.resampling,progress);
             }
             return 0;
         }
         if(command=="inspect"){auto& x=input().info;std::cout<<"{\"width\":"<<x.w<<",\"height\":"<<x.h<<",\"bits\":"<<x.bits<<",\"color\":"<<x.color<<",\"endian\":"<<x.endian<<",\"frames\":"<<x.frames<<",\"bytes\":"<<x.fileBytes<<",\"format\":\""<<jsonEscape(x.format)<<"\",\"nominal_fps\":"<<x.nominalFps<<",\"timestamps\":"<<(x.hasTimestamps?"true":"false")<<",\"observer\":\""<<jsonEscape(x.observer)<<"\",\"instrument\":\""<<jsonEscape(x.instrument)<<"\",\"capture_metadata\":"<<captureMetadataJson(readCaptureMetadata(x.source))<<"}\n";return 0;}
         if(command=="stack"||command=="analyze"){auto& s=input();Pipeline p(s,o,progress);
-            if(command=="analyze"){fs::create_directories(o.output);auto a=p.analyze();writeAnalysis(o.output/"analysis.json",a,o,s.info);writeTiff(o.output/"reference.tif",a.reference);}
+            if(command=="analyze"){
+                fs::create_directories(o.output);
+                auto a=p.analyze();
+                progress("Writing analysis",0,2);
+                writeAnalysis(o.output/"analysis.json",a,o,s.info);
+                progress("Writing analysis",1,2);
+                writeTiff(o.output/"reference.tif",a.reference);
+                progress("Writing analysis",2,2);
+            }
             else {auto start=std::chrono::steady_clock::now();auto results=p.run();double sec=std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();std::cout<<"{\"seconds\":"<<sec<<",\"outputs\":[";for(size_t i=0;i<results.size();++i){if(i)std::cout<<",";std::cout<<"{\"file\":\""<<jsonEscape(utf8(results[i].file.wstring()))<<"\",\"frames\":"<<results[i].used<<",\"stack_seconds\":"<<results[i].seconds<<"}";}std::cout<<"]}\n";for(const auto& app:applications)openWithApplication(app,results.back().file);if(!detector.empty())exportForDeTeCt(s,o,detector,o.output/"detect");}return 0;
         }
         if(command=="batch"){std::vector<fs::path> paths;for(auto it=fs::recursive_directory_iterator(source);it!=fs::recursive_directory_iterator();++it){if(it->is_directory()&&it->path().filename().wstring().starts_with(L".")){it.disable_recursion_pending();continue;}if(it->is_regular_file()&&isVideoPath(it->path()))paths.push_back(it->path());}

@@ -4,6 +4,7 @@
 #include "workspace.h"
 #include "asset_input.h"
 #include "segment_plan.h"
+#include "job_progress.h"
 #include <QtWidgets>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -12,6 +13,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <source_location>
+#include <thread>
 
 static void require(bool value,const char* message) {
     if(!value)throw std::runtime_error(message);
@@ -319,7 +321,7 @@ static void clickRow(QListWidget* list,int row){
 }
 static void checkContainers(Workspace& host,QString a,QString b){
     auto* desk=host.findChild<QMdiArea*>();
-    auto* library=host.findChild<QTreeWidget*>();
+    auto* library=host.findChild<QTreeWidget*>("processLibrary");
     for(const auto& t:containerTools())require(library->findItems(t.name,Qt::MatchExactly|Qt::MatchRecursive).size()==1,"missing library entry");
     auto* stretch=host.openTool(*findTool("stretch"),{{"mid",.22}},a);
     auto* usm=host.openTool(*findTool("unsharp"),{{"amount",.42}},a);
@@ -774,6 +776,45 @@ static void checkChannelHandoff(Workspace& host,const QDir& dir,const QStringLis
         require(prompted&&request(repeat)->values["blue"].toString().isEmpty(),"ambiguous version not offered or cancel partially changed values");
     }else std::cout<<"Four observed stacks sharpened, automatically matched, and combined: "<<host.selectedAsset().toStdString()<<"\n";
 }
+static QStringList resultProgress(QWidget* owner){
+    const auto* bar=owner->findChild<QProgressBar*>("progressPercent");
+    const auto* time=owner->findChild<QLabel*>("progressTime");
+    const auto* list=owner->findChild<QTreeWidget*>("progressDetails");
+    require(bar&&time&&list&&bar->value()==100&&time->text().contains("总耗时"),"completed job did not retain progress and duration");
+    QStringList names;
+    for(int i=0;i<list->topLevelItemCount();++i)names<<list->topLevelItem(i)->text(0);
+    return names;
+}
+static void checkProgressPanel(){
+    ProgressStream stream;
+    QVector<JobProgress> records;
+    auto receive=[&](const JobProgress& event){records.push_back(event);};
+    const auto part=QString("@pp-progress\t3\t10\t帧质量分析\n").toUtf8();
+    stream.append(part.left(part.size()-2),receive);
+    require(records.isEmpty(),"partial UTF-8 progress line was consumed too early");
+    stream.append(part.right(2)+"@pp-progress\t11\t10\tinvalid\nengine error",receive,true);
+    require(records.size()==1&&records[0].done==3&&records[0].stage=="帧质量分析"&&stream.lastMessage()=="engine error",
+            "progress parser lost a real update or confused an error with progress");
+
+    QWidget pane;ProgressPanel panel(&pane);pane.show();panel.start();
+    auto* bar=panel.findChild<QProgressBar*>("progressPercent");
+    auto* time=panel.findChild<QLabel*>("progressTime");
+    require(bar->maximum()==0&&time->text().contains("预计剩余 —"),"unknown progress displayed a guessed percentage or ETA");
+    panel.updateProgress({"Quality analysis",0,10});
+    panel.updateProgress({"Quality analysis",2,10});
+    std::this_thread::sleep_for(std::chrono::milliseconds(800));
+    panel.updateProgress({"Quality analysis",3,10});
+    require(bar->value()==30&&time->text().contains("当前 ")&&time->text().contains("预计完成 ")&&
+            !time->text().contains("预计剩余 —"),"determinate progress did not show percentage, clock and a measured ETA");
+    panel.finish(false,true);
+    require(bar->value()==30&&panel.findChild<QLabel*>("progressStage")->text()=="已停止",
+            "cancellation incorrectly marked work complete");
+    panel.start();
+    panel.updateProgress({"Building reference",1,2});
+    require(bar->value()==50&&time->text().contains("预计剩余 —"),"next job reused a stale ETA");
+    panel.finish(true);
+    require(resultProgress(&panel).contains("生成参考图"),"completion lost the stage history");
+}
 static void checkObservedWorkflow(Workspace& host,const QDir& dir,const QStringList& args){
     auto source=args.value(2);
     const bool observed=!source.isEmpty();
@@ -808,6 +849,7 @@ static void checkObservedWorkflow(Workspace& host,const QDir& dir,const QStringL
     auto* shared=host.findChild<QMdiSubWindow*>("sharedPreview");
     until([&]{return shared->property("loaded").toBool();});
     require(shared->property("sampledFrames").toInt()==150,"sample did not enforce a deterministic preview budget");
+    require(resultProgress(shared).join("\n").contains("对齐点配准与叠加"),"sequence preview lost its real processing phases");
     quickPreview->click();
     auto startAndWait=[&](QMdiSubWindow* p){
         p->findChild<QPushButton*>("run")->click();until([&]{return p->property("completed").toBool();});
@@ -822,6 +864,7 @@ static void checkObservedWorkflow(Workspace& host,const QDir& dir,const QStringL
     auto* fullPreview=global->findChild<QPushButton*>("previewButton");fullPreview->click();
     until([&]{return shared->property("loaded").toBool();});fullPreview->click();
     startAndWait(global);
+    require(resultProgress(global).join("\n").contains("写入择优帧 SER"),"AS4 script did not report its SER export stage");
     require(jobs("analyze").size()==1,"missing durable report for reused full analysis");
     QString notes;
     for(auto* log:host.findChildren<QPlainTextEdit*>())notes+=log->toPlainText();
@@ -834,6 +877,10 @@ static void checkObservedWorkflow(Workspace& host,const QDir& dir,const QStringL
     auto* multi=host.openTool(*findTool("multi-stack"),
         {{"last",69},{"percent",15},{"percent-2",30},{"percent-3",60},{"stack-output","浮点 FITS（含可用 UTC）"}},source);
     startAndWait(multi);
+    const auto stages=resultProgress(multi);
+    require(stages.contains("帧质量分析")&&stages.contains("生成参考图")&&stages.contains("稳像与对齐点质量分析")&&
+            stages.contains("叠加 1/3 · 对齐点配准与叠加")&&stages.contains("叠加 3/3 · 写入叠加结果"),
+            "multi-ratio stack did not distinguish analysis, alignment and output stages");
     auto* results=host.findChild<QTableWidget*>("stackResultTable");
     require(results&&results->rowCount()==3&&results->item(0,0)->text()=="15%"&&results->item(1,0)->text()=="30%"&&
         results->item(2,0)->text()=="60%"&&results->item(0,3)->text().contains(" UTC"),"missing multi-stack ratio or UTC result metadata");
@@ -851,6 +898,7 @@ static void checkObservedWorkflow(Workspace& host,const QDir& dir,const QStringL
     auto* rotate=host.openTool(*findTool("derotate-stack"),rotation,source);
     auto* rp=rotate->findChild<QPushButton*>("previewButton");rp->click();
     until([&]{return shared->property("loaded").toBool();});rp->click();startAndWait(rotate);
+    require(resultProgress(rotate).contains("序列自转校正与叠加"),"derotation did not report measured frame progress");
     const auto rotated=host.selectedAsset();
     QFile geometry(rotated+".geometry.json");
     require(geometry.open(QIODevice::ReadOnly),"sequence derotation did not publish its geometry record");
@@ -1046,6 +1094,7 @@ int main(int argc,char** argv) {
         if(app.arguments().value(1)=="--stack-script"){checkStackScript(host,dir,app.arguments());return 0;}
         if(app.arguments().value(1)=="--drizzle-workflow"){checkDrizzleWorkflow(host,dir,app.arguments());return 0;}
         if(app.arguments().value(1)=="--observed-workflow"){checkObservedWorkflow(host,dir,app.arguments());return 0;}
+        if(app.arguments().value(1)=="--job-progress"){checkProgressPanel();return 0;}
         if(app.arguments().value(1)=="--channel-handoff"){checkChannelHandoff(host,dir,app.arguments());return 0;}
         if(app.arguments().value(1)=="--joint-preview"){
             if(app.arguments().size()==4){a=QFileInfo(app.arguments()[2]).absoluteFilePath();b=QFileInfo(app.arguments()[3]).absoluteFilePath();}
@@ -1805,7 +1854,7 @@ int main(int argc,char** argv) {
             until([&]{return review->property("completed").toBool()&&host.selectedAsset()!=exported;});
             require(recipe(host.selectedAsset())["input"].toString()==sequence,"dropped ranking used another source");
 
-            auto* library=host.findChild<QTreeWidget*>();
+            auto* library=host.findChild<QTreeWidget*>("processLibrary");
             QRegularExpression brands("AutoStakkert|AS!?4|AstroSurface|PIPP|ImPPG|RegiStax|WinJUPOS",QRegularExpression::CaseInsensitiveOption);
             for(QTreeWidgetItemIterator i(library);*i;++i)require(!brands.match((*i)->text(0)).hasMatch(),"branded library label");
             auto* search=host.findChild<QLineEdit*>("processSearch");
@@ -1879,7 +1928,7 @@ int main(int argc,char** argv) {
         readable(input,QPalette::HighlightedText,QPalette::Highlight);
         readable(tool->findChild<QPushButton*>("run"),QPalette::ButtonText,QPalette::Button,QPalette::Disabled);
         readable(host.menuBar(),QPalette::WindowText,QPalette::Window);
-        readable(host.findChild<QTreeWidget*>(),QPalette::Text,QPalette::Base);
+        readable(host.findChild<QTreeWidget*>("processLibrary"),QPalette::Text,QPalette::Base);
         // A handle carries its own parameter snapshot. The target B wins over
         // both the input selector A and later edits to the source tool.
         auto first=request(tool);

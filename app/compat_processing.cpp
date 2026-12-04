@@ -1,4 +1,5 @@
 #include "compat_processing.h"
+#include "work_progress.h"
 #include "richardson_lucy.h"
 #include "sequence.h"
 #include <QDir>
@@ -133,6 +134,7 @@ QJsonObject screenPlanetFrames(const QString& input,const QString& output,const 
     QSaveFile audit(output+".frames.jsonl");
     if(QFileInfo::exists(audit.fileName())||!audit.open(QIODevice::WriteOnly))throw std::runtime_error("不能创建筛帧记录");
     for(uint32_t index=0;index<reader.info.frames;++index){
+        if(pp::progressSample(index,reader.info.frames))pp::workProgress("检测盘面与筛帧",index,reader.info.frames);
         const auto frame=reader.frame(index,-1,true);
         const auto gray=sms::gray(frame);
         std::vector<unsigned char> mask(gray.p.size());int saturated=0;
@@ -170,7 +172,8 @@ QJsonObject screenPlanetFrames(const QString& input,const QString& output,const 
     }
     if(!audit.commit())throw std::runtime_error("无法保存逐帧判定");
     if(keep.empty())throw std::runtime_error("全部帧均被剔除，逐帧原因已保存到 .frames.jsonl");
-    reader.exportSer(output.toStdWString(),keep);
+    pp::workProgress("检测盘面与筛帧",reader.info.frames,reader.info.frames);
+    reader.exportSer(output.toStdWString(),keep,nullptr,false,[](size_t done,size_t total){pp::workProgress("写入筛选后的 SER",done,total);});
     return {{"file",output},{"frames",qint64(keep.size())},{"rejected",qint64(reader.info.frames-keep.size())}};
 }
 
@@ -186,6 +189,7 @@ QJsonObject stabilizeLimb(const QString& input,const QString& output,const Param
     const auto missing=p.value("missing","遇到无效帧停止");
     int count=0;
     for(uint32_t i=0;i<reader.info.frames;++i){
+        if(pp::progressSample(i,reader.info.frames))pp::workProgress("盘缘稳像与写入",i,reader.info.frames);
         const auto frame=reader.frame(i);
         const auto limb=i==uint32_t(ref)?anchor:solar::detectDisk(luminance(frame));
         QJsonObject row{{"source_frame",qint64(i)},{"valid",limb.valid}};
@@ -207,6 +211,7 @@ QJsonObject stabilizeLimb(const QString& input,const QString& output,const Param
     record.close();
     if(!QDir().rename(stage.path(),output))throw std::runtime_error("无法发布稳像结果");
     stage.setAutoRemove(false);
+    pp::workProgress("盘缘稳像与写入",reader.info.frames,reader.info.frames);
     return {{"output",output},{"frames",count},{"reference_frame",ref+1}};
 }
 
@@ -220,6 +225,7 @@ QJsonObject alignImages(const QString& input,const QString& output,const Params&
     const bool pad=p.value("canvas")=="保留全部",fractional=p.value("subpixel","启用")=="启用";
     double left=0,top=0,right=first.w,bottom=first.h;
     QVector<sms::Shift> shifts{{0,0}};
+    pp::workProgress("测量帧间位移",0,reader.info.frames-1);
     for(uint32_t i=1;i<reader.info.frames;++i){
         const auto frame=reader.frame(i);sms::Shift delta;
         if(limb){
@@ -232,12 +238,14 @@ QJsonObject alignImages(const QString& input,const QString& output,const Params&
         const double x=-delta.x,y=-delta.y;
         left=pad?std::min(left,x):std::max(left,x);top=pad?std::min(top,y):std::max(top,y);
         right=pad?std::max(right,x+first.w):std::min(right,x+first.w);bottom=pad?std::max(bottom,y+first.h):std::min(bottom,y+first.h);
+        if(pp::progressSample(i,reader.info.frames-1))pp::workProgress("测量帧间位移",i,reader.info.frames-1);
     }
     const int x0=int(pad?std::floor(left):std::ceil(left)),y0=int(pad?std::floor(top):std::ceil(top));
     const int w=int(pad?std::ceil(right):std::floor(right))-x0,h=int(pad?std::ceil(bottom):std::floor(bottom))-y0;
     if(w<=0||h<=0)throw std::runtime_error("各帧没有公共区域");
     QTemporaryDir stage(QFileInfo(output).absolutePath()+"/.align-XXXXXX");if(!stage.isValid())throw std::runtime_error("无法创建配准目录");
     for(uint32_t i=0;i<reader.info.frames;++i){
+        if(pp::progressSample(i,reader.info.frames))pp::workProgress("对齐图像与写入",i,reader.info.frames);
         const auto frame=reader.frame(i);sms::Image result(w,h,frame.c);const auto d=shifts.at(i);
         for(int y=0;y<h;++y)for(int x=0;x<w;++x){
             const float sx=x+x0+d.x,sy=y+y0+d.y;if(sx<0||sy<0||sx>frame.w-1||sy>frame.h-1)continue;
@@ -248,6 +256,7 @@ QJsonObject alignImages(const QString& input,const QString& output,const Params&
         sms::writeFits(stage.filePath(QString("frame_%1.fits").arg(i,8,10,QChar('0'))).toStdWString(),result,obs);
     }
     if(!QDir().rename(stage.path(),output))throw std::runtime_error("无法发布配准结果");
+    pp::workProgress("对齐图像与写入",reader.info.frames,reader.info.frames);
     stage.setAutoRemove(false);return {{"output",output},{"frames",qint64(reader.info.frames)}};
 }
 

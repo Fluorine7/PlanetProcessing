@@ -86,7 +86,8 @@ public:
     Image sampledFrame(uint32_t index,int width,int height) const;
     uint64_t timestamp(uint32_t index) const;
     fs::path imagePath(uint32_t index) const;
-    void exportSer(const fs::path&,const std::vector<uint32_t>&,std::atomic<bool>* cancel=nullptr,bool updateStartTime=false) const;
+    void exportSer(const fs::path&,const std::vector<uint32_t>&,std::atomic<bool>* cancel=nullptr,bool updateStartTime=false,
+                   const std::function<void(size_t,size_t)>& progress={}) const;
 };
 using Complex=std::complex<float>;
 int nextPow2(int);
@@ -246,7 +247,7 @@ public:
     Pipeline(const SerReader&,Options,Progress={},std::atomic<bool>* cancel=nullptr);
     Image load(uint32_t) const;
     Analysis analyze();
-    StackResult stack(const Analysis&,int count);
+    StackResult stack(const Analysis&,int count,const std::string& progressPrefix={});
     std::vector<StackResult> run(const Analysis* existing=nullptr);
     static Image makeMaster(const SerReader&,const Options&,bool subtractDark,Progress={},std::atomic<bool>* cancel=nullptr);
     void checkCancel() const;

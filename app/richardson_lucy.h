@@ -1,5 +1,6 @@
 #pragma once
 #include "solar.hpp"
+#include <functional>
 
 // C++ port of rl(), mask_for() and the luminance blend in SunMoonPlanetStack's
 // scripts/saturn_20261106_sharpen.py. The Gaussian uses SciPy's reflect boundary
@@ -27,15 +28,18 @@ inline solar::Image gaussian(const solar::Image& image,double sigma) {
     }
     return result;
 }
-inline solar::Image richardsonLucy(const solar::Image& input,double sigma,int iterations,double blend) {
+inline solar::Image richardsonLucy(const solar::Image& input,double sigma,int iterations,double blend,
+                                  const std::function<void(int,int)>& progress={}) {
     solar::Image observed=input;
     for(auto& v:observed.p)v=std::max(v,1e-8f);
     auto estimate=observed;
+    if(progress)progress(0,iterations);
     for(int step=0;step<iterations;++step){
         auto ratio=gaussian(estimate,sigma);
         for(size_t i=0;i<ratio.p.size();++i)ratio.p[i]=observed.p[i]/std::max(ratio.p[i],1e-8f);
         auto correction=gaussian(ratio,sigma);
         for(size_t i=0;i<estimate.p.size();++i)estimate.p[i]*=correction.p[i];
+        if(progress)progress(step+1,iterations);
     }
     auto mask=gaussian(input,2);
     for(auto& v:mask.p){float t=std::clamp((v-.006f)/.024f,0.f,1.f);v=t*t*(3-2*t);}

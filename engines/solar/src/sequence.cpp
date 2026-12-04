@@ -72,6 +72,7 @@ void analyze(Sequence& original,const Settings& settings,Progress progress,const
     Sequence s=original;Image reference=readImage(s.frames[s.reference].path);s.w=reference.w;s.h=reference.h;s.profile=profile(reference,settings.black,settings.white);
     if((settings.mode==AlignMode::Hybrid||settings.mode==AlignMode::Disk)&&!s.profile.disk.valid)throw std::runtime_error("No full solar disk detected. Select local texture alignment for closeups.");
     double nan=std::numeric_limits<double>::quiet_NaN();std::vector<double> px(s.frames.size(),nan),py(px),rawGain(s.frames.size(),1);Image previous;double previousX=0,previousY=0;
+    if(progress)progress(0,s.frames.size(),L"分析配准与质量");
     for(size_t i=0;i<s.frames.size();++i){checkCancel(cancel);auto& f=s.frames[i];try{
         Image loaded;if(i!=s.reference)loaded=readImage(f.path);const Image& source=i==s.reference?reference:loaded;
         f.metrics=measure(source,f.path);f.readable=true;
@@ -88,7 +89,7 @@ void analyze(Sequence& original,const Settings& settings,Progress progress,const
             }
         }
     }catch(const std::exception& e){f.readable=false;f.enabled=false;f.metrics={};f.metrics.reason=e.what();f.confidence=0;}
-        if(progress)progress(i+1,s.frames.size(),L"分析配准与质量 "+std::to_wstring(i+1)+L" / "+std::to_wstring(s.frames.size()));
+        if(progress)progress(i+1,s.frames.size(),L"分析配准与质量");
     }
     checkCancel(cancel);
     if(settings.mode==AlignMode::Hybrid){auto dx=jitterCorrections(px,s.reference,settings.jitterWindow),dy=jitterCorrections(py,s.reference,settings.jitterWindow);for(size_t i=0;i<s.frames.size();++i){s.frames[i].transform.tx+=dx[i];s.frames[i].transform.ty+=dy[i];}}
@@ -198,8 +199,8 @@ fs::path exportSequence(const Sequence& s,const Settings& settings,const fs::pat
         if(video){if(!writer)writer=std::make_unique<VideoWriter>(temporaryMovie,rgb.w,rgb.h,fps,format==ExportFormat::Gif,cancel);writer->write(rgb);wcscpy_s(name,movie.filename().c_str());}
         else{writeRGB(temp,rgb,tiff16);checkCancel(cancel);fs::rename(temp,target);}
         if(completed)manifest<<",\n";manifest<<"    {\"file\": "<<jsonString(utf8(name))<<", \"source\": "<<jsonString(utf8(f.path.wstring()))<<", \"source_bytes\": "<<fs::file_size(f.path)<<", \"source_mtime\": "<<fs::last_write_time(f.path).time_since_epoch().count()<<", \"gain\": "<<f.gain<<", \"score\": "<<f.metrics.score<<", \"confidence\": "<<f.confidence<<", \"transform\": ["<<f.transform.a<<','<<f.transform.b<<','<<f.transform.tx<<','<<f.transform.c<<','<<f.transform.d<<','<<f.transform.ty<<"]}";
-        ++completed;if(progress)progress(completed,enabled.size(),L"导出 "+std::to_wstring(completed)+L" / "+std::to_wstring(enabled.size()));
-    }if(writer){writer->finish();checkCancel(cancel);fs::rename(temporaryMovie,movie);}}catch(const std::exception& e){failure=e.what();}
+        ++completed;if(progress)progress(completed,enabled.size(),L"处理与导出帧");
+    }if(writer){if(progress)progress(0,0,L"完成动画编码");writer->finish();checkCancel(cancel);fs::rename(temporaryMovie,movie);}}catch(const std::exception& e){failure=e.what();}
     writer.reset();
     manifest<<"\n  ],\n  \"written_frames\": "<<completed<<",\n  \"status\": "<<jsonString(failure.empty()?"complete":failure)<<"\n}\n";manifest.close();
     if(!manifest)throw std::runtime_error("Export manifest write failed");

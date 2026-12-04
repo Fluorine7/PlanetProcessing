@@ -18,6 +18,7 @@ class QSlider;
 class QPushButton;
 class StatisticsPanel;
 class QComboBox;
+class ProgressPanel;
 
 class PreviewWindow final : public QMdiSubWindow {
 public:
@@ -53,6 +54,7 @@ private:
     QTemporaryDir directory;
     std::shared_ptr<QTemporaryDir> jobDirectory;
     std::unique_ptr<ContainerRun> jobRunner;
+    ProgressPanel* jobProgress;
     std::unique_ptr<PreviewPlayback> playback;
     QVector<ProcessStep> jobSteps;
     QString jobCaption,jobSampling;
