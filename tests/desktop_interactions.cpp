@@ -814,6 +814,11 @@ static void checkProgressPanel(){
     require(bar->value()==50&&time->text().contains("预计剩余 —"),"next job reused a stale ETA");
     panel.finish(true);
     require(resultProgress(&panel).contains("生成参考图"),"completion lost the stage history");
+    panel.start();
+    panel.updateProgress({"Stack 1/2: Local alignment and stacking [per-ap=3]",4,10});
+    const auto stage=panel.findChild<QLabel*>("progressStage")->text();
+    require(stage.contains("每点 3 帧")&&stage.contains("全图处理 4 / 10")&&bar->value()==40,
+            "AP quota and full-image stack progress were not distinguished");
 }
 static void checkObservedWorkflow(Workspace& host,const QDir& dir,const QStringList& args){
     auto source=args.value(2);
@@ -858,13 +863,29 @@ static void checkObservedWorkflow(Workspace& host,const QDir& dir,const QStringL
     const auto direct=host.selectedAsset();
     require(direct.endsWith(".fits")&&recipe(QFileInfo(direct).absolutePath())["parameters"].toObject()["last"]==299,
             "quick FITS production inherited the sampled preview range");
+    const QFileInfo directFile(direct);
+    QFile directReport(directFile.dir().filePath(directFile.completeBaseName()+".json"));
+    require(directReport.open(QIODevice::ReadOnly),"missing local stack selection report");
+    const auto local=QJsonDocument::fromJson(directReport.readAll()).object();
+    require(local["evaluated_frames"]==300&&local["frames"]==60&&local["contributing_frames"].toInt()>=60&&
+            script->property("stackSummary").toString().contains("全图处理"),"local 20 percent selection did not reach the AP stage");
     auto jobs=[&](const QString& id){return QDir(host.resultsDir).entryList({"*-"+id+"-*"},QDir::Dirs,QDir::Name);};
     require(jobs("analyze").isEmpty()&&jobs("ranked-export").isEmpty(),"quick direct color unnecessarily exported ranked video");
     auto* global=host.openTool(*scriptTool,{{"preview-range","完整帧范围"},{"percent",25},{"last",79}},source);
+    auto* top=global->findChild<QDoubleSpinBox*>("value_top");
+    auto* percent=global->findChild<QDoubleSpinBox*>("value_percent");
+    require(top&&percent&&percent->isEnabled(),"percentage should be available with global ranking");
+    top->setValue(5);
+    require(!percent->isEnabled()&&global->findChild<QLabel*>("stackSelectionHint")->text().contains("才会使用保留比例"),
+            "fixed frame count did not make its precedence visible");
+    top->setValue(0);
+    require(percent->isEnabled(),"percentage did not return after clearing fixed frame count");
     auto* fullPreview=global->findChild<QPushButton*>("previewButton");fullPreview->click();
     until([&]{return shared->property("loaded").toBool();});fullPreview->click();
     startAndWait(global);
     require(resultProgress(global).join("\n").contains("写入择优帧 SER"),"AS4 script did not report its SER export stage");
+    require(global->property("stackSummary").toString().contains("全局择优后进入叠加 20 帧"),
+            "global 25 percent selection did not visibly restrict the stack to the selected 20 of 80 frames");
     require(jobs("analyze").size()==1,"missing durable report for reused full analysis");
     QString notes;
     for(auto* log:host.findChildren<QPlainTextEdit*>())notes+=log->toPlainText();
@@ -878,8 +899,9 @@ static void checkObservedWorkflow(Workspace& host,const QDir& dir,const QStringL
         {{"last",69},{"percent",15},{"percent-2",30},{"percent-3",60},{"stack-output","浮点 FITS（含可用 UTC）"}},source);
     startAndWait(multi);
     const auto stages=resultProgress(multi);
+    const auto stackStages=stages.join("\n");
     require(stages.contains("帧质量分析")&&stages.contains("生成参考图")&&stages.contains("稳像与对齐点质量分析")&&
-            stages.contains("叠加 1/3 · 对齐点配准与叠加")&&stages.contains("叠加 3/3 · 写入叠加结果"),
+            stackStages.contains("叠加 1/3 · 对齐点配准与叠加 · ")&&stages.contains("叠加 3/3 · 写入叠加结果"),
             "multi-ratio stack did not distinguish analysis, alignment and output stages");
     auto* results=host.findChild<QTableWidget*>("stackResultTable");
     require(results&&results->rowCount()==3&&results->item(0,0)->text()=="15%"&&results->item(1,0)->text()=="30%"&&

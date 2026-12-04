@@ -223,6 +223,7 @@ void writeStackReport(const fs::path& path,const StackResult& r){
      <<",\"canvas_origin\":["<<r.originX<<","<<r.originY<<"],\"speckle_frames\":"<<r.speckleFrames<<",\"speckle_status\":\""<<r.speckleStatus<<"\",\"fourier_frames\":"<<r.fourierFrames<<",\"fourier_status\":\""<<r.fourierStatus<<"\",\"uncovered_pixels_filled_from_reference\":"<<r.uncoveredPixels
      <<",\"uncovered_pixels_total\":"<<r.uncoveredTotal<<",\"cfa_uncovered_channel_samples\":"<<r.cfaUncoveredSamples
      <<",\"sigma_applied\":"<<(r.sigmaApplied?"true":"false")<<",\"sigma_rejected_samples\":"<<r.sigmaRejectedSamples
+     <<",\"evaluated_frames\":"<<r.evaluatedFrames<<",\"alignment_points\":"<<r.alignmentPoints
      <<",\"contributing_frames\":"<<r.contributingFrames<<",\"contributing_utc_count\":"<<r.timedFrames
      <<",\"requested_percent\":"<<r.requestedPercent<<",\"time_basis\":\""<<jsonEscape(r.observation.basis)<<"\""
      <<",\"utc_midpoint\":\""<<utcString(r.observation.ticks)<<"\"";

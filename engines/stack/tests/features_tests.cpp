@@ -27,6 +27,23 @@ int main(){try{
      o.expand=false;o.cropValid=true;Pipeline cropped(source,o);auto c=cropped.stack(a,2);expect(c.image.w==54&&c.originX==5,"Common-area crop finds an entirely valid rectangle");
      o.cropValid=false;o.drizzle=1.5f;a.frames[0].angle=3;a.frames[1].angle=-3;Pipeline drizzle(source,o);auto d=drizzle.stack(a,2);expect(std::abs(mean(d.image)-.4)<1e-4,"Rotated pixel-overlap Drizzle preserves a constant field");}
     {
+        std::vector<Image> frames;
+        for(const float level:{.05f,.30f,.55f,.80f})frames.emplace_back(96,48,1,level);
+        writeSer(dir/"ap-quota.ser",frames);
+        SerReader source(dir/"ap-quota.ser");
+        Analysis analysis;
+        analysis.reference=frames.front();
+        analysis.frames={{0,4},{1,3},{2,2},{3,1}};
+        analysis.aps={{16,16,24},{48,16,24},{80,16,24}};
+        analysis.localScores={0,0,0, 10,0,0, 0,10,0, 0,0,10};
+        Options options;options.threads=2;
+        const auto result=Pipeline(source,options).stack(analysis,1);
+        expect(result.used==1&&result.evaluatedFrames==4&&result.contributingFrames==4,
+               "The selected frame union can cover the entire sequence without exceeding one frame per AP");
+        expect(result.image.at(16,16)<.35f&&result.image.at(48,16)>.45f&&result.image.at(80,16)>.70f,
+               "Different APs must accumulate their own ranked frames rather than blend the whole sequence");
+    }
+    {
         const std::array<Shift,1> centered{{{0,0,1}}};
         const auto mono=drizzleProfile(DrizzleKernel::AutoGaussian,.45,.8,2,false,centered,nullptr);
         const auto bayer=drizzleProfile(DrizzleKernel::AutoGaussian,.45,.8,2,true,centered,nullptr);

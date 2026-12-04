@@ -27,6 +27,7 @@ static const QString mimePin="application/x-planetprocessing-shortcut";
 static QString executable(const QString& name) { return QDir(QCoreApplication::applicationDirPath()).filePath(name+".exe"); }
 namespace {
 QString drizzleSummary(const QString& result);
+QString stackFramesSummary(const QString& result,bool globallyRanked=false);
 }
 
 AssetWindow::AssetWindow(){
@@ -1050,10 +1051,22 @@ QMdiSubWindow* Workspace::openTool(const Tool& tool,const QVariantMap& preset,co
         scriptPanel->loadPreset=setParameters;
         auto* selection=fieldControls.value("selection");
         auto* ranking=pane->findChild<FileParameter*>("file_ranking");
+        auto* top=fieldControls.value("top");
+        auto* percent=fieldControls.value("percent");
+        auto* selectionHint=new QLabel;
+        selectionHint->setObjectName("stackSelectionHint");
+        selectionHint->setWordWrap(true);
+        scriptPanel->section("percent")->addRow(selectionHint);
         auto updateStages=[=]{
             const bool global=selection->value()=="全局排名选帧";
             auto* rankingRow=ranking->parentWidget();rankingRow->setEnabled(global);
-            fieldControls.value("top")->setEnabled(global);
+            const bool fixedCount=global&&top->value().toInt()>0;
+            top->setEnabled(global);
+            percent->setEnabled(!fixedCount);
+            selectionHint->setText(!global?
+                "比例应用于每个 AP 点。全图处理帧数是各点入选帧与全局兜底帧去重后的合计。":
+                fixedCount?"正按指定帧数全局筛选。将指定帧数设为 0 后，才会使用保留比例。":
+                "先按全局质量排名保留指定比例的有效帧。后面的配准与叠加只用已入选的录像片段。");
             const bool useRange=!global||ranking->path().isEmpty();
             for(const auto* key:{"first","last","step"}){
                 fieldControls.value(QString::fromLatin1(key))->setEnabled(useRange);
@@ -1061,6 +1074,7 @@ QMdiSubWindow* Workspace::openTool(const Tool& tool,const QVariantMap& preset,co
             rankingRow->setToolTip("使用已有记录时，选帧范围取自该记录");
         };
         connect(selection,&ParameterControl::valueChanged,pane,updateStages);
+        connect(top,&ParameterControl::valueChanged,pane,updateStages);
         connect(ranking,&FileParameter::pathChanged,pane,updateStages);updateStages();
         connect(scriptPanel->analyze,&QPushButton::clicked,pane,[=,this]{
             auto* analysis=openTool(*findTool("analyze"),scriptAnalysisParameters(values()),input->path());
@@ -1362,13 +1376,14 @@ QMdiSubWindow* Workspace::openTool(const Tool& tool,const QVariantMap& preset,co
         scriptRunner->progress=[=,this](const QString& text){state->setText(text);note(text);};
         scriptRunner->publish=[this,window](const JobTarget& target,const Tool& step,const QString& output,const QByteArray& bytes,bool makeCopy){
             addResult(step,output,bytes,target.window,target.path,makeCopy);
-            window->setProperty("drizzleSummary",drizzleSummary(productPaths(step,output,bytes).value(0)));
+            const auto result=productPaths(step,output,bytes).value(0);
+            window->setProperty("stackSummary",stackFramesSummary(result,window->property("globallyRanked").toBool())+drizzleSummary(result));
         };
         scriptRunner->finished=[=](int,int errors,bool cancelled){
             window->setProperty("completed",!errors&&!cancelled);stop->setEnabled(false);
             run->setEnabled(true);handle->setEnabled(true);scriptPanel->setEnabled(true);
             if(cancelled)state->setText("已停止。");
-            else if(!errors)state->setText("叠加完成。"+window->property("drizzleSummary").toString());
+            else if(!errors)state->setText("叠加完成。"+window->property("stackSummary").toString());
         };
         connect(stop,&QPushButton::clicked,scriptRunner,&ContainerRun::cancel);
     }
@@ -1399,6 +1414,8 @@ QMdiSubWindow* Workspace::openTool(const Tool& tool,const QVariantMap& preset,co
         if(input->path()!=path)input->setPath(path,input->hasHeldPath());
         if(scriptRunner){
             const auto error=parameterProblem(jobTool,params);if(!error.isEmpty()){state->setText(error);return;}
+            window->setProperty("globallyRanked",params.value("selection")=="全局排名选帧");
+            window->setProperty("stackSummary",QVariant());
             window->setProperty("completed",false);run->setEnabled(false);handle->setEnabled(false);
             stop->setEnabled(true);scriptPanel->setEnabled(false);
             scriptRunner->start({{path,targetWindow}},{{&jobTool,params,createCopy}},createCopy,resultsDir);return;
@@ -1486,7 +1503,10 @@ QMdiSubWindow* Workspace::openTool(const Tool& tool,const QVariantMap& preset,co
         if(folderResult&&!destination->copy)folderResult->show();
         QStringList names;for(const auto& path:productPaths(jobTool,output,bytes))if(!path.isEmpty())names<<QFileInfo(path).fileName();
         QString message="完成";if(!names.isEmpty())message+=" · "+names.join("、");
-        if(jobTool.command=="stack")message+=drizzleSummary(productPaths(jobTool,output,bytes).value(0));
+        if(jobTool.command=="stack"){
+            const auto products=productPaths(jobTool,output,bytes);
+            if(products.size()==1)message+=stackFramesSummary(products.front())+drizzleSummary(products.front());
+        }
         if(jobTool.id=="diskgrid"){
             const auto m=QJsonDocument::fromJson(bytes).object()["geometry"].toObject();
             message+=QString("\n圆心 (%1, %2)  ·  赤道半径 %3 px").arg(m["cx"].toDouble(),0,'f',1).arg(m["cy"].toDouble(),0,'f',1).arg(m["equatorial_radius_px"].toDouble(),0,'f',1);
@@ -1566,6 +1586,16 @@ QJsonObject stackReport(const QString& path){
     const QFileInfo file(path);
     QFile report(file.dir().filePath(file.completeBaseName()+".json"));
     return report.open(QIODevice::ReadOnly)&&report.size()<1024*1024?QJsonDocument::fromJson(report.readAll()).object():QJsonObject{};
+}
+QString stackFramesSummary(const QString& result,bool globallyRanked){
+    if(result.isEmpty())return {};
+    const auto report=stackReport(result);
+    const int count=report["frames"].toInt(),input=report["evaluated_frames"].toInt();
+    if(count<=0||input<=0)return {};
+    const auto inputLabel=globallyRanked?"全局择优后进入叠加 %1 帧":"候选帧 %1 帧";
+    const auto pickedLabel=report["alignment_points"].toInt()>0?"每点选 %1 帧":"入选 %1 帧";
+    return "\n"+QString(inputLabel).arg(input)+" · "+QString(pickedLabel).arg(count)+
+        QString(" · 全图处理 %1 帧").arg(report["contributing_frames"].toInt());
 }
 QString drizzleSummary(const QString& result){
     if(result.isEmpty())return {};

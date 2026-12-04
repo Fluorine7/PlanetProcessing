@@ -34,7 +34,8 @@ QString duration(qint64 seconds){
     const auto s=qMax<qint64>(0,seconds);
     return QString("%1:%2:%3").arg(s/3600,2,10,QChar('0')).arg(s/60%60,2,10,QChar('0')).arg(s%60,2,10,QChar('0'));
 }
-QString translatedStage(const QString& name){
+struct StageLabel {QString title, counter;};
+StageLabel translatedStage(QString name){
     static const QHash<QString,QString> labels{
         {"Preparing source","读取素材"},{"Quality analysis","帧质量分析"},
         {"Building reference","生成参考图"},{"First pass reference stack","初次叠加参考图"},
@@ -48,8 +49,18 @@ QString translatedStage(const QString& name){
     };
     static const QRegularExpression prefix("^Stack (\\d+/\\d+): (.+)$");
     const auto match=prefix.match(name);
-    if(match.hasMatch())return "叠加 "+match.captured(1)+" · "+labels.value(match.captured(2),match.captured(2));
-    return labels.value(name,name);
+    const QString pass=match.hasMatch()?"叠加 "+match.captured(1)+" · ":QString();
+    if(match.hasMatch())name=match.captured(2);
+
+    static const QRegularExpression selection(" \\[(per-ap|selected)=(\\d+)\\]$");
+    const auto chosen=selection.match(name);
+    if(chosen.hasMatch()){
+        name.truncate(chosen.capturedStart());
+        const auto quota=chosen.captured(1)=="per-ap"?"每点 %1 帧":"入选 %1 帧";
+        return {pass+labels.value(name,name)+" · "+QString(quota).arg(chosen.captured(2)),"全图处理 "};
+    }
+    const auto counter=(name=="Quality analysis"||name=="Stabilization and local quality")?"候选帧 ":QString();
+    return {pass+labels.value(name,name),counter};
 }
 }
 
@@ -123,7 +134,8 @@ void ProgressPanel::beginStage(const JobProgress& event){
     stageElapsed.start();
     row=new QTreeWidgetItem(details);
     if(details->topLevelItemCount()>128)delete details->takeTopLevelItem(0);
-    row->setText(0,step.isEmpty()?translatedStage(event.stage):step+" · "+translatedStage(event.stage));
+    const auto label=translatedStage(event.stage).title;
+    row->setText(0,step.isEmpty()?label:step+" · "+label);
     row->setToolTip(0,row->text(0));
     details->scrollToItem(row);
     refresh();
@@ -151,9 +163,9 @@ void ProgressPanel::refresh(){
     const int percent=current.total?int(100.*current.done/current.total):0;
     bar->setRange(0,current.total?100:0);
     if(current.total)bar->setValue(percent);
-    auto title=translatedStage(current.stage);
-    if(current.total)title+=QString("  ·  %1 / %2").arg(current.done).arg(current.total);
-    stageLabel->setText(title);
+    const auto label=translatedStage(current.stage);
+    const auto units=current.total?label.counter+QString("%1 / %2").arg(current.done).arg(current.total):QString();
+    stageLabel->setText(units.isEmpty()?label.title:label.title+"  ·  "+units);
     const auto ms=stageElapsed.elapsed();
     qint64 remaining=-1;
     if(current.total&&current.done==current.total)remaining=0;
@@ -166,6 +178,7 @@ void ProgressPanel::refresh(){
         .arg(now.toString("HH:mm:ss"),duration(elapsed.elapsed()/1000),estimate,expected));
     if(row){
         row->setText(1,current.total?QString::number(percent)+"%":QString("进行中"));
+        row->setToolTip(1,units);
         row->setText(2,duration(ms/1000));
     }
 }

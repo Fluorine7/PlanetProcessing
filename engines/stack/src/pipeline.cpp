@@ -582,6 +582,8 @@ StackResult Pipeline::stack(const Analysis& a,int count,const std::string& progr
     auto start=Clock::now();checkCancel();int n=int(a.frames.size()),m=int(a.aps.size());
     StackResult result;
     if(a.reference.empty()||n==0)throw std::runtime_error("Analysis required");
+    result.evaluatedFrames=n;
+    result.alignmentPoints=m;
     count=std::clamp(count,1,n);std::vector<uint8_t> selected(size_t(n)*m,0),global(n,0);int good=0;
     for(int i=0;i<n&&good<count;++i)if(a.frames[i].valid){global[i]=1;++good;}
     if(!good)throw std::runtime_error("No valid stabilized frames");count=good;
@@ -682,7 +684,8 @@ StackResult Pipeline::stack(const Analysis& a,int count,const std::string& progr
         1./std::max(1.,2*pi*profile->parameter*profile->parameter):1.;
     auto accumulatePass=[&](bool clipping){
         const int jobs=int(work.size());
-        const char* phase=clipping?"Sigma clipping and stacking":"Local alignment and stacking";
+        const std::string action=clipping?"Sigma clipping and stacking":"Local alignment and stacking";
+        const auto phase=action+(m?" [per-ap=":" [selected=")+std::to_string(count)+"]";
         if(report)report(phase,0,jobs);
         for(int job=0;job<jobs;++job){checkCancel();const int i=work[job];
             if(!clipping){

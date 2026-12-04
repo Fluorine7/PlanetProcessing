@@ -212,6 +212,7 @@ struct Analysis {
 };
 struct StackResult {
     Image image; int used=0; double seconds=0; fs::path file;
+    int evaluatedFrames=0,alignmentPoints=0;
     float requestedPercent=0;
     std::optional<DrizzleProfile> drizzleProfile;
     bool drizzleBayer=false;
