@@ -154,6 +154,7 @@ struct Options {
     int sigmaPasses=1;float preGain=1;
     float rotationRate=0,fps=0,maxRotation=3;
     float apMinBrightness=.04f,apMinContrast=.002f,drizzle=1,pixfrac=.8f;
+    float apMinCenterBrightness=0;
     DrizzleKernel drizzleKernel=DrizzleKernel::Legacy;
     float drizzleSigma=.45f;
     bool drizzleQualityWeights=false,drizzleFluxNormalize=false;

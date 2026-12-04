@@ -9,6 +9,7 @@
 #include <iomanip>
 #include <fstream>
 #include <map>
+#include <span>
 namespace sms {
 using Clock=std::chrono::steady_clock;
 static double elapsed(Clock::time_point t){return std::chrono::duration<double>(Clock::now()-t).count();}
@@ -33,6 +34,8 @@ static uint64_t trackingTagFor(const SerInfo& info,const Options& opt,const Imag
 Pipeline::Pipeline(const SerReader& s,Options o,Progress p,std::atomic<bool>* c):ser(s),opt(std::move(o)),cancel(c),progress(std::move(p)){
     const bool studioDrizzle=opt.drizzleKernel!=DrizzleKernel::Legacy;
     if(!std::isfinite(opt.chromaPrefilter)||opt.chromaPrefilter<0||opt.chromaPrefilter>3)throw std::runtime_error("Chroma prefilter sigma must be between 0 and 3 input pixels");
+    if(!std::isfinite(opt.apMinCenterBrightness)||opt.apMinCenterBrightness<0||opt.apMinCenterBrightness>1)
+        throw std::runtime_error("AP center brightness must be between 0 and 1");
     for(float v:{opt.apMinBrightness,opt.apMinContrast,opt.drizzle,opt.pixfrac,opt.normalizeTo,opt.sharpenAmount,opt.speckleStrength,opt.speckleCutoff,opt.speckleMaxGain,opt.fourierPower,opt.fourierStrength,opt.rotationRate,opt.fps,opt.maxRotation,opt.referencePercent,opt.referenceCenterPercent,opt.keepBestPercent,opt.blurHorizontal,opt.blurVertical,opt.sharpRawBlend,opt.planetThreshold})if(!std::isfinite(v))throw std::runtime_error("Options must be finite numbers");
     if(opt.threads>0)omp_set_num_threads(opt.threads);
     else {int color=opt.colorOverride<0?s.info.color:opt.colorOverride;uint64_t working=uint64_t(s.info.w)*s.info.h*(color==0?1:3)*4*8;omp_set_num_threads(std::max(1,std::min({16,omp_get_num_procs(),int((1024ull*1024*1024)/std::max<uint64_t>(1,working))})));}
@@ -433,7 +436,6 @@ Analysis Pipeline::analyze(){
 }
 void Pipeline::alignFrames(Analysis& a) const {
     int n=int(a.frames.size()),completed=0;std::atomic<bool> failed=false;std::string failure;
-    if(progress)progress("Stabilization and local quality",0,n);
     a.trackingCache.clear();a.trackingCacheTag=0;a.trackingCacheBytes=0;
     // Only SER has one stable file whose timestamp can guard reuse. Cache the
     // highest global-quality frames first, within a strict 256 MiB image cap.
@@ -448,13 +450,21 @@ void Pipeline::alignFrames(Analysis& a) const {
     double minimumQuality=firstEligible==a.frames.end()?1e-14:std::max(1e-14,firstEligible->quality*1e-5);
     // Registration has no dependency between frames. Keep all results and the
     // tracking cache indexed by quality rank, but read the source in disk order.
-    std::vector<int> sourceOrder(n);std::iota(sourceOrder.begin(),sourceOrder.end(),0);
+    std::vector<int> sourceOrder;
+    sourceOrder.reserve(n);
+    for(int i=0;i<n;++i){
+        auto& frame=a.frames[i];
+        frame.valid=false;
+        if(!frame.rejected&&frame.quality>minimumQuality)sourceOrder.push_back(i);
+    }
     std::sort(sourceOrder.begin(),sourceOrder.end(),[&](int x,int y){return a.frames[x].index<a.frames[y].index;});
+    const int jobs=int(sourceOrder.size());
+    if(progress)progress("Stabilization and local quality",0,jobs);
     #pragma omp parallel for schedule(dynamic)
-    for(int j=0;j<n;++j){if(failed.load(std::memory_order_relaxed))continue;const int i=sourceOrder[j];try{Image g=gray(load(a.frames[i].index));auto rigid=globalMatcher.match(g,rotationFor(a.frames[i].index,a.referenceIndex));Shift s=rigid.shift;a.frames[i].angle=rigid.angle;
+    for(int j=0;j<jobs;++j){if(failed.load(std::memory_order_relaxed))continue;const int i=sourceOrder[j];try{Image g=gray(load(a.frames[i].index));auto rigid=globalMatcher.match(g,rotationFor(a.frames[i].index,a.referenceIndex));Shift s=rigid.shift;a.frames[i].angle=rigid.angle;
         if(opt.planetCentroid&&opt.target==Options::Target::Planet&&rigid.angle==0){Shift cog=centroidShift(refGray,g,opt.planetThreshold);if(std::hypot(s.x-cog.x,s.y-cog.y)>10)s=cog;}
-        a.frames[i].shift=s;a.frames[i].valid=!a.frames[i].rejected&&a.frames[i].quality>minimumQuality&&std::isfinite(s.x)&&std::isfinite(s.y)&&std::abs(s.x)<refGray.w*.4f&&std::abs(s.y)<refGray.h*.4f;
-        if(!a.localScores.empty()){
+        a.frames[i].shift=s;a.frames[i].valid=std::isfinite(s.x)&&std::isfinite(s.y)&&std::abs(s.x)<refGray.w*.4f&&std::abs(s.y)<refGray.h*.4f;
+        if(a.frames[i].valid&&!a.localScores.empty()){
             Image stabilized=warpRigid(g,s,rigid.angle,opt.resampling);
             g=blur(stabilized,.2f*(a.effectiveNoise-1));
             double scale=a.transparencyFloor>0?transparencyScale(a.frames[i],a.transparencyFloor):1;
@@ -462,7 +472,7 @@ void Pipeline::alignFrames(Analysis& a) const {
             if(size_t(i)<a.trackingCache.size())a.trackingCache[i]={a.frames[i].index,s,rigid.angle,std::move(stabilized)};
         }
         #pragma omp critical(sms_progress)
-        {++completed;if(progress&&reportFrame(completed,n))progress("Stabilization and local quality",completed,n);}
+        {++completed;if(progress&&reportFrame(completed,jobs))progress("Stabilization and local quality",completed,jobs);}
     }catch(const std::exception& e){failed=true;
         #pragma omp critical(sms_error)
         {failure=e.what();}
@@ -473,6 +483,45 @@ void Pipeline::alignFrames(Analysis& a) const {
 struct Influence {int id;float weight;};
 struct Neighbours {std::vector<Influence> points;float total=0;};
 struct FlowNode {float x=0,y=0,weight=0;};
+struct GridSample {
+    float coordinate=0, fraction=0;
+    int cell=-1;
+};
+struct PixelSpan {int begin=0,end=0;};
+
+static std::vector<GridSample> gridAxis(int origin,int outputSize,int inputSize,int gridSize,float scale){
+    std::vector<GridSample> samples(outputSize);
+    for(int i=0;i<outputSize;++i){
+        auto& sample=samples[i];
+        const float x=origin+(i+.5f)/scale-.5f;
+        sample.coordinate=x;
+        if(x>=0&&x<=inputSize-1){
+            const float grid=x/16;
+            sample.cell=std::min(gridSize-2,int(grid));
+            sample.fraction=grid-sample.cell;
+        }
+    }
+    return samples;
+}
+
+// A local-only frame has zero weight wherever all four corners of a cell
+// have zero weight. Build output spans once per grid row, after smoothing.
+static void activeFlowSpans(const std::vector<FlowNode>& nodes,int width,int height,
+                            const std::vector<PixelSpan>& columns,std::vector<std::vector<PixelSpan>>& rows){
+    for(int y=0;y<height-1;++y){
+        auto& spans=rows[y];
+        spans.clear();
+        for(int x=0;x<width-1;++x){
+            const auto& column=columns[x];
+            if(column.begin==column.end)continue;
+            const auto top=size_t(y)*width+x,bottom=top+width;
+            if(nodes[top].weight<=0&&nodes[top+1].weight<=0&&
+               nodes[bottom].weight<=0&&nodes[bottom+1].weight<=0)continue;
+            if(!spans.empty()&&spans.back().end==column.begin)spans.back().end=column.end;
+            else spans.push_back(column);
+        }
+    }
+}
 static void smoothFlow(std::vector<FlowNode>& flow,int width,int height){
     std::vector<FlowNode> filtered(flow.size());
     for(bool horizontal:{true,false}){
@@ -630,6 +679,18 @@ StackResult Pipeline::stack(const Analysis& a,int count,const std::string& progr
         observations.resize(mosaic?accumulated.size():weights.size());
     }
     Image common;if(opt.cropValid)common=Image(ow,oh,1,1);int gw=(w+15)/16+1,gh=(h+15)/16+1;auto grid=neighbourGrid(a,gw,gh);
+    const auto xAxis=gridAxis(canvasX,ow,w,gw,opt.drizzle);
+    const auto yAxis=gridAxis(canvasY,oh,h,gh,opt.drizzle);
+    std::vector<PixelSpan> columns(gw-1);
+    for(int x=0;x<ow;++x){
+        if(xAxis[x].cell<0)continue;
+        auto& column=columns[xAxis[x].cell];
+        if(column.begin==column.end)column.begin=x;
+        column.end=x+1;
+    }
+    std::vector<std::vector<PixelSpan>> activeRows(gh-1);
+    const PixelSpan fullRow{0,ow};
+    std::vector<FlowNode> nodes(grid.size());
     Image referenceGray=gray(a.reference);
     std::vector<LocalRegistration> matchers;matchers.reserve(m);
     for(auto ap:a.aps)matchers.emplace_back(referenceGray,ap.x,ap.y,ap.size,opt.searchRadius,opt.coupledSubpixel,opt.exhaustiveSearch);
@@ -682,6 +743,10 @@ StackResult Pipeline::stack(const Analysis& a,int count,const std::string& progr
     const double kernelSupport=profile&&profile->gaussian?2.5*profile->parameter:0.;
     const double coverageScale=profile&&profile->gaussian?
         1./std::max(1.,2*pi*profile->parameter*profile->parameter):1.;
+    const bool area=opt.drizzle>1&&!opt.cubicSupersampling;
+    const double drop=profile?profile->parameter:opt.pixfrac;
+    const double areaWeight=profile&&profile->gaussian?1.:opt.drizzle*opt.drizzle;
+    const int margin=m?opt.searchRadius:0;
     auto accumulatePass=[&](bool clipping){
         const int jobs=int(work.size());
         const std::string action=clipping?"Sigma clipping and stacking":"Local alignment and stacking";
@@ -732,27 +797,33 @@ StackResult Pipeline::stack(const Analysis& a,int count,const std::string& progr
             float cs=float(std::cos(a.frames[i].angle*pi/180)),sn=float(std::sin(a.frames[i].angle*pi/180)),cx=(w-1)*.5f,cy=(h-1)*.5f;
             // Build a smooth displacement field. AP selection weights are interpolated
             // with displacement numerators, so changing contributors cannot create seams.
-            std::vector<FlowNode> nodes(grid.size());
             #pragma omp parallel for
             for(int k=0;k<int(grid.size());++k){const auto& ns=grid[k];FlowNode node;
                 if(ns.total>1e-8f){for(auto p:ns.points)if(selected[size_t(i)*m+p.id]){float wt=p.weight/ns.total;node.x+=wt*shifts[p.id].x;node.y+=wt*shifts[p.id].y;node.weight+=wt;}if(global[i])node.weight+=.025f;}
                 else if(global[i])node.weight=1;nodes[k]=node;
             }
             if(opt.ultraSmooth&&m)smoothFlow(nodes,gw,gh);
+            const bool useGlobal=global[i];
+            if(!useGlobal)activeFlowSpans(nodes,gw,gh,columns,activeRows);
+            const double support=profile&&profile->gaussian?kernelSupport:
+                area?.5*drop+(std::abs(cs)+std::abs(sn))*.5/opt.drizzle:0.;
             uint64_t rejectedSamples=0;
             #pragma omp parallel for schedule(static) reduction(+:rejectedSamples)
-            for(int yy=0;yy<oh;++yy)for(int xx=0;xx<ow;++xx){float x=canvasX+(xx+.5f)/opt.drizzle-.5f,y=canvasY+(yy+.5f)/opt.drizzle-.5f;FlowNode field;
-                if(x>=0&&y>=0&&x<=w-1&&y<=h-1){float gx=x/16,gy=y/16;int ix=std::min(gw-2,int(gx)),iy=std::min(gh-2,int(gy));float fx=gx-ix,fy=gy-iy;
+            for(int yy=0;yy<oh;++yy){
+                const auto [y,fy,iy]=yAxis[yy];
+                std::span<const PixelSpan> spans;
+                if(useGlobal)spans={&fullRow,1};
+                else if(iy>=0)spans=activeRows[iy];
+                for(const auto& span:spans)for(int xx=span.begin;xx<span.end;++xx){
+                const auto [x,fx,ix]=xAxis[xx];
+                FlowNode field;
+                if(ix>=0&&iy>=0){
                     for(int dy=0;dy<2;++dy)for(int dx=0;dx<2;++dx){auto node=nodes[size_t(iy+dy)*gw+ix+dx];float wt=(dx?fx:1-fx)*(dy?fy:1-fy);field.x+=wt*node.x;field.y+=wt*node.y;field.weight+=wt*node.weight;}}
-                else if(global[i])field.weight=1;
+                else if(useGlobal)field.weight=1;
+                if(!useGlobal&&field.weight<1e-8f)continue;
                 float rx=x,ry=y;if(field.weight>1e-8f){rx+=field.x/field.weight;ry+=field.y/field.weight;}
                 float sx=cx+cs*(rx-cx)-sn*(ry-cy)+g.x,sy=cy+sn*(rx-cx)+cs*(ry-cy)+g.y;
-                int margin=m?opt.searchRadius:0;
-                if(opt.cropValid&&global[i]&&(sx<margin||sy<margin||sx>im.w-1-margin||sy>im.h-1-margin))common.at(xx,yy)=0;
-                bool area=opt.drizzle>1&&!opt.cubicSupersampling;
-                const double drop=profile?profile->parameter:opt.pixfrac;
-                const double support=profile&&profile->gaussian?kernelSupport:
-                    area?.5*drop+(std::abs(cs)+std::abs(sn))*.5/opt.drizzle:0.;
+                if(opt.cropValid&&useGlobal&&(sx<margin||sy<margin||sx>im.w-1-margin||sy>im.h-1-margin))common.at(xx,yy)=0;
                 if(field.weight<1e-8f||sx< -support||sy< -support||sx>im.w-1+support||sy>im.h-1+support)continue;
                 float vals[3]{};
                 double coverage=1;
@@ -774,7 +845,7 @@ StackResult Pipeline::stack(const Analysis& a,int count,const std::string& progr
                     else if(std::abs(sn)>1e-8f)rotatedDrops(im,sx,sy,opt.drizzle,opt.pixfrac,cs,sn,add);
                     else axisDrops(im,sx,sy,opt.drizzle,opt.pixfrac,add);
                     if(mosaic){
-                        const double scale=double(field.weight)*frameWeight*(profile&&profile->gaussian?1.:opt.drizzle*opt.drizzle);
+                        const double scale=double(field.weight)*frameWeight*areaWeight;
                         if(!clipping)weights[pixel]+=scale*coverage;
                         for(int channel=0;channel<3;++channel){
                             auto sample=pixel*3+channel;
@@ -801,7 +872,7 @@ StackResult Pipeline::stack(const Analysis& a,int count,const std::string& progr
                 }else if(opt.drizzle>1&&opt.cubicSupersampling)im.samplePixel(sx,sy,vals,Resampling::Cubic);
                 else if(c==1)vals[0]=im.sample(sx,sy,0,opt.resampling);
                 else im.samplePixel(sx,sy,vals,opt.resampling);
-                const double wt=double(field.weight)*frameWeight*(area?coverage*(profile&&profile->gaussian?1.:opt.drizzle*opt.drizzle):1.);
+                const double wt=double(field.weight)*frameWeight*(area?coverage*areaWeight:1.);
                 if(clipping){
                     bool rejected=false;
                     for(int ch=0;ch<c;++ch){
@@ -815,6 +886,7 @@ StackResult Pipeline::stack(const Analysis& a,int count,const std::string& progr
                     for(int ch=0;ch<c;++ch)squares[pixel*c+ch]+=wt*vals[ch]*vals[ch];
                 }
                 weights[pixel]+=wt;for(int ch=0;ch<c;++ch)accumulated[pixel*c+ch]+=wt*vals[ch];
+                }
             }
             result.sigmaRejectedSamples+=rejectedSamples;
             if(cacheFrame){

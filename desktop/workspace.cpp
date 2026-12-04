@@ -1010,6 +1010,12 @@ QMdiSubWindow* Workspace::openTool(const Tool& tool,const QVariantMap& preset,co
     if (auto* control = fieldControls.value("edge-aps")) {
         control->setToolTip("为靠近画面边缘且有足够纹理的区域补点。也可手工放置跨边方框。");
     }
+    if (auto* control = fieldControls.value("ap-brightness"))
+        control->setToolTip("参考图中 AP 方框的平均线性亮度下限。0–1 对应从黑到满刻度。");
+    if (auto* control = fieldControls.value("ap-contrast"))
+        control->setToolTip("参考图中 AP 方框内亮度的标准差下限。调高可减少缺少纹理的对齐点。");
+    if (auto* control = fieldControls.value("ap-center-brightness"))
+        control->setToolTip("参考图中 AP 中心 3×3 邻域的平均线性亮度下限。调低可保留暗环或卫星，设为 0 可关闭。手工对齐点始终按列表使用。");
     if (auto* control = fieldControls.value("expand")) {
         control->setToolTip("保留稳像后各帧在原画幅外的有效像素。多通道分开叠加再合成时，使用原尺寸可统一画幅。");
     }

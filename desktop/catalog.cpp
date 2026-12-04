@@ -34,6 +34,10 @@ const QVector<Tool>& catalog() {
         const Field quality=choice("quality","质量估计",{"gradient","laplacian"},{"梯度","拉普拉斯"});
         const Field percent=n("percent","叠加比例（%）",30,.1,100,1);
         const Field ap=n("ap-size","对齐点尺寸（px）",48,16,256);
+        const QVector<Field> apThresholds{
+            n("ap-brightness","自动 AP 框最低亮度",.04,0,1,3),
+            n("ap-contrast","自动 AP 框最低纹理",.002,0,.5,4),
+            n("ap-center-brightness","自动 AP 中心最低亮度",.04,0,1,3)};
         auto edgePoints = choice("edge-aps", "边缘对齐点", {"关闭", "启用"});
         edgePoints.initial = QString("启用");
         edgePoints.switchFlag = true;
@@ -153,12 +157,12 @@ const QVector<Tool>& catalog() {
         sequence("speckle","Knox–Thompson 散斑重建（实验）",stacking,"KT","stack",{target,percent,ap,
             n("speckle-strength","重建混合比例",.45,0,1,2),n("speckle-cutoff","频率截止比例",.7,.01,1,2),
             n("speckle-gain","最大增益",2,1,8,2),first,last,stride});
-        sequence("as3","导出叠加会话",stacking,"⇥","save-as3",{target,percent,ap,edgePoints,expandCanvas});
+        sequence("as3","导出叠加会话",stacking,"⇥","save-as3",QVector<Field>{target,percent,ap}+apThresholds+QVector<Field>{edgePoints,expandCanvas});
         auto session=file("as3","叠加会话文件",true);session.fileFilter="叠加会话 (*.as3)";
         sequence("as3-stack","按叠加会话运行",stacking,"Σ","stack",{session});
         auto points=file("aps","手工对齐点（可选）");points.fileFilter="对齐点列表 (*.csv)";
         for(auto& item:items)if(item.engine==Engine::Stack&&item.command=="stack"){
-            if(item.id!="as3-stack")item.fields<<edgePoints<<expandCanvas<<points;
+            if(item.id!="as3-stack")item.fields<<apThresholds<<edgePoints<<expandCanvas<<points;
             if(item.id=="stack"||item.id=="drizzle")item.fields<<quality<<n("noise","抗噪级别（0 自动）",4,0,8);
             item.fields<<choice("stack-output","结果格式",{"16 位 TIFF","浮点 FITS（含可用 UTC）"});
         }
@@ -230,8 +234,8 @@ const QVector<Tool>& catalog() {
             regFilter<<n(QString("k%1%2").arg(y).arg(x),QString("第 %1 行 · 第 %2 列").arg(y+1).arg(x+1),value,-999,999);
         }
         original("registax-filter","自定义小波滤波核","RSF",Input::Image,regFilter);
-        const QVector<Field> asInput{recipe("session","已有 AP 会话（留空自动建立）","叠加会话 (*.as3)"),
-            choice("ap-target","新会话对齐目标",{"行星盘面","月面或日面"}),ap,points};
+        const QVector<Field> asInput=QVector<Field>{recipe("session","已有 AP 会话（留空自动建立）","叠加会话 (*.as3)"),
+            choice("ap-target","新会话对齐目标",{"行星盘面","月面或日面"}),ap}+apThresholds+QVector<Field>{points};
         original("as4-drizzle","Drizzle 与立方重采样","Drz",Input::Sequence,asInput+QVector<Field>{
             choice("mode","输出模式",{"Drizzle 1.5x","Drizzle 3.0x","Resample 2.0x","None"},
                    {"Drizzle 1.5×","Drizzle 3×","重采样 2×","原尺寸"})});
@@ -483,7 +487,7 @@ const QVector<Tool>& scriptTools(){
         auto ranking=findTool("ranked-export")->fields.front();ranking.required=false;ranking.label="已有质量记录（全局择优，可选）";fields<<ranking;
         fields<<findTool("ranked-export")->fields.back();
         for(const auto& field:findTool("stack")->fields)
-            if(QStringList{"percent","ap-size","edge-aps","expand","aps","stack-output"}.contains(field.key))fields<<field;
+            if(QStringList{"percent","ap-size","ap-brightness","ap-contrast","ap-center-brightness","edge-aps","expand","aps","stack-output"}.contains(field.key))fields<<field;
         const auto* drizzle=findTool("drizzle");
         for(const auto& field:drizzle->fields){
             if(field.key=="drizzle"){

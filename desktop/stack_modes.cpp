@@ -11,6 +11,8 @@ QStringList stackModeArguments(const Tool& tool,const QString& input,const QStri
     else{
         args<<"--target"<<(s("ap-target")=="月面或日面"?"surface":"planet")<<"--percent"<<"20";
         if(p.contains("ap-size"))args<<"--ap-size"<<s("ap-size");
+        for(const auto* key:{"ap-brightness","ap-contrast","ap-center-brightness"})
+            if(p.contains(key))args<<("--"+QString(key))<<s(key);
     }
     if(!s("aps").isEmpty())args<<"--aps"<<s("aps");
     args<<"--output"<<output<<"--tiff"<<"--no-png";

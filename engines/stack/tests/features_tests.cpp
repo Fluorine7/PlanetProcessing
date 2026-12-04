@@ -138,6 +138,25 @@ int main(){try{
         expect(std::abs(matched.x - 3) < .3f && std::abs(matched.y + 2) < .3f,
             "Partly clipped AP tracks real pixels at the border");
     }
+    {
+        Image reference(96, 80, 1, .005f);
+        for (int y = 0; y < reference.h; ++y)
+            for (int x = 40; x < reference.w; ++x)
+                reference.at(x, y) = .3f + .1f * ((x + y) % 5);
+        Options options;
+        options.apSize = 32;
+        options.multiScale = false;
+        const auto boxOnly = makeAPs(reference, options);
+        expect(std::any_of(boxOnly.begin(), boxOnly.end(), [](AP point) { return point.x < 40; }),
+            "Bright pixels at the edge of a box can admit a point centered in dark sky");
+        options.apMinCenterBrightness = .04f;
+        const auto foreground = makeAPs(reference, options);
+        expect(!foreground.empty() && foreground.size() < boxOnly.size() &&
+            std::none_of(foreground.begin(), foreground.end(), [](AP point) { return point.x < 40; }),
+            "Automatic AP center threshold keeps foreground points and rejects dark sky centers");
+        options.manualAPs = {{20, 30, 32}};
+        expect(makeAPs(reference, options).front().x == 20, "Center threshold preserves manually placed APs");
+    }
     {Image flat(64,64),dark(64,64,1,.03f),mosaic(64,64);for(int y=0;y<64;++y)for(int x=0;x<64;++x){flat.at(x,y)=.5f+.4f*x/64;float signal=(y%2==0&&x%2==0)?.6f:(y%2&&x%2)?.2f:.4f;mosaic.at(x,y)=signal*flat.at(x,y)+.03f;}
      writeTiff(dir/"raw-flat.tif",flat);writeTiff(dir/"raw-dark.tif",dark);writeSer(dir/"cfa.ser",{mosaic},8);SerReader source(dir/"cfa.ser");Options o;o.dark=dir/"raw-dark.tif";o.flat=dir/"raw-flat.tif";Pipeline calibration(source,o);auto c=calibration.load(0);float avg=float(mean(flat));expect(std::abs(c.at(30,30,0)-.6f*avg)<.0001&&std::abs(c.at(30,30,2)-.2f*avg)<.0001,"Single-plane CFA calibration runs before demosaic");}
     {std::mt19937 generator(9);std::normal_distribution<float> noise(0,.025f);std::vector<Image> frames;for(int i=0;i<16;++i){auto frame=truth;for(auto& v:frame.p)v+=noise(generator);frames.push_back(std::move(frame));}writeSer(dir/"noisy.ser",frames);SerReader source(dir/"noisy.ser");Options o;o.local=false;o.referenceFrames=1;o.threads=2;o.percentages={50};Pipeline original(source,o);auto first=original.analyze();o.doubleReference=true;Pipeline twice(source,o);auto second=twice.analyze();expect(second.referencePasses==2&&second.bootstrapFrames==8,"Double-reference performs a first-pass stack");expect(error(truth,second.reference)<error(truth,first.reference)*.7,"Stack-derived reference lowers reference noise");

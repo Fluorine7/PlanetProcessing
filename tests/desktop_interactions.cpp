@@ -1058,6 +1058,7 @@ static void checkDrizzleWorkflow(Workspace& host,const QDir& scratch,const QStri
     source=QFileInfo(source).absoluteFilePath();
     host.show();host.openAsset(source);
     const QVariantMap common{{"drizzle-kernel","gaussian"},{"drizzle-sigma",.55},{"percent",30},
+        {"ap-brightness",.031},{"ap-contrast",.0018},{"ap-center-brightness",.027},
         {"last",observed?95:7},{"stack-output","浮点 FITS（含可用 UTC）"}};
     auto standalone=common;standalone["drizzle"]="2.5";
     auto script=common;script["scale"]="2.5";script["selection"]="对齐点局部择优";
@@ -1076,6 +1077,13 @@ static void checkDrizzleWorkflow(Workspace& host,const QDir& scratch,const QStri
         QFile metadata(result.dir().filePath(result.completeBaseName()+".json"));
         require(metadata.open(QIODevice::ReadOnly),"missing AstroDrizzle result report");
         const auto report=QJsonDocument::fromJson(metadata.readAll()).object();
+        QFile analysis(result.dir().filePath("analysis.json"));
+        require(analysis.open(QIODevice::ReadOnly),"missing AP analysis report");
+        const auto thresholds=QJsonDocument::fromJson(analysis.readAll()).object()["processing"].toObject();
+        require(std::abs(thresholds["ap_min_brightness"].toDouble()-.031)<1e-6&&
+                std::abs(thresholds["ap_min_contrast"].toDouble()-.0018)<1e-6&&
+                std::abs(thresholds["ap_min_center_brightness"].toDouble()-.027)<1e-6,
+                "requested automatic AP thresholds did not reach the stack engine");
         const auto drizzle=report["drizzle"].toObject();
         require(drizzle["method"]=="astrodrizzle-studio"&&drizzle["kernel"]=="gaussian"&&std::abs(drizzle["parameter"].toDouble()-.55)<1e-5,
                 "requested kernel or sigma did not reach the stack engine");

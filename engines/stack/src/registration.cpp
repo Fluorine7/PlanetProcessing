@@ -209,6 +209,16 @@ std::vector<AP> makeAPs(const Image& im,const Options& opt){
         const auto xs = apCenters(g.w, radius, spacing, opt.apCloseToEdge);
         const auto ys = apCenters(g.h, radius, spacing, opt.apCloseToEdge);
         for (int y : ys) for (int x : xs) {
+            if (opt.apMinCenterBrightness > 0) {
+                double centerSum = 0;
+                int centerSamples = 0;
+                for (int yy = std::max(0, y - 1); yy <= std::min(g.h - 1, y + 1); ++yy)
+                    for (int xx = std::max(0, x - 1); xx <= std::min(g.w - 1, x + 1); ++xx) {
+                        centerSum += g.at(xx, yy);
+                        ++centerSamples;
+                    }
+                if (centerSum / centerSamples < opt.apMinCenterBrightness) continue;
+            }
             double sum = 0, squares = 0;
             int samples = 0;
             for (int yy = std::max(0, y - radius); yy < std::min(g.h, y + radius); yy += 3) {

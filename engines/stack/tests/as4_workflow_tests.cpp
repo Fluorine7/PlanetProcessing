@@ -137,6 +137,15 @@ int wmain(int argc,wchar_t** argv){
         expect(analysis.referenceIndex>=3&&analysis.referenceIndex<=8&&analysis.referenceFramesUsed==3,
             "The midpoint reference rule did not restrict the actual reference frames");
         expect(analysis.anchor.w>=16&&analysis.effectiveNoise>=1,"Automatic anchor or noise level missing");
+        Options retention=options;
+        retention.keepBestPercent=25;
+        int stabilized=0,stabilizationTotal=0;
+        const auto retained=Pipeline(text,retention,[&](const std::string& phase,int done,int total){
+            if(phase=="Stabilization and local quality"){stabilized=done;stabilizationTotal=total;}
+        }).analyze();
+        expect(stabilized==3&&stabilizationTotal==3&&retained.frames.size()==12&&
+            std::count_if(retained.frames.begin(),retained.frames.end(),[](const FrameScore& frame){return frame.valid;})==3,
+            "Only retained frames should go through stabilization and local quality");
         Options clips;clips.clips=RecordingClips{1,11,5,3};
         auto clip=recordingClip(text.info,clips,2);
         expect(recordingClipCount(text.info,clips)==3&&clip.first==7&&clip.last==11&&!clip.clips,
@@ -190,7 +199,7 @@ int wmain(int argc,wchar_t** argv){
 
         Options settings=cfa;settings.percentages={25};settings.counts={2};settings.outputPrefix=L"叠加_";
         settings.excluded={1};settings.step=2;settings.referenceIndex=0;settings.tiffCompression=TiffCompression::Lzw;
-        settings.manualAPMode=true;settings.manualAPs={{24,20,16}};
+        settings.manualAPMode=true;settings.manualAPs={{24,20,16}};settings.apMinCenterBrightness=.032f;
         settings.transparencyRecovery=true;settings.sigmaClip=2.5f;
         settings.ultraSmooth=true;settings.trackingBuffer=false;settings.backgroundValue=12;
         settings.clips=RecordingClips{0,2,2,1};
@@ -202,7 +211,8 @@ int wmain(int argc,wchar_t** argv){
         expect(read.options.rawCfaDrizzle&&read.options.roi.x==1&&read.options.roi.y==3&&
             read.options.outputPrefix==settings.outputPrefix&&read.options.step==2&&read.options.excluded==settings.excluded&&
             read.options.counts==settings.counts&&read.options.percentages==settings.percentages&&
-            read.options.manualAPs.size()==1&&read.options.tiffCompression==settings.tiffCompression&&
+            read.options.manualAPs.size()==1&&read.options.apMinCenterBrightness==settings.apMinCenterBrightness&&
+            read.options.tiffCompression==settings.tiffCompression&&
             read.options.transparencyRecovery&&read.options.sigmaClip==settings.sigmaClip&&
             read.options.ultraSmooth&&!read.options.trackingBuffer&&read.options.backgroundValue==12&&
             read.options.clips&&read.options.clips->length==2&&read.options.clips->interval==1&&

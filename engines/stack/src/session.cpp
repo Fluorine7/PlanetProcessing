@@ -241,6 +241,7 @@ As4Session readAs4Session(const fs::path& path){
         o.searchRadius=whole("_sms_search_radius",o.searchRadius);
         o.apMinContrast=number("_sms_ap_min_contrast",o.apMinContrast);
         o.apMinBrightness=number("_sms_ap_min_brightness",o.apMinBrightness);
+        o.apMinCenterBrightness=number("_sms_ap_min_center_brightness",o.apMinCenterBrightness);
         o.local=flag("_sms_local",o.local);
         o.invertEndian=flag("_sms_invert_endian");
         o.coupledSubpixel=flag("_sms_coupled_subpixel",true);
@@ -437,6 +438,7 @@ void writeAs4Session(const fs::path& path,const SerInfo& info,const Options& o,c
     write("_sms_normalize_to",o.normalizeTo);write("_sms_sharp_raw_blend",o.sharpRawBlend);
     write("_sms_step",o.step);write("_sms_max_frames",o.maxFrames);write("_sms_reference_index",o.referenceIndex);
     write("_sms_search_radius",o.searchRadius);write("_sms_ap_min_contrast",o.apMinContrast);write("_sms_ap_min_brightness",o.apMinBrightness);
+    write("_sms_ap_min_center_brightness",o.apMinCenterBrightness);
     write("_sms_local",truth(o.local));write("_sms_invert_endian",truth(o.invertEndian));write("_sms_coupled_subpixel",truth(o.coupledSubpixel));
     write("_sms_auto_rotation",truth(o.autoRotation));write("_sms_rotation_rate",o.rotationRate);write("_sms_max_rotation",o.maxRotation);
     write("_sms_fps",o.fps);write("_sms_coverage",truth(o.saveCoverage));write("_sms_manual_ap",truth(o.manualAPMode||analysis));
