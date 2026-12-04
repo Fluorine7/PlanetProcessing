@@ -20,10 +20,11 @@ public:
     QString source,reference;
     int frame=0;
     QVector<QRect> boxes;
-    SampleEditor(const QString& outputRoot,FileParameter* destination,int initial,bool background)
-        :root(outputRoot),destination(destination),background(background){
+    SampleEditor(const QString& outputRoot,FileParameter* destination,int initial,bool background,ParameterControl* edgePoints)
+        :root(outputRoot),destination(destination),background(background),edgePoints(edgePoints){
         auto* layout=new QVBoxLayout(this);
         auto* instructions=new QLabel(background?"在不同方向的空白天空左击取样，至少选三个不共线的方框。避开星体、光晕和叠加黑边。右击框内可删除。":"在预览中左击添加对齐点，右击框内删除。拖动画面可平移，滚轮可放大。");
+        if (edgePoints) instructions->setText(instructions->text() + " 启用「边缘对齐点」时，跨边方框只使用画面内的像素。");
         instructions->setWordWrap(true);layout->addWidget(instructions);
         auto* form=new QFormLayout;layout->addLayout(form);size=new ParameterControl({"point-size","方框尺寸（px）",48.,8,1024},initial,this);
         form->addRow("新取样框尺寸（px）",size);
@@ -52,7 +53,14 @@ public:
     }
 private:
     QString root;QPointer<FileParameter> destination;bool background;
+    QPointer<ParameterControl> edgePoints;
     ParameterControl* size;QListWidget* list;QLabel* state;QSize lastSize;
+    bool allowsBox(QPoint center,int side) const {
+        if (edgePoints && edgePoints->value() == "启用") {
+            return side >= 8 && side <= 1024 && QRect(QPoint(),lastSize).contains(center);
+        }
+        return fitsBox(lastSize,center,side);
+    }
     void load(const QString& file){
         QFile input(file);if(!input.open(QIODevice::ReadOnly)){state->setText(input.errorString());return;}
         QVector<QRect> parsed;
@@ -77,7 +85,7 @@ private:
                 if(closest>=0)boxes.removeAt(closest);
             }else{
                 const int side=size->value().toInt();
-                if(!fitsBox(lastSize,p,side)){state->setText("方框超过画面边缘，请缩小尺寸或移动中心");return;}
+                if(!allowsBox(p,side)){state->setText(edgePoints?"方框超过画面边缘，请启用「边缘对齐点」或移动中心":"方框超过画面边缘，请缩小尺寸或移动中心");return;}
                 if(std::any_of(boxes.begin(),boxes.end(),[p](QRect b){return centerOf(b)==p;}))return;
                 boxes<<boxAt(p,side);
             }
@@ -95,7 +103,7 @@ private:
         if(boxes.isEmpty()){destination->setPath({});state->setText("已切换为自动布点");return;}
         if(preview&&preview->follows(this))lastSize=preview->imageSize();
         if(!lastSize.isValid()){state->setText("请先显示参考图，等待图像读取完成");return;}
-        for(auto box:boxes)if(!fitsBox(lastSize,centerOf(box),box.width())){state->setText("列表中有方框超过图像边缘");return;}
+        for(auto box:boxes)if(!allowsBox(centerOf(box),box.width())){state->setText("列表中有超出有效范围的方框");return;}
         const QDir folder(QDir(root).filePath(background?"background-samples":"alignment-points"));if(!folder.mkpath(".")){state->setText("无法创建取样文件目录");return;}
         const auto path=folder.filePath(QUuid::createUuid().toString(QUuid::Id128)+".csv");
         QByteArray contents="# x,y,size (zero-based source pixels)\n";
@@ -106,8 +114,8 @@ private:
 };
 }
 
-void Workspace::editSamplePoints(const QString& source,int size,FileParameter* destination,bool background){
-    auto* editor=new SampleEditor(resultsDir,destination,size,background);editor->source=source;editor->setObjectName(background?"backgroundSampleEditor":"pointEditor");
+void Workspace::editSamplePoints(const QString& source,int size,FileParameter* destination,bool background,ParameterControl* edgePoints){
+    auto* editor=new SampleEditor(resultsDir,destination,size,background,edgePoints);editor->source=source;editor->setObjectName(background?"backgroundSampleEditor":"pointEditor");
     editor->frame=frameForPreview(source);
     auto* w=area->addSubWindow(editor);w->setAttribute(Qt::WA_DeleteOnClose);w->setWindowTitle(background?"背景取样":"手工对齐点");w->resize(420,345);w->show();
     connect(destination,&QObject::destroyed,w,&QWidget::close);

@@ -720,6 +720,8 @@ static void checkStackScript(Workspace& host,const QDir& dir,const QStringList& 
     require(drop(request(script).get(),recording),"script drop on sequence");
     until([&]{return script->property("completed").toBool();});
     const auto raw=host.selectedAsset();require(raw.endsWith(".tif",Qt::CaseInsensitive)&&isImage(raw),"missing stacked TIFF");
+    require(recipe(QFileInfo(raw).absolutePath())["parameters"].toObject()["edge-aps"] == "启用",
+        "Stacking script did not pass its default edge alignment setting");
     auto jobs=[&](const QString& id){return QDir(host.resultsDir).entryList({"*-"+id+"-*"},QDir::Dirs,QDir::Name);};
     require(jobs("analyze").size()==1&&jobs("ranked-export").size()==1&&jobs("stack").size()==1,"global ranking stages");
     const auto best=QDir(host.resultsDir).filePath(jobs("ranked-export").front()+"/ranked-export.ser");
@@ -1332,17 +1334,22 @@ int main(int argc,char** argv) {
                 &&measured->values["ratio"]==.75&&measured->values["pa"]==0.,"three-point disk geometry");
             click(26,8,Qt::RightButton);click(26,32);require(std::abs(request(grid)->values["pa"].toDouble())==180.,"south-up disk orientation");
             auto seq=dir.filePath("series");require(QDir().mkpath(seq)&&QFile::copy(a,seq+"/a.png")&&QFile::copy(b,seq+"/b.png"),"measurement fixture");
-            auto* stack=host.openTool(*findTool("stack"),{{"ap-size",16},{"percent",100}},seq);
+            auto* stack=host.openTool(*findTool("stack"),{{"ap-size",16},{"percent",100},{"edge-aps","关闭"}},seq);
             stack->findChild<QPushButton*>("editAlignmentPoints")->click();
             auto* points=host.findChild<QWidget*>("pointEditor");require(points,"AP editor missing");
             until([&]{return preview->property("loaded").toBool()&&preview->property("source")==seq;});
             auto* list=points->findChild<QListWidget*>("alignmentList");click(1,1);require(!list->count(),"cross-edge AP accepted");
-            click(15,17);click(38,20);click(38,20,Qt::RightButton);require(list->count()==1,"AP removal");
+            stack->findChild<QButtonGroup*>("value_edge-aps")->button(1)->click();
+            click(4,17);require(list->count()==1,"edge AP rejected while enabled");
+            click(15,17);click(38,20);click(38,20,Qt::RightButton);require(list->count()==2,"AP removal");
             click(36,20);points->findChild<QPushButton*>("applyPoints")->click();
             QFile csv(request(stack)->values["aps"].toString());require(csv.open(QIODevice::ReadOnly),"AP file missing");
-            auto data=csv.readAll();require(data.contains("15,17,16")&&data.contains("36,20,16"),"AP coordinates/size");
+            auto data=csv.readAll();require(data.contains("4,17,16")&&data.contains("15,17,16")&&data.contains("36,20,16"),"AP coordinates/size");
+            stack->findChild<QButtonGroup*>("value_expand")->button(1)->click();
+            const auto flags=argumentsFor(*findTool("stack"),seq,"out",request(stack)->values);
+            require(flags.contains("--edge-aps")&&flags.contains("--expand"),"Edge AP or expanded canvas did not reach the stack engine");
             grid->findChild<QPushButton*>("measureDisk")->click();until([&]{return preview->property("loaded").toBool()&&preview->property("source")==a;});
-            click(12,20);require(list->count()==2&&host.findChildren<QMdiSubWindow*>("sharedPreview").size()==1,"preview annotation leaked to previous tool");
+            click(12,20);require(list->count()==3&&host.findChildren<QMdiSubWindow*>("sharedPreview").size()==1,"preview annotation leaked to previous tool");
             auto* bg=host.openTool(*findTool("background-plane"),{},a);
             bg->findChild<QPushButton*>("editBackgroundSamples")->click();
             until([&]{return preview->property("loaded").toBool()&&preview->property("source")==a;});

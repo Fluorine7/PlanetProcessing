@@ -20,6 +20,7 @@ class QLabel;
 class QPushButton;
 class AssetInput;
 class FileParameter;
+class ParameterControl;
 
 class Workspace final : public QMainWindow {
     Q_OBJECT
@@ -78,7 +79,8 @@ private:
     void segmentTable(const QString& path);
     void showMeasurementTable(const QString& path);
     void locateByUtc(QMdiSubWindow* document);
-    void editSamplePoints(const QString& source,int size,FileParameter* destination,bool background);
+    void editSamplePoints(const QString& source,int size,FileParameter* destination,bool background,
+                          ParameterControl* edgePoints=nullptr);
     void measureDisk(QWidget* pane,AssetInput* input,QLabel* state,const QString& prefix={});
     void note(const QString&);
     void loadPins();

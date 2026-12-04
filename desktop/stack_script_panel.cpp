@@ -9,6 +9,7 @@ StackScriptPanel::StackScriptPanel(QWidget* parent):QWidget(parent){
     auto preset=[this,menu](QString title,QString target,QString selection,int percent,int ap,QString scale){
         menu->addAction(title,this,[=,this]{
             loadPreset({{"target",target},{"selection",selection},{"percent",percent},{"ap-size",ap},{"scale",scale},
+                        {"edge-aps","启用"},{"expand","关闭"},
                         {"quality","gradient"},{"noise",4},{"top",0},{"ranking",QString()},{"aps",QString()}});
         });
     };

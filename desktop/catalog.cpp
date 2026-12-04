@@ -34,6 +34,11 @@ const QVector<Tool>& catalog() {
         const Field quality=choice("quality","质量估计",{"gradient","laplacian"},{"梯度","拉普拉斯"});
         const Field percent=n("percent","叠加比例（%）",30,.1,100,1);
         const Field ap=n("ap-size","对齐点尺寸（px）",48,16,256);
+        auto edgePoints = choice("edge-aps", "边缘对齐点", {"关闭", "启用"});
+        edgePoints.initial = QString("启用");
+        edgePoints.switchFlag = true;
+        auto expandCanvas = choice("expand", "自动扩大输出画布", {"关闭", "启用"});
+        expandCanvas.switchFlag = true;
         const Field first=n("first","起始帧（从 0 开始）",0,0,1000000000);
         const Field last=n("last","末帧（−1 为结尾）",-1,-1,1000000000);
         const Field stride=n("step","帧步长",1,1,100000);
@@ -139,12 +144,12 @@ const QVector<Tool>& catalog() {
         sequence("speckle","Knox–Thompson 散斑重建（实验）",stacking,"KT","stack",{target,percent,ap,
             n("speckle-strength","重建混合比例",.45,0,1,2),n("speckle-cutoff","频率截止比例",.7,.01,1,2),
             n("speckle-gain","最大增益",2,1,8,2),first,last,stride});
-        sequence("as3","导出叠加会话",stacking,"⇥","save-as3",{target,percent,ap});
+        sequence("as3","导出叠加会话",stacking,"⇥","save-as3",{target,percent,ap,edgePoints,expandCanvas});
         auto session=file("as3","叠加会话文件",true);session.fileFilter="叠加会话 (*.as3)";
         sequence("as3-stack","按叠加会话运行",stacking,"Σ","stack",{session});
         auto points=file("aps","手工对齐点（可选）");points.fileFilter="对齐点列表 (*.csv)";
         for(auto& item:items)if(item.engine==Engine::Stack&&item.command=="stack"){
-            if(item.id!="as3-stack")item.fields<<points;
+            if(item.id!="as3-stack")item.fields<<edgePoints<<expandCanvas<<points;
             if(item.id=="stack"||item.id=="drizzle")item.fields<<quality<<n("noise","抗噪级别（0 自动）",4,0,8);
             item.fields<<choice("stack-output","结果格式",{"16 位 TIFF","浮点 FITS（含可用 UTC）"});
         }
@@ -469,7 +474,7 @@ const QVector<Tool>& scriptTools(){
         auto ranking=findTool("ranked-export")->fields.front();ranking.required=false;ranking.label="已有质量记录（全局择优，可选）";fields<<ranking;
         fields<<findTool("ranked-export")->fields.back();
         for(const auto& field:findTool("stack")->fields)
-            if(QStringList{"percent","ap-size","aps","stack-output"}.contains(field.key))fields<<field;
+            if(QStringList{"percent","ap-size","edge-aps","expand","aps","stack-output"}.contains(field.key))fields<<field;
         fields<<choice("scale","叠加倍率",{"1","1.5","2","3"});
         return QVector<Tool>{{"script-as4","序列分析与叠加","脚本","Σ",Input::Sequence,Engine::Script,"script-as4",fields}};
     }();

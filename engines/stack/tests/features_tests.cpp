@@ -26,6 +26,31 @@ int main(){try{
      Options o;o.local=false;o.expand=true;o.threads=2;Pipeline expanded(source,o);auto e=expanded.stack(a,2);expect(e.image.w==74&&e.image.h==64&&e.originX==-5,"Expand canvas includes displaced frame footprints");expect(std::abs(mean(e.image)-.4)<1e-4&&e.coverage.at(0,20)<.6&&e.coverage.at(20,20)>.99,"Expand weights preserve intensity and expose lower-coverage borders");
      o.expand=false;o.cropValid=true;Pipeline cropped(source,o);auto c=cropped.stack(a,2);expect(c.image.w==54&&c.originX==5,"Common-area crop finds an entirely valid rectangle");
      o.cropValid=false;o.drizzle=1.5f;a.frames[0].angle=3;a.frames[1].angle=-3;Pipeline drizzle(source,o);auto d=drizzle.stack(a,2);expect(std::abs(mean(d.image)-.4)<1e-4,"Rotated pixel-overlap Drizzle preserves a constant field");}
+    {
+        const auto reference = texture(109, 93);
+        Options options;
+        options.apSize = 32;
+        options.multiScale = false;
+        const auto interior = makeAPs(reference, options);
+        options.apCloseToEdge = true;
+        const auto complete = makeAPs(reference, options);
+        expect(!interior.empty() && complete.size() > interior.size(), "Edge option adds APs to the interior grid");
+        for (const auto& point : interior) {
+            expect(std::any_of(complete.begin(), complete.end(), [&](const AP& other) {
+                return point.x == other.x && point.y == other.y && point.size == other.size;
+            }), "Edge APs preserve the interior centers");
+        }
+        for (int x : {8, reference.w - 9}) for (int y : {8, reference.h - 9}) {
+            expect(std::any_of(complete.begin(), complete.end(), [&](const AP& point) {
+                return point.x == x && point.y == y;
+            }), "Both ends of both axes cover the corners");
+        }
+        expect(makeAPs(Image(109, 93, 1, .5f), options).empty(), "Edge grid still requires reference texture");
+        const auto moved = translate(reference, {-3, 2});
+        const auto matched = localRegister(reference, moved, 8, 41, 32, 8);
+        expect(std::abs(matched.x - 3) < .3f && std::abs(matched.y + 2) < .3f,
+            "Partly clipped AP tracks real pixels at the border");
+    }
     {Image flat(64,64),dark(64,64,1,.03f),mosaic(64,64);for(int y=0;y<64;++y)for(int x=0;x<64;++x){flat.at(x,y)=.5f+.4f*x/64;float signal=(y%2==0&&x%2==0)?.6f:(y%2&&x%2)?.2f:.4f;mosaic.at(x,y)=signal*flat.at(x,y)+.03f;}
      writeTiff(dir/"raw-flat.tif",flat);writeTiff(dir/"raw-dark.tif",dark);writeSer(dir/"cfa.ser",{mosaic},8);SerReader source(dir/"cfa.ser");Options o;o.dark=dir/"raw-dark.tif";o.flat=dir/"raw-flat.tif";Pipeline calibration(source,o);auto c=calibration.load(0);float avg=float(mean(flat));expect(std::abs(c.at(30,30,0)-.6f*avg)<.0001&&std::abs(c.at(30,30,2)-.2f*avg)<.0001,"Single-plane CFA calibration runs before demosaic");}
     {std::mt19937 generator(9);std::normal_distribution<float> noise(0,.025f);std::vector<Image> frames;for(int i=0;i<16;++i){auto frame=truth;for(auto& v:frame.p)v+=noise(generator);frames.push_back(std::move(frame));}writeSer(dir/"noisy.ser",frames);SerReader source(dir/"noisy.ser");Options o;o.local=false;o.referenceFrames=1;o.threads=2;o.percentages={50};Pipeline original(source,o);auto first=original.analyze();o.doubleReference=true;Pipeline twice(source,o);auto second=twice.analyze();expect(second.referencePasses==2&&second.bootstrapFrames==8,"Double-reference performs a first-pass stack");expect(error(truth,second.reference)<error(truth,first.reference)*.7,"Stack-derived reference lowers reference noise");

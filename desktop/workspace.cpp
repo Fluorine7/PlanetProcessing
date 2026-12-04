@@ -952,6 +952,12 @@ QMdiSubWindow* Workspace::openTool(const Tool& tool,const QVariantMap& preset,co
         updateFormat(input->path());connect(input,&AssetInput::pathChanged,pane,updateFormat);
     }
     auto values=[&tool,getters]{QVariantMap data;for(int i=0;i<getters.size();++i)data[tool.fields[i].key]=getters[i]();return data;};
+    if (auto* control = fieldControls.value("edge-aps")) {
+        control->setToolTip("为靠近画面边缘且有足够纹理的区域补点。也可手工放置跨边方框。");
+    }
+    if (auto* control = fieldControls.value("expand")) {
+        control->setToolTip("保留稳像后各帧在原画幅外的有效像素。多通道分开叠加再合成时，使用原尺寸可统一画幅。");
+    }
     auto setParameters=[setters](const QVariantMap& params){
         for(auto it=params.cbegin();it!=params.cend();++it){
             const auto setter=setters.constFind(it.key());if(setter!=setters.cend())setter.value()(it.value());
@@ -1080,7 +1086,7 @@ QMdiSubWindow* Workspace::openTool(const Tool& tool,const QVariantMap& preset,co
         auto* edit=new QPushButton("在预览上选对齐点…");edit->setObjectName("editAlignmentPoints");choose->addWidget(edit);
         connect(edit,&QPushButton::clicked,pane,[=,this]{
             const auto source=input->path();if(!accepts(*findTool("stack"),source)){state->setText("请选择录像或图像序列");return;}
-            editSamplePoints(source,values()["ap-size"].toInt(),points,false);
+            editSamplePoints(source,values()["ap-size"].toInt(),points,false,fieldControls.value("edge-aps"));
         });
     }
     if(auto* samples=pane->findChild<FileParameter*>("file_samples")){

@@ -171,6 +171,21 @@ Shift centroidShift(const Image& ref,const Image& mov,float fraction){
         for(int y=0;y<a.h;++y)for(int x=0;x<a.w;++x){double v=std::max(0.f,a.at(x,y)-threshold);s+=v;sx+=x*v;sy+=y*v;}return Shift{float(sx/std::max(s,1e-10)),float(sy/std::max(s,1e-10)),1};};
     Shift a=center(ref),b=center(mov);return {b.x-a.x,b.y-a.y,1};
 }
+static std::vector<int> apCenters(int extent, int radius, int spacing, bool includeEdges){
+    std::vector<int> centers;
+    const int margin = radius + 1;
+    for (int pos = margin; pos < extent - margin; pos += spacing) centers.push_back(pos);
+    if (!includeEdges) return centers;
+    if (centers.empty()) return {extent / 2};
+
+    // Retain the interior grid and extend it at both ends. The outer patches
+    // overlap the image substantially while covering the strips at the border.
+    const int inset = std::max(1, radius / 2);
+    if (centers.front() - inset >= spacing / 3) centers.insert(centers.begin(), inset);
+    const int last = extent - 1 - inset;
+    if (last - centers.back() >= spacing / 3) centers.push_back(last);
+    return centers;
+}
 std::vector<AP> makeAPs(const Image& im,const Options& opt){
     if(opt.manualAPMode||!opt.manualAPs.empty()){
         for(auto ap:opt.manualAPs){
@@ -182,12 +197,34 @@ std::vector<AP> makeAPs(const Image& im,const Options& opt){
         }
         return opt.manualAPs;
     }
-    Image g=gray(im);std::vector<AP> out;int size=std::min({opt.apSize,g.w-2,g.h-2});if(size<12)return out;
-    for(int pass=0;pass<(opt.multiScale?2:1);++pass){int s=pass?std::min(size*2,std::min(g.w,g.h)-2):size;int r=s/2,spacing=std::max(8,s/2);
-        int margin=opt.apCloseToEdge?std::max(1,r/2):r+1;
-        for(int y=margin;y<g.h-margin;y+=spacing)for(int x=margin;x<g.w-margin;x+=spacing){double avg=0,v=0;int n=0;
-            for(int yy=std::max(0,y-r);yy<std::min(g.h,y+r);yy+=3)for(int xx=std::max(0,x-r);xx<std::min(g.w,x+r);xx+=3){float a=g.at(xx,yy);avg+=a;v+=a*a;++n;}
-            avg/=n;float contrast=float(std::sqrt(std::max(0.,v/n-avg*avg)));if(avg>=opt.apMinBrightness&&contrast>=opt.apMinContrast)out.push_back({x,y,s,contrast});}}
+    Image grayReference;
+    const Image& g = im.c == 1 ? im : (grayReference = gray(im));
+    std::vector<AP> out;
+    const int maxSize = std::min(g.w, g.h) - 2;
+    const int size = std::min(opt.apSize, maxSize);
+    if (size < 12) return out;
+    const int largeSize = std::min(size * 2, maxSize);
+    for (int s : {size, largeSize}) {
+        const int radius = s / 2, spacing = std::max(8, radius);
+        const auto xs = apCenters(g.w, radius, spacing, opt.apCloseToEdge);
+        const auto ys = apCenters(g.h, radius, spacing, opt.apCloseToEdge);
+        for (int y : ys) for (int x : xs) {
+            double sum = 0, squares = 0;
+            int samples = 0;
+            for (int yy = std::max(0, y - radius); yy < std::min(g.h, y + radius); yy += 3) {
+                for (int xx = std::max(0, x - radius); xx < std::min(g.w, x + radius); xx += 3) {
+                    const float value = g.at(xx, yy);
+                    sum += value;
+                    squares += value * value;
+                    ++samples;
+                }
+            }
+            const double mean = sum / samples;
+            const float contrast = float(std::sqrt(std::max(0., squares / samples - mean * mean)));
+            if (mean >= opt.apMinBrightness && contrast >= opt.apMinContrast) out.push_back({x, y, s, contrast});
+        }
+        if (!opt.multiScale || size == largeSize) break;
+    }
     return out;
 }
 }
