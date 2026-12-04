@@ -53,3 +53,4 @@ bool accepts(const Tool&,const QString& path);
 bool isImage(const QString& path);
 bool isSequence(const QString& path);
 bool acceptsFile(const Field&,const QString& path);
+QString mediaFileFilter();

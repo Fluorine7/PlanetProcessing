@@ -21,9 +21,55 @@
 
 static const QString imageFilter="图像 (*.tif *.tiff *.fit *.fits *.fts *.png *.bmp *.jpg *.jpeg)";
 static const QString sequenceFilter="录像与序列 (*.ser *.avi *.smslist *.mp4 *.mov *.mkv *.m4v *.mpg *.mpeg *.wmv *.webm)";
-static const QString allMedia="天文素材 (*.ser *.avi *.smslist *.tif *.tiff *.fit *.fits *.fts *.png *.bmp *.jpg *.jpeg *.mp4 *.mov *.mkv *.m4v *.mpg *.mpeg *.wmv *.webm)";
 static const QString mimePin="application/x-planetprocessing-shortcut";
 static QString executable(const QString& name) { return QDir(QCoreApplication::applicationDirPath()).filePath(name+".exe"); }
+
+AssetWindow::AssetWindow(){
+    renameDelay.setSingleShot(true);
+    renameDelay.setTimerType(Qt::PreciseTimer);
+    connect(&renameDelay,&QTimer::timeout,this,[this]{
+        if(isVisible()&&mdiArea()&&mdiArea()->activeSubWindow()==this&&!QApplication::activeModalWidget()&&renameRequested)
+            renameRequested();
+    });
+}
+bool AssetWindow::onTitle(QPoint position) const{
+    if(!widget()||isMinimized()||!windowFlags().testFlag(Qt::WindowTitleHint))return false;
+    const auto content=widget()->geometry();
+    QStyleOptionTitleBar option;
+    option.initFrom(this);option.titleBarFlags=windowFlags();option.titleBarState=windowState();
+    option.text=windowTitle();
+    option.rect={content.left(),0,content.width(),content.top()};
+    const auto title=style()->subControlRect(QStyle::CC_TitleBar,&option,QStyle::SC_TitleBarLabel,this);
+    return title.contains(position)&&position.y()>=style()->pixelMetric(QStyle::PM_MdiSubWindowFrameWidth,nullptr,this);
+}
+void AssetWindow::mousePressEvent(QMouseEvent* event){
+    renameDelay.stop();
+    titlePressed=event->button()==Qt::LeftButton&&onTitle(event->position().toPoint());
+    titlePress=event->globalPosition().toPoint();
+    QMdiSubWindow::mousePressEvent(event);
+}
+void AssetWindow::mouseMoveEvent(QMouseEvent* event){
+    if((event->globalPosition().toPoint()-titlePress).manhattanLength()>=QApplication::startDragDistance())titlePressed=false;
+    QMdiSubWindow::mouseMoveEvent(event);
+}
+void AssetWindow::mouseReleaseEvent(QMouseEvent* event){
+    const bool click=event->button()==Qt::LeftButton&&titlePressed&&onTitle(event->position().toPoint())&&
+                     (event->globalPosition().toPoint()-titlePress).manhattanLength()<QApplication::startDragDistance();
+    titlePressed=false;
+    QMdiSubWindow::mouseReleaseEvent(event);
+    if(click)renameDelay.start(QApplication::doubleClickInterval());
+}
+void AssetWindow::mouseDoubleClickEvent(QMouseEvent* event){
+    renameDelay.stop();titlePressed=false;
+    QMdiSubWindow::mouseDoubleClickEvent(event);
+}
+void AssetWindow::contextMenuEvent(QContextMenuEvent* event){
+    renameDelay.stop();
+    if(auto* menu=systemMenu()){
+        menu->popup(event->globalPos());event->accept();
+    }else QMdiSubWindow::contextMenuEvent(event);
+}
+
 static QString colorFor(const Tool& t) {
     if(t.group=="素材与标定") return "#73c7b8";
     if(t.group=="分析与叠加") return "#8baded";
@@ -345,7 +391,7 @@ Workspace::Workspace(const QString& settingsPath) : settings(settingsPath,QSetti
     loadPins();
 }
 void Workspace::note(const QString& message){log->appendPlainText(QTime::currentTime().toString("HH:mm:ss")+"  "+message);statusBar()->showMessage(message);}
-void Workspace::pickFiles(){for(const auto& p:QFileDialog::getOpenFileNames(this,"打开素材",{},allMedia)) openAsset(p);}
+void Workspace::pickFiles(){for(const auto& p:QFileDialog::getOpenFileNames(this,"打开素材",{},mediaFileFilter())) openAsset(p);}
 void Workspace::pickFolder(){const auto p=QFileDialog::getExistingDirectory(this,"打开图像序列");if(!p.isEmpty())openAsset(p);}
 QString Workspace::selectedAsset() const {return lastAsset?lastAsset->property("asset").toString():QString();}
 QString Workspace::assetName(const QString& path) const{
@@ -608,7 +654,7 @@ void Workspace::openAsset(const QString& path){
     zoomButton("zoomFit","适应","适应窗口（0）",[picture]{picture->fit();});
     auto* window=new AssetWindow;
     drag->path=[window]{return window->property("asset").toString();};
-    zoomButton("renameAsset","改名","重命名素材窗口（F2）",[this,window]{renameAsset(window);});
+    window->renameRequested=[this,window]{renameAsset(window);};
     connect(playRecording,&QPushButton::clicked,pane,[=,this]{
         const auto path=window->property("asset").toString();
         if(!path.isEmpty())showPreview(path,nullptr,{},pane,false,frameNumber->value()-1);
@@ -623,6 +669,13 @@ void Workspace::openAsset(const QString& path){
     info->setObjectName("assetLabel");
     info->setToolTip("拖入兼容的素材参数或图像容器");
     window->setAttribute(Qt::WA_DeleteOnClose);window->setWidget(pane);area->addSubWindow(window);
+    if(auto* menu=window->systemMenu()){
+        auto* rename=new QAction("重命名素材…",menu);rename->setObjectName("renameAssetMenu");
+        connect(rename,&QAction::triggered,window,[window]{window->renameRequested();});
+        if(!menu->actions().isEmpty()){
+            auto* first=menu->actions().front();menu->insertAction(first,rename);menu->insertSeparator(first);
+        }else menu->addAction(rename);
+    }
     window->setProperty("originalName",QFileInfo(source).fileName());
     window->setWindowTitle(QFileInfo(source).fileName());window->resize(520,410);
     connect(window,&QObject::destroyed,this,[this]{QTimer::singleShot(0,this,&Workspace::syncAssets);});
@@ -770,7 +823,7 @@ static QWidget* fileField(FileParameter*& edit,const Field& field,Workspace* hos
     QObject::connect(host,&Workspace::assetSelectionChanged,edit,&FileParameter::refreshName);
     box->addWidget(edit);auto* browse=new QPushButton("…");browse->setFixedWidth(32);box->addWidget(browse);
     browse->setToolTip("浏览文件");browse->setAccessibleName(field.label+" · 浏览文件");
-    QObject::connect(browse,&QPushButton::clicked,row,[edit,row,field]{auto p=QFileDialog::getOpenFileName(row,field.label,edit->path(),field.fileFilter.isEmpty()?(field.sequenceFile?allMedia:imageFilter):field.fileFilter);if(!p.isEmpty())edit->setPath(p);});
+    QObject::connect(browse,&QPushButton::clicked,row,[edit,row,field]{auto p=QFileDialog::getOpenFileName(row,field.label,edit->path(),field.fileFilter.isEmpty()?(field.sequenceFile?mediaFileFilter():imageFilter):field.fileFilter);if(!p.isEmpty())edit->setPath(p);});
     if(field.fileFilter.isEmpty()){
         auto* opened=new QToolButton;opened->setText("已打开");opened->setObjectName("open_"+field.key);
         opened->setAccessibleName(field.label+" · 从已打开的图像中选择");opened->setPopupMode(QToolButton::InstantPopup);
@@ -860,7 +913,7 @@ QMdiSubWindow* Workspace::openTool(const Tool& tool,const QVariantMap& preset,co
     auto* choose=new QHBoxLayout;
     if(tool.input!=Input::Folder){
         auto* browse=new QPushButton("选择文件…");choose->addWidget(browse);
-        connect(browse,&QPushButton::clicked,pane,[=]{const auto filter=acceptsStillAndSequence(tool)?allMedia:tool.input==Input::Image?imageFilter:sequenceFilter;
+        connect(browse,&QPushButton::clicked,pane,[=]{const auto filter=acceptsStillAndSequence(tool)?mediaFileFilter():tool.input==Input::Image?imageFilter:sequenceFilter;
             auto p=QFileDialog::getOpenFileName(pane,"选择输入",{},filter);if(!p.isEmpty())input->setPath(p,true);});
     }
     if(tool.input!=Input::Image||acceptsStillAndSequence(tool)){auto* folder=new QPushButton("选择序列目录…");choose->addWidget(folder);

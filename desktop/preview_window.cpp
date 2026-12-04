@@ -117,14 +117,15 @@ PreviewWindow::~PreviewWindow(){
 }
 void PreviewWindow::request(const QString& path,const Tool* tool,const QVariantMap& params,QWidget* source,bool debounce,int sequenceFrame){
     const auto stamp=params.value("source-stamp").toULongLong();
-    const bool media=!tool&&sequenceFrame>=0&&source&&source->property("documentPreview").toBool()&&!isImage(path);
+    documentPreview=!tool&&source&&source->property("documentPreview").toBool();
+    containerPreview=!tool&&source&&source->property("containerPreview").toBool();
+    const bool media=(documentPreview||containerPreview)&&sequenceFrame>=0&&isSequence(path);
     clearPoints();
     if(media&&owner==source&&jobSteps.isEmpty()&&playback->matches(path)){
         playback->seek(sequenceFrame);return;
     }
     owner=source;++requested;pending=false;delay.stop();
     clearJob();stats->show();
-    documentPreview=!tool&&source&&source->property("documentPreview").toBool();
     const QFileInfo file(path);
     const auto key=file.absoluteFilePath()+'|'+QString::number(file.size())+'|'+QString::number(file.lastModified().toMSecsSinceEpoch());
     if(key!=originalKey){original={};originalKey=key;view->setComparison({},.5);}
@@ -184,7 +185,7 @@ void PreviewWindow::clearJob(){
 void PreviewWindow::requestJob(const QString& path,const QVector<ProcessStep>& steps,QWidget* source,bool debounce){
     clearPoints();owner=source;++requested;pending=false;delay.stop();
     clearJob();pipeline.clear();arguments.clear();jobSteps=steps;
-    documentPreview=rawStatic=comparable=false;
+    documentPreview=containerPreview=rawStatic=comparable=false;
     statsRegion={};regionContext.clear();view->setInspectionRegion({});statistics->setEnabled(false);
     stats->show();setProperty("loaded",false);setProperty("source",path);setProperty("sequenceFrame",-1);
     caption->setToolTip(path);updateComparison();

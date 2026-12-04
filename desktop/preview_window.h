@@ -27,7 +27,7 @@ public:
     void requestJob(const QString& path,const QVector<ProcessStep>& steps,QWidget* source,bool debounce);
     bool follows(QWidget* source) const {return isVisible() && owner==source;}
     bool followsDocument() const {return isVisible() && documentPreview;}
-    bool standaloneView() const {return isVisible() && (rawStatic||documentPreview||pointOwner);}
+    bool standaloneView() const {return isVisible() && ((rawStatic&&!containerPreview)||documentPreview||pointOwner);}
     void showStatistics();
     void setJointSteps(const QStringList& names,int selected);
     std::function<void(int,int)> moveStep;
@@ -80,6 +80,7 @@ private:
     bool comparable=false;
     bool rawStatic=false;
     bool documentPreview=false;
+    bool containerPreview=false;
     QPushButton* cropSelection;
     QCheckBox* stats;
     StatisticsPanel* statistics;

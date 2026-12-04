@@ -561,6 +561,9 @@ bool isSequence(const QString& path){
     const QFileInfo source(path);
     return source.isDir()||(source.isFile()&&formats.contains(source.suffix().toLower()));
 }
+QString mediaFileFilter(){
+    return "天文素材 (*.ser *.avi *.smslist *.tif *.tiff *.fit *.fits *.fts *.png *.bmp *.jpg *.jpeg *.mp4 *.mov *.mkv *.m4v *.mpg *.mpeg *.wmv *.webm)";
+}
 bool acceptsFile(const Field& field,const QString& path){
     if(field.fileFilter.isEmpty())return isImage(path)||(field.sequenceFile&&isSequence(path));
     if(!QFileInfo(path).isFile())return false;

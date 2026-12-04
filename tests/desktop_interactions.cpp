@@ -503,18 +503,50 @@ static void checkFramewiseSequence(Workspace& host,const QDir& dir){
     until([&]{return chain->widget()->property("completed").toBool();});
     require(isImage(host.selectedAsset())&&recipe(host.selectedAsset())["input"].toString().endsWith(".smslist"),
             "next step did not consume the floating-point sequence");
+
+    auto* collection=host.openTool(*findTool("image-container"));
+    auto* list=collection->findChild<QListWidget*>("containerList");
+    QMimeData video;video.setUrls({QUrl::fromLocalFile(source)});video.setData(assetDragMime,"1");
+    require(dropAt(&video,list->viewport())&&list->count()==1&&list->item(0)->data(Qt::UserRole)==source,
+            "image container did not accept the recording as one item");
+    require(!collection->findChild<QPushButton*>("openSequence")->isEnabled(),"video-only list enabled still sequence creation");
+    list->setCurrentRow(0);collection->findChild<QPushButton*>("previewSelected")->click();
+    until([&]{return preview->property("loaded").toBool()&&preview->property("source")==source&&position->isVisible()&&position->maximum()==4;});
+    position->setValue(3);until([&]{return preview->property("sequenceFrame").toInt()==2;});
+    auto* batch=host.openTool(*findTool("crop"),{{"crop-width",42},{"crop-height",34}},source);
+    require(dropAt(request(batch).get(),list->viewport()),"image container would not process a recording");
+    until([&]{return collection->widget()->property("completed").toBool()&&list->count()==2;});
+    const auto batchOutput=list->item(1)->data(Qt::UserRole).toString();
+    require(isSequence(batchOutput)&&recipe(batchOutput)["input"].toString()==source,"video result was not appended to the container");
+    list->setCurrentRow(1);collection->findChild<QPushButton*>("previewSelected")->click();
+    until([&]{return preview->property("loaded").toBool()&&preview->property("source")==batchOutput&&preview->property("rasterSize").toSize()==QSize(42,34);});
 }
 
 static void checkChannelOutputs(Workspace& host,const QDir& dir,const QString& still){
     host.show();host.openAsset(still);
     auto* original=asset(host,still);
     require(original->findChild<QToolButton*>("assetDrag"),"image is missing its drag button");
-    QTimer::singleShot(0,&host,[]{
+    require(!original->findChild<QToolButton*>("renameAsset"),"rename still occupies the asset toolbar");
+    QTimer answer;QString name="右键木星";
+    QObject::connect(&answer,&QTimer::timeout,&host,[&]{
         if(auto* dialog=qobject_cast<QInputDialog*>(QApplication::activeModalWidget())){
-            dialog->setTextValue("试验木星");dialog->accept();
+            answer.stop();dialog->setTextValue(name);dialog->accept();
         }
     });
-    original->findChild<QToolButton*>("renameAsset")->click();
+    auto* view=original->findChild<QWidget*>("picture");
+    const auto center=view->rect().center();
+    QContextMenuEvent rightClick(QContextMenuEvent::Mouse,center,view->mapToGlobal(center));
+    QApplication::sendEvent(view,&rightClick);
+    auto* menu=original->systemMenu();auto* rename=menu->findChild<QAction*>("renameAssetMenu");
+    require(rightClick.isAccepted()&&menu->isVisible()&&rename,"right click did not open the asset rename menu");
+    menu->hide();answer.start(10);rename->trigger();
+    require(original->windowTitle()=="右键木星","context menu did not rename the asset");
+    name="试验木星";answer.start(10);
+    const QPoint title(original->width()/2,original->widget()->geometry().top()/2);
+    QMouseEvent press(QEvent::MouseButtonPress,title,original->mapToGlobal(title),Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);
+    QMouseEvent release(QEvent::MouseButtonRelease,title,original->mapToGlobal(title),Qt::LeftButton,Qt::NoButton,Qt::NoModifier);
+    QApplication::sendEvent(original,&press);QApplication::sendEvent(original,&release);
+    until([&]{return original->windowTitle()=="试验木星";});
     require(original->windowTitle()=="试验木星"&&original->property("asset")==still,"window rename changed the source or did not appear");
     const auto* tool=findTool("extract-channel");
     auto* panel=host.openTool(*tool,{},still);
