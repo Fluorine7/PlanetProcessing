@@ -64,6 +64,11 @@ QString bodyLabel(const QString& id){
     return id;
 }
 
+double bodyPolarRatio(const QString& id){
+    for(const auto& b:bodyTable)if(id==b.id)return b.polar/b.radius;
+    throw std::runtime_error("此天体没有盘面尺寸");
+}
+
 QStringList featureBodies(){
     auto ids=bodies();
     auto extra=iau().keys();extra.sort(Qt::CaseInsensitive);
@@ -187,7 +192,9 @@ QPointF project(const Feature& f,const Disk& d,bool* visible){
     const double reduced=f.planetographic?std::atan2(q*std::sin(lat),std::cos(lat)):
                                             std::atan2(std::sin(lat),q*std::cos(lat));
     const double west=f.system=="I"?d.systemI:f.system=="II"?d.systemII:d.west;
-    const double delta=(-f.east-west)*DEG2RAD;
+    // Positive body-fixed east is image-right in the north-up, unmirrored
+    // tangent frame used for both surface features and satellite positions.
+    const double delta=(f.east+west)*DEG2RAD;
     const double b=std::atan2(std::sin(d.latitude*DEG2RAD),q*std::cos(d.latitude*DEG2RAD));
     const double h=std::cos(reduced)*std::cos(delta), height=std::sin(reduced);
     if(visible)*visible=height*std::sin(b)+h*std::cos(b)>0;

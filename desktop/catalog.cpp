@@ -610,6 +610,7 @@ const QVector<Tool>& observingTools(){
             {"celestial-north","相机天北角（顺时针）",0.,-180,180,2},
             {"mirrored","画面镜像",QString("0"),0,0,0,{"0","1"},false,{},false,false,{"关闭","启用"}},
             {"fit-ring-axis","土星环辅助确定轴线",QString("1"),0,0,0,{"0","1"},false,{},false,false,{"关闭","启用"}},
+            {"fit-jupiter-axis","从木星云带拟合轴线",QString("1"),0,0,0,{"0","1"},false,{},false,false,{"关闭","启用"}},
             {"cx","圆心 X（−1 自动）",-1.,-1,64000,2},
             {"cy","圆心 Y（−1 自动）",-1.,-1,64000,2},
             {"radius","赤道半径 px（0 自动）",0.,0,64000,2},

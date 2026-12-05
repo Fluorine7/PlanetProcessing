@@ -1014,14 +1014,21 @@ QMdiSubWindow* Workspace::openTool(const Tool& tool,const QVariantMap& preset,co
     }
     if(auto* mode=fieldControls.value("geometry-mode")){
         auto* view=fieldControls.value("view");
+        auto* targetControl=fieldControls.value("target");
         auto update=[=]{
             const bool manual=mode->value()=="manual",features=view->value()=="叠印表面特征";
+            auto body=targetControl->value().toString();
+            if(body=="auto")body=observationBody(input->path());
             for(const auto* key:{"ratio","pa","latitude"})form->setRowVisible(fieldControls.value(key),manual);
-            for(const auto* key:{"celestial-north","fit-ring-axis"})form->setRowVisible(fieldControls.value(key),!manual);
+            form->setRowVisible(fieldControls.value("celestial-north"),!manual);
+            form->setRowVisible(fieldControls.value("fit-ring-axis"),!manual&&(body.isEmpty()||body=="Saturn"));
+            form->setRowVisible(fieldControls.value("fit-jupiter-axis"),!manual&&(body.isEmpty()||body=="Jupiter"));
             for(const auto* key:{"labels","feature"})form->setRowVisible(fieldControls.value(key),features);
             for(auto* field:fileControls)if(field->objectName()=="file_solar-regions")form->setRowVisible(field->parentWidget(),features);
         };
         connect(mode,&ParameterControl::valueChanged,pane,update);
+        connect(targetControl,&ParameterControl::valueChanged,pane,update);
+        connect(input,&AssetInput::pathChanged,pane,update);
         connect(view,&ParameterControl::valueChanged,pane,update);update();
     }
     if(auto* automatic=fieldControls.value("reference-auto")){

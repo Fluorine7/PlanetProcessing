@@ -83,6 +83,8 @@ void Workspace::showMeasurementTable(const QString& path){
     if(geometry){
         QStringList summary{data["body"].toString(),data["utc"].toString(),QFileInfo(data["source"].toString()).fileName()};
         summary.removeAll(QString{});
+        if(data["axis_source"]=="cloud-belts")summary<<"轴线取自木星云带，北端按相机方向选取";
+        if(data["axis_source"]=="camera-fallback")summary<<"云带证据不足，使用相机方向";
         if(data["grid_spacing_deg"].toDouble()>0)
             summary<<QString("%1，间隔 %2°").arg(data["grid_reference"]=="planetographic"?"观测时刻经纬网":"相对盘心经纬网")
                 .arg(data["grid_spacing_deg"].toDouble());

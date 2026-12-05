@@ -9,11 +9,63 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <algorithm>
+#include <array>
 #include <optional>
 
 namespace {
 constexpr double rad=sms::pi/180.;
 struct Geometry {double x,y,r;};
+
+struct BeltScore {double power=0,coherence=0,level=0;bool bothBelts=false;};
+
+// At the equator, a cloud belt crosses several nearly parallel chords at the
+// same latitude. Suppress broad limb shading before comparing their profiles.
+BeltScore beltScore(const sms::Image& mono,Geometry g,double angle){
+    constexpr int chords=13, samples=61, lag=5, length=samples-2*lag;
+    std::array<double,length> profile{};
+    double energy=0,level=0;
+    const auto c=std::cos(angle),s=std::sin(angle);
+    for(int j=0;j<chords;++j){
+        const double u=g.r*1.12*(double(j)/(chords-1)-.5);
+        std::array<double,samples> light;
+        for(int i=0;i<samples;++i){
+            const double v=g.r*1.16*(double(i)/(samples-1)-.5);
+            light[i]=mono.sample(float(g.x+c*u+s*v),float(g.y+s*u-c*v));
+            level+=std::abs(light[i]);
+        }
+        std::array<double,length> contrast;
+        double mean=0;
+        for(int i=0;i<length;++i){
+            contrast[i]=light[i+lag]-.5*(light[i]+light[i+2*lag]);
+            mean+=contrast[i]/length;
+        }
+        for(int i=0;i<length;++i){
+            const double v=contrast[i]-mean;
+            profile[i]+=v/chords;energy+=v*v;
+        }
+    }
+    double power=0;
+    for(double v:profile)power+=v*v/length;
+    const double dip=-.5*std::sqrt(power);
+    const bool belts=*std::min_element(profile.begin()+4,profile.begin()+length/2-2)<dip&&
+                     *std::min_element(profile.begin()+length/2+3,profile.end()-4)<dip;
+    return {power,energy>0?power*chords*length/energy:0,level/(samples*chords),belts};
+}
+
+std::optional<double> jupiterBeltAxis(const sms::Image& mono,Geometry disk,double north){
+    if(disk.r<12||std::min({disk.x,disk.y,mono.w-1-disk.x,mono.h-1-disk.y})<.82*disk.r)return {};
+    BeltScore best;double angle=0;
+    auto test=[&](double degrees){
+        auto score=beltScore(mono,disk,degrees*rad);
+        if(score.power>best.power){best=score;angle=degrees;}
+    };
+    for(int deg=0;deg<180;deg+=3)test(deg);
+    const auto coarse=angle;
+    for(int i=-5;i<=5;++i)test(coarse+i*.5);
+    if(!best.bothBelts||best.coherence<.55||std::sqrt(best.power)<.009*best.level||
+       best.power<=2*beltScore(mono,disk,(angle+90)*rad).power)return {};
+    return north+std::remainder(angle*rad-north,sms::pi);
+}
 
 struct RingSeed {Geometry center;double angle;};
 std::optional<RingSeed> saturnSeed(const sms::Image& mono,double ratio,double north){
@@ -70,9 +122,11 @@ std::optional<RingSeed> saturnSeed(const sms::Image& mono,double ratio,double no
     return RingSeed{{(cx+s*displacement)/scale,(cy-c*displacement)/scale,r/scale},angle};
 }
 
-Geometry refine(const sms::Image& source,Geometry seed,double ratio,double pa,bool ringed=false){
+enum class Limb { General, RingedSaturn, Jupiter };
+Geometry refine(const sms::Image& source,Geometry seed,double ratio,double pa,Limb limb=Limb::General){
     const auto scale=std::min(1.,900./std::max(source.w,source.h));
-    const auto image=scale<1?sms::resize(sms::gray(source),qRound(source.w*scale),qRound(source.h*scale)):sms::gray(source);
+    auto image=scale<1?sms::resize(sms::gray(source),qRound(source.w*scale),qRound(source.h*scale)):sms::gray(source);
+    if(limb==Limb::Jupiter)image=sms::blur(image,1.3f);
     Geometry fit{seed.x*scale,seed.y*scale,seed.r*scale};
     const double c=std::cos(pa),s=std::sin(pa);
     const double band=std::clamp(fit.r*.16,3.,42.);
@@ -81,7 +135,7 @@ Geometry refine(const sms::Image& source,Geometry seed,double ratio,double pa,bo
         QVector<Edge> edges;
         for(int i=0;i<96;++i){
             const double a=i*2*sms::pi/96;
-            if(ringed&&std::abs(std::sin(a))<.35)continue;
+            if(limb==Limb::RingedSaturn&&std::abs(std::sin(a))<.35)continue;
             const double x=c*std::cos(a)+s*ratio*std::sin(a),y=s*std::cos(a)-c*ratio*std::sin(a);
             const double distance=std::max(1.3,fit.r*.012);
             auto value=[&](double r){return image.sample(float(fit.x+x*r),float(fit.y+y*r));};
@@ -91,7 +145,10 @@ Geometry refine(const sms::Image& source,Geometry seed,double ratio,double pa,bo
                    fit.y+y*(r+2*distance)<1||fit.y+y*(r+2*distance)>=image.h-1)continue;
                 const double inner=.5*(value(r-distance)+value(r-2*distance));
                 const double outer=.5*(value(r+distance)+value(r+2*distance));
-                const double quality=(inner-outer)*std::max(.35,1-.7*std::abs(r-fit.r)/band);
+                // On a limb-darkened Jupiter the threshold seed is several pixels
+                // inside the edge. Let the outward gradient locate the limb.
+                const double prior=limb==Limb::Jupiter?1.:std::max(.35,1-.7*std::abs(r-fit.r)/band);
+                const double quality=(inner-outer)*prior;
                 if(quality>best){best=quality;at=r;}
             }
             if(best>.018)edges.append({a,at,best});
@@ -121,7 +178,7 @@ std::optional<SaturnOutline> fitSaturnOutline(const sms::Image& image,double rat
     const auto rings=saturnSeed(sms::gray(image),ratio,northRadians);
     if(!rings)return {};
     const double angle=useRingAxis?rings->angle:northRadians;
-    const auto fit=refine(image,rings->center,ratio,angle,true);
+    const auto fit=refine(image,rings->center,ratio,angle,Limb::RingedSaturn);
     return SaturnOutline{fit.x,fit.y,fit.r,angle};
 }
 
@@ -141,10 +198,10 @@ sms::Image observingOverlay(const sms::Image& src,const Params& p,const sms::Obs
     const bool sky=utc.isValid()&&!id.isEmpty();
     const auto view=p.value("view","轮廓与定标");
     if(!sky&&view!="轮廓与定标")throw std::runtime_error("叠印特征或卫星需要天体名称和观测 UTC");
-    const bool manual=p.value("geometry-mode")=="manual"||!p.value("preset").isEmpty()||!sky;
+    const bool manual=p.value("geometry-mode")=="manual"||!p.value("preset").isEmpty();
     const double spacing=number(p,"grid",0,0,90);
     if(spacing>0&&spacing<1)throw std::runtime_error("经纬网间隔须为 0 或至少 1°");
-    if(!sky){
+    if(!sky&&(id!="Jupiter"||manual)){
         auto geometry=p;geometry["body"]=id;geometry["grid"]=QString::number(spacing);
         auto metadata=observation;
         auto out=planetImage(src,"diskgrid",geometry,metadata,&record);
@@ -153,7 +210,9 @@ sms::Image observingOverlay(const sms::Image& src,const Params& p,const sms::Obs
         record["grid_spacing_deg"]=spacing;record["grid_reference"]="relative";
         return out;
     }
-    auto diskInfo=disk(id,utc,{number(p,"longitude",0,-180,180),number(p,"latitude-site",0,-90,90),0});
+    Disk diskInfo;
+    if(sky)diskInfo=disk(id,utc,{number(p,"longitude",0,-180,180),number(p,"latitude-site",0,-90,90),0});
+    else diskInfo.aspect=diskInfo.polarRatio=bodyPolarRatio(id);
     const double sensor=number(p,"celestial-north",0,-180,180);
     const bool mirrored=p.value("mirrored","0")=="1";
     double angle=std::remainder(sensor+(mirrored?1:-1)*diskInfo.poleAngle,360.);
@@ -163,7 +222,13 @@ sms::Image observingOverlay(const sms::Image& src,const Params& p,const sms::Obs
     }
     double a=angle*rad;
     bool ringAxis=false;
+    const bool useBelts=id=="Jupiter"&&!manual&&p.value("fit-jupiter-axis","1")=="1";
+    std::optional<double> beltAxis;
     Geometry g{number(p,"cx",-1,-1,64000),number(p,"cy",-1,-1,64000),number(p,"radius",0,0,64000)};
+    auto fitBelts=[&](const sms::Image& mono,Geometry seed){
+        beltAxis=jupiterBeltAxis(mono,seed,a);
+        if(beltAxis){a=*beltAxis;angle=std::remainder(a/rad,360.);}
+    };
     if(g.x<0||g.y<0||g.r<1){
         const bool useAxis=!manual&&p.value("fit-ring-axis","1")=="1";
         const auto rings=id=="Saturn"?fitSaturnOutline(src,diskInfo.aspect,a,useAxis):std::optional<SaturnOutline>{};
@@ -175,23 +240,31 @@ sms::Image observingOverlay(const sms::Image& src,const Params& p,const sms::Obs
             }
         }else{
             auto mono=sms::gray(src);
-            solar::Image scalar;scalar.w=mono.w;scalar.h=mono.h;scalar.p=std::move(mono.p);
+            solar::Image scalar;scalar.w=mono.w;scalar.h=mono.h;scalar.p.swap(mono.p);
             const auto found=solar::detectDisk(scalar);
             if(!found.valid)throw std::runtime_error("找不到完整盘缘，请输入圆心及赤道半径");
-            fitted=refine(src,{found.x,found.y,found.r/std::sqrt(diskInfo.aspect)},diskInfo.aspect,a);
+            scalar.p.swap(mono.p);
+            Geometry seed{g.x<0?found.x:g.x,g.y<0?found.y:g.y,g.r<1?found.r/std::sqrt(diskInfo.aspect):g.r};
+            if(useBelts)fitBelts(mono,seed);
+            fitted=refine(mono,seed,diskInfo.aspect,a,id=="Jupiter"?Limb::Jupiter:Limb::General);
         }
         if(g.x<0)g.x=fitted.x;
         if(g.y<0)g.y=fitted.y;
         if(g.r<1)g.r=fitted.r;
-    }
+    }else if(useBelts)fitBelts(sms::gray(src),g);
     if(g.x>=src.w||g.y>=src.h||g.r<1||g.r>std::max(src.w,src.h)*4.)
         throw std::runtime_error("圆心或半径超出图像支持的范围");
     record={{"format","planetprocessing-disk-calibration/1"},{"source",p.value("source-file")},
         {"cx",g.x},{"cy",g.y},{"equatorial_radius_px",g.r},{"apparent_polar_radius_px",g.r*diskInfo.aspect},
         {"north_clockwise_deg",angle},{"disk_center_latitude_deg",diskInfo.latitude},{"width",src.w},{"height",src.h},
-        {"utc",utc.toUTC().toString(Qt::ISODateWithMs)},{"body",id},{"pole_angle_deg",diskInfo.poleAngle},
-        {"central_meridian_west_deg",diskInfo.west},{"arcsec_per_px",diskInfo.diameter/(2*g.r)},{"mirrored",mirrored},
-        {"ring_axis_fit",ringAxis},{"grid_spacing_deg",spacing},{"grid_reference","planetographic"}};
+        {"utc",utc.toUTC().toString(Qt::ISODateWithMs)},{"body",id},{"mirrored",mirrored},
+        {"ring_axis_fit",ringAxis},{"grid_spacing_deg",spacing},{"grid_reference",sky?"planetographic":"relative"}};
+    if(sky){
+        record["pole_angle_deg"]=diskInfo.poleAngle;
+        record["central_meridian_west_deg"]=diskInfo.west;
+        record["arcsec_per_px"]=diskInfo.diameter/(2*g.r);
+    }
+    if(id=="Jupiter")record["axis_source"]=manual?"manual":beltAxis?"cloud-belts":useBelts?"camera-fallback":"camera";
     const auto direction=[&](QPointF v){
         const double x=v.x()*g.r*(mirrored?-1:1),y=v.y()*g.r;
         return QPointF(g.x+x*std::cos(a)+y*std::sin(a),g.y+x*std::sin(a)-y*std::cos(a));

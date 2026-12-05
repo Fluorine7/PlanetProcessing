@@ -52,10 +52,21 @@ void ephemerides(){
     const auto regions=solarRegions("I. Regions with Sunspots. Locations Valid at 05/2400Z\nNmbr Location Lo Area Z LL NN Mag Type\n 3998 S12W10 291 80 HAX 01 01 ALPHA\nIA. H-alpha Plages without Spots\n");
     require(regions.size()==1&&regions.first().latitude==-12&&regions.first().east==-291,"NOAA SRS parser");
     const auto view=disk("Jupiter",time);
+    // Horizons observer quantities 14 and 17. East longitude, latitude and
+    // altitude of the terrestrial station are all zero. Horizons uses geodetic latitude.
+    const auto epochDisk=disk("Jupiter",at("2026-11-28T21:51:30.976Z"),{0,0,0});
+    const auto geodetic=std::atan(std::tan(epochDisk.latitude*sms::pi/180)/
+        (epochDisk.polarRatio*epochDisk.polarRatio))*180/sms::pi;
+    require(std::abs(epochDisk.west-157.516373)<.15&&std::abs(geodetic+.401200)<.05&&
+            std::abs(epochDisk.poleAngle-22.1540)<.15,"Jupiter observer geometry vs JPL Horizons");
     Feature center;center.east=-view.west;
     center.latitude=view.latitude;
     bool facing=false;const auto fit=project(center,view,&facing);
     require(facing&&std::hypot(fit.x(),fit.y())<1e-6,"observer-facing projection");
+    auto preceding=center;preceding.east+=20;
+    require(project(preceding,view,&facing).x()>.25&&facing,"east of the sub-observer meridian must project to image right");
+    auto following=center;following.east-=20;
+    require(project(following,view,&facing).x()<-.25&&facing,"a feature west of the observer meridian must approach from image left");
     const QVector<int> counts{2,4,8,5,1};
     const auto bodies=satelliteBodies();
     for(int i=0;i<bodies.size();++i){
@@ -131,8 +142,72 @@ void transitPipeline(const QString& exe){
     }
 }
 
+void jupiterCalibration(const QString& exe,const QTemporaryDir& files){
+    const QString utc="2026-11-28T21:51:31Z";
+    constexpr double cx=113.4,cy=99.7,r=77.5;
+    const auto q=bodyPolarRatio("Jupiter");
+    const auto input=files.filePath("Jupiter.fits");
+    for(const double angle:{-81.,34.,114.}){
+        const auto a=angle*sms::pi/180.;
+        sms::Image image(237,209);
+        for(int y=0;y<image.h;++y)for(int x=0;x<image.w;++x){
+            const double u=((x-cx)*std::cos(a)+(y-cy)*std::sin(a))/r;
+            const double v=((x-cx)*std::sin(a)-(y-cy)*std::cos(a))/(r*q);
+            const double rho=std::hypot(u,v);
+            const double limb=std::clamp((1-rho)*r*.7+.5,0.,1.);
+            const auto belt=[](double d){return std::exp(-d*d/.002);};
+            image.at(x,y)=float(.016+limb*(.33+.28*std::sqrt(std::max(0.,1-rho*rho))-.13*belt(v-.21)-.16*belt(v+.26)+.04*u));
+        }
+        const auto name=QString::number(angle);
+        const auto src=files.filePath("Jupiter-"+name+".fits");
+        sms::writeFits(src.toStdWString(),image);
+        const auto measure=[&](const QString& tag,QStringList params){
+            return worker(exe,QStringList{"disk-calibration",src,files.filePath(name+tag+".fits"),"target","auto","grid","15"}+params)["geometry"].toObject();
+        };
+        const auto sky=measure("sky",{"utc",utc,"celestial-north",name});
+        const auto relative=measure("relative",{"celestial-north",name});
+        for(const auto m:{sky,relative}){
+            require(m["axis_source"]=="cloud-belts"&&std::abs(m["north_clockwise_deg"].toDouble()-angle)<2,
+                    "failed to fit rotated belts or resolve their north with the camera");
+            require(std::hypot(m["cx"].toDouble()-cx,m["cy"].toDouble()-cy)<1.5&&std::abs(m["equatorial_radius_px"].toDouble()-r)<2,
+                    "rotated Jupiter limb location");
+        }
+        require(relative["grid_reference"]=="relative"&&!relative.contains("central_meridian_west_deg")&&
+                sky["grid_reference"]=="planetographic"&&sky.contains("central_meridian_west_deg"),"untimed Jupiter grid invented a longitude");
+        // Exercise the rendered overlay independently of its reported angle.
+        measure("outline",{"celestial-north",name,"grid","0"});
+        const auto mesh=sms::readImage(files.filePath(name+"relative.fits").toStdWString());
+        const auto outline=sms::readImage(files.filePath(name+"outline.fits").toStdWString());
+        auto hits=[&](double direction){
+            int n=0;
+            for(int t=-42;t<=42;++t){
+                const int x=qRound(cx+t*std::cos(direction)),y=qRound(cy+t*std::sin(direction));
+                bool marked=false;
+                for(int dy=-1;dy<=1;++dy)for(int dx=-1;dx<=1;++dx)
+                    marked|=mesh.at(x+dx,y+dy,1)-outline.at(x+dx,y+dy,1)>.025;
+                if(marked)++n;
+            }
+            return n;
+        };
+        require(hits(a)>79&&hits(a+25*sms::pi/180)<60,"rendered equator must follow the known cloud belts");
+        const auto manual=measure("manual",{"utc",utc,"geometry-mode","manual","pa","8"});
+        require(manual["north_clockwise_deg"]==8&&manual["axis_source"]=="manual","belts overrode manual orientation");
+        const auto disabled=measure("disabled",{"utc",utc,"fit-jupiter-axis","0"});
+        require(disabled["axis_source"]=="camera"&&disabled["north_clockwise_deg"]!=sky["north_clockwise_deg"],"camera orientation override");
+    }
+    sms::Image smooth(180,180);
+    for(int y=0;y<180;++y)for(int x=0;x<180;++x){
+        const double d=std::hypot((x-90.)/61,(y-90.)/(61*q));
+        smooth.at(x,y)=float(.05+.7*std::sqrt(std::max(0.,1.-d*d)));
+    }
+    sms::writeFits(input.toStdWString(),smooth);
+    auto m=worker(exe,{"disk-calibration",input,files.filePath("smooth.fits"),"target","auto","celestial-north","17"})["geometry"].toObject();
+    require(m["axis_source"]=="camera-fallback"&&m["north_clockwise_deg"]==17,"a smooth, unbanded disk reported a belt detection");
+}
+
 void calibration(const QString& exe){
     QTemporaryDir files;require(files.isValid(),"temporary disk fixture");
+    jupiterCalibration(exe,files);
     const auto input=files.filePath("Moon.fits"),output=files.filePath("overlay.fits");
     sms::Image image(320,260);
     for(int y=0;y<image.h;++y)for(int x=0;x<image.w;++x){

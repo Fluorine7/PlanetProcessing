@@ -35,6 +35,7 @@ using Progress = std::function<bool(int,int)>;
 
 QStringList bodies();
 QString bodyLabel(const QString& id);
+double bodyPolarRatio(const QString& id);
 QStringList featureBodies();
 QStringList satelliteBodies();
 Disk disk(const QString&,const QDateTime&,Site={});
