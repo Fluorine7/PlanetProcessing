@@ -457,6 +457,17 @@ void PreviewWindow::startJob(){
     const bool full=first.values.value("preview-range")=="完整帧范围"||reuse||exactCount;
     const bool canSample=script||((tool.engine==Engine::Stack&&tool.command=="stack"&&tool.id!="as3-stack")&&
         std::any_of(tool.fields.cbegin(),tool.fields.cend(),[](const auto& field){return field.key=="step";}));
+    if(tool.id=="solar-transit-search"&&!full){
+        try{
+            const sms::SerReader reader(source.toStdWString(),nullptr,sms::SequenceMetadata::Preview);
+            const auto from=first.values.value("first",0).toInt(),to=first.values.value("last",-1).toInt();
+            const qint64 finish=to<0?qint64(reader.info.frames)-1:to;
+            if(from>=0&&finish>=from&&finish<reader.info.frames&&finish-from>=240){
+                first.values["last"]=from+239;
+                jobSampling=QString("预览连续帧 %1–%2").arg(from+1).arg(from+240);
+            }
+        }catch(const std::exception&){}
+    }
     if(canSample||alignmentPreview){
         if(reuse)jobSampling="完整预览 · 按已有质量记录";
         else if(full)jobSampling="完整帧范围预览";
@@ -543,6 +554,20 @@ void PreviewWindow::presentJob(const Tool& tool,const QString& output,const QByt
         return;
     }
     const auto data=QJsonDocument::fromJson(reply).object();
+    if(tool.id=="solar-transit-search"){
+        QFile file(output);
+        if(!file.open(QIODevice::ReadOnly))return;
+        const auto record=QJsonDocument::fromJson(file.readAll()).object();
+        const auto events=record["events"].toArray();
+        const auto path=record["source"].toString();
+        if(isSequence(path)){
+            const int frame=events.isEmpty()?record["first"].toInt():events.first().toObject()["peak"].toInt();
+            jobSampling=QString("凌日候选 %1 · 搜索帧 %2–%3")
+                .arg(events.size()).arg(record["first"].toInt()+1).arg(record["last"].toInt()+1);
+            presentMedia(path,frame);
+        }else if(!jobPublished)presentText("无法打开凌日候选的原素材");
+        return;
+    }
     if(tool.id=="latitude-convert"||tool.id=="surface-distance"||tool.id=="longitude-rate"||tool.id=="wj-measurement-time"){
         if(jobPublished)return;
         const auto record=data[tool.id=="wj-measurement-time"?"measurement":"coordinates"].toObject();

@@ -1,0 +1,7 @@
+<RCC>
+    <qresource prefix="/observing">
+        <file>iau-features.tsv</file>
+        <file>surface_catalog.json</file>
+        <file>triton.bin</file>
+    </qresource>
+</RCC>

@@ -4,6 +4,7 @@
 #include "process_drag.h"
 #include <QtWidgets>
 #include "astronomy.h"
+#include "observing.h"
 #include <cmath>
 
 namespace {
@@ -12,6 +13,7 @@ struct EphemerisRow {
     QString body,raw;
     QMap<QString,double> cm;
     double altitude=0,longitude=0,latitude=0;
+    pp::observing::Disk disk;
 };
 class EphemerisRun final : public QObject {
 public:
@@ -53,7 +55,16 @@ private:
         }else if(target==BODY_SATURN){row.cm["CM III"]=west(axis.spin);row.cm["CM I"]=west(227.2037+844.3*emission.tt);}
         else row.cm["CM"]=west(axis.spin);
         QStringList fields;for(auto i=row.cm.cbegin();i!=row.cm.cend();++i)fields<<i.key()+" = "+QString::number(i.value(),'f',2)+"°";
-        fields<<"Alt. = "+QString::number(sky.altitude,'f',2)+"°";row.raw=fields.join("   ");received(row);
+        fields<<"Alt. = "+QString::number(sky.altitude,'f',2)+"°";
+        try{row.disk=pp::observing::disk(body,now,{lon,lat,0});}
+        catch(const std::exception& e){finished(QString::fromUtf8(e.what()));return;}
+        const auto& d=row.disk;
+        fields<<QString("\n赤经 %1 h   赤纬 %2°   方位 %3°")
+            .arg(d.ra,0,'f',5).arg(d.dec,0,'f',4).arg(d.azimuth,0,'f',2);
+        fields<<QString("\n视直径 %1″   地距 %2 AU   P %3°   B₀ %4°   照明 %5%")
+            .arg(d.diameter,0,'f',2).arg(d.distance,0,'f',6).arg(d.poleAngle,0,'f',2).arg(d.latitude,0,'f',2).arg(d.light*100,0,'f',1);
+        if(body=="Moon")fields<<QString("\n天平动 经度 %1°   纬度 %2°").arg(d.librationEast,0,'f',2).arg(d.librationNorth,0,'f',2);
+        row.raw=fields.join("   ");received(row);
         if(--remaining==0)finished({});
         else{now=now.addSecs(step);timer.start(0);}
     }
@@ -104,7 +115,7 @@ QMdiSubWindow* Workspace::openEphemeris(const QVariantMap& preset,bool timeline)
         const bool multiple=index==1;
         form->setRowVisible(count,multiple);form->setRowVisible(seconds,multiple);
         table->setVisible(multiple);csv->setVisible(multiple);stop->setVisible(multiple);
-        result->setMaximumHeight(multiple?62:QWIDGETSIZE_MAX);run->setText(multiple?"预览时间表":"预览星历");
+        result->setMaximumHeight(multiple?108:QWIDGETSIZE_MAX);run->setText(multiple?"预览时间表":"预览星历");
     };
     updateMode(mode->currentIndex());connect(mode,&QComboBox::currentIndexChanged,pane,updateMode);
     w->resize(670,mode->currentIndex()==1?545:395);w->show();
@@ -120,6 +131,7 @@ QMdiSubWindow* Workspace::openEphemeris(const QVariantMap& preset,bool timeline)
         system->clear();system->addItems(r.cm.keys());int choice=system->findText(previous);
         if(choice<0)choice=system->findText("CM III");system->setCurrentIndex(std::max(0,choice));map->setEnabled(!r.cm.isEmpty());
         handle->setEnabled(map->isEnabled());
+        result->setPlainText(r.body+"   "+r.utc.toString("yyyy-MM-dd HH:mm:ss 'UTC'")+"\n"+r.raw);
     };
     connect(table,&QTableWidget::itemSelectionChanged,pane,refresh);
     auto parameters=[=]{
@@ -131,11 +143,14 @@ QMdiSubWindow* Workspace::openEphemeris(const QVariantMap& preset,bool timeline)
     });
     connect(csv,&QPushButton::clicked,pane,[=]{
         auto path=QFileDialog::getSaveFileName(pane,"导出星历时间表",{},"CSV (*.csv)");if(path.isEmpty())return;
-        QByteArray bytes="utc,body,observer_longitude_east_deg,observer_latitude_north_deg,cm_deg,cm_i_deg,cm_ii_deg,cm_iii_deg,altitude_deg\r\n";
+        QByteArray bytes="utc,body,observer_longitude_east_deg,observer_latitude_north_deg,cm_deg,cm_i_deg,cm_ii_deg,cm_iii_deg,altitude_deg,ra_hours,dec_deg,azimuth_deg,diameter_arcsec,distance_au,p_deg,b0_deg,illuminated_fraction\r\n";
         for(const auto& r:*rows){
             QStringList cells{r.utc.toString(Qt::ISODate),r.body,QString::number(r.longitude,'g',12),QString::number(r.latitude,'g',12)};
             for(const auto* key:{"CM","CM I","CM II","CM III"})cells<<(r.cm.contains(key)?QString::number(r.cm.value(key),'g',12):QString());
-            cells<<QString::number(r.altitude,'g',12);bytes+=cells.join(',').toUtf8()+"\r\n";
+            const auto& d=r.disk;
+            for(double value:{r.altitude,d.ra,d.dec,d.azimuth,d.diameter,d.distance,d.poleAngle,d.latitude,d.light})
+                cells<<QString::number(value,'g',12);
+            bytes+=cells.join(',').toUtf8()+"\r\n";
         }
         QSaveFile file(path);if(!file.open(QIODevice::WriteOnly)||file.write(bytes)!=bytes.size()||!file.commit())result->setPlainText(file.errorString());
         else result->setPlainText("已保存  "+path);

@@ -38,6 +38,7 @@ const QVector<Tool>& containerTools();
 const QVector<Tool>& scriptTools();
 const Tool& ephemerisTool();
 const Tool& ephemerisTableTool();
+const QVector<Tool>& observingTools();
 QString observationBody(const QString& text);
 const Tool* findTool(const QString&);
 const Tool* restoreTool(const QString& id,QVariantMap& params,const QString& input={});

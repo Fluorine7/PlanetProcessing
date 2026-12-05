@@ -323,6 +323,10 @@ Workspace::Workspace(const QString& settingsPath) : settings(settingsPath,QSetti
         const auto path=QFileDialog::getOpenFileName(this,"打开录像分段表",resultsDir,"录像分段表 (*.ppsegments)");
         if(!path.isEmpty())segmentTable(path);
     });
+    fileMenu->addAction("打开太阳凌日记录…",this,[this]{
+        const auto path=QFileDialog::getOpenFileName(this,"打开太阳凌日记录",resultsDir,"凌日候选 (*.pptransits)");
+        if(!path.isEmpty())solarTransitReview(path);
+    });
     fileMenu->addAction("图像另存为…",this,&Workspace::exportImage,QKeySequence::SaveAs);
     fileMenu->addSeparator();
     fileMenu->addAction("选择结果目录…",this,[this]{auto path=QFileDialog::getExistingDirectory(this,"选择结果目录",resultsDir);
@@ -371,7 +375,7 @@ Workspace::Workspace(const QString& settingsPath) : settings(settingsPath,QSetti
     auto* dock=new QDockWidget("处理程序库",this);dock->setMinimumWidth(218);dock->setFeatures(QDockWidget::DockWidgetMovable|QDockWidget::DockWidgetFloatable);
     library=new QTreeWidget;library->setObjectName("processLibrary");library->setHeaderHidden(true);library->setIndentation(14);library->setIconSize({22,22});
     QMap<QString,QTreeWidgetItem*> groups;
-    for(const auto& tool:containerTools()+scriptTools()+catalog()+QVector<Tool>{ephemerisTool(),ephemerisTableTool()}){
+    for(const auto& tool:containerTools()+scriptTools()+catalog()+observingTools()+QVector<Tool>{ephemerisTool(),ephemerisTableTool()}){
         if(QStringList{"wj-original","wj-measure","wj-image-derotation","wj-rgb-derotation","wj-video-derotation",
                        "best","ranked-export","astro-original","imppg-channel"}.contains(tool.id))continue;
         const auto* family=modesFor(tool.id);
@@ -663,6 +667,7 @@ void Workspace::openAsset(const QString& path){
         note(message);return;
     }
     if(path.endsWith(".ppsegments",Qt::CaseInsensitive)){segmentTable(path);return;}
+    if(path.endsWith(".pptransits",Qt::CaseInsensitive)){solarTransitReview(path);return;}
     if(path.endsWith(".pprank",Qt::CaseInsensitive)||QFileInfo(path).fileName().compare("analysis.json",Qt::CaseInsensitive)==0){
         analysisPlot(path);return;
     }
@@ -926,6 +931,7 @@ QMdiSubWindow* Workspace::openTool(const Tool& tool,const QVariantMap& preset,co
         }
         return openEphemeris(p,tool.id==ephemerisTableTool().id);
     }
+    if(tool.id=="observation-planner"||tool.id=="surface-atlas"||tool.id=="satellite-view")return openObserving(tool,preset,target);
     if(tool.command.isEmpty())return openContainer(tool,preset,target);
     auto* pane=new ProcessPane;auto* layout=new QVBoxLayout(pane);layout->setContentsMargins(15,12,15,12);
     auto* form=new QFormLayout;
@@ -1560,7 +1566,7 @@ QMdiSubWindow* Workspace::openTool(const Tool& tool,const QVariantMap& preset,co
             const auto products=productPaths(jobTool,output,bytes);
             if(products.size()==1)message+=stackFramesSummary(products.front())+drizzleSummary(products.front());
         }
-        if(jobTool.id=="diskgrid"){
+        if(jobTool.id=="diskgrid"||jobTool.id=="disk-calibration"){
             const auto m=QJsonDocument::fromJson(bytes).object()["geometry"].toObject();
             message+=QString("\n圆心 (%1, %2)  ·  赤道半径 %3 px").arg(m["cx"].toDouble(),0,'f',1).arg(m["cy"].toDouble(),0,'f',1).arg(m["equatorial_radius_px"].toDouble(),0,'f',1);
         }
@@ -1613,6 +1619,8 @@ void Workspace::addResult(const Tool& tool,const QString& output,const QByteArra
     if(tool.engine==Engine::Stack&&tool.command=="stack"&&paths.size()>1)showStackResults(paths);
     if(tool.id=="analyze"&&openAnalysis)analysisPlot(QDir(output).filePath("analysis.json"));
     if(tool.id=="segment-plan"&&copy)segmentTable(output);
+    if(tool.id=="solar-transit-search")solarTransitReview(output);
+    if(tool.id=="disk-calibration")showMeasurementTable(output+".geometry.json");
     auto data=QJsonDocument::fromJson(bytes).object();
     if(tool.id=="disk-atlas")note(QString("地图覆盖 %1% · 覆盖图  %2").arg(100*data["covered_fraction"].toDouble(),0,'f',1).arg(data["coverage"].toString()));
     if(tool.id=="animate"||tool.id=="as3"||(tool.id=="segment-export"&&data["segments"].toInt()>1)){

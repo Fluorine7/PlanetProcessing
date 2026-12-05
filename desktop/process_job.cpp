@@ -185,7 +185,7 @@ QString prepareJob(const Tool& tool,const QString& input,const QVariantMap& para
 QStringList productPaths(const Tool& tool,const QString& output,const QByteArray& reply){
     if(tool.id=="analyze")return {QDir(output).filePath("reference.tif")};
     const auto data=QJsonDocument::fromJson(reply).object();
-    if(tool.id=="segment-plan")return {};
+    if(tool.id=="segment-plan"||tool.id=="solar-transit-search")return {};
     if(tool.id=="disk-atlas")return {data["file"].toString()};
     if(tool.id=="segment-export")return data["segments"].toInt()==1?QStringList{data["first_file"].toString()}:QStringList{};
     if((tool.engine==Engine::Stack&&tool.command=="stack")||(tool.id=="extract-channel"&&data.contains("outputs"))){

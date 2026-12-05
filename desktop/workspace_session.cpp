@@ -59,7 +59,7 @@ QVariantMap captureWindow(QMdiSubWindow* w,const QDir& base){
         return {{"kind","process"},{"id",form->id},{"params",mapParameters(*findTool(form->id),form->capture(),base,false)},
             {"input",storedPath(base,selector?selector->path():QString(),false)},{"holdInput",selector&&selector->hasHeldPath()}};
     }
-    for(const auto* key:{"rankingReport","segmentPlan","measurementPath"})if(w->property(key).isValid())
+    for(const auto* key:{"rankingReport","segmentPlan","measurementPath","solarTransitRecord"})if(w->property(key).isValid())
         return {{"kind",key},{"path",storedPath(base,w->property(key).toString(),false)}};
     return {};
 }
@@ -131,9 +131,10 @@ bool Workspace::loadWorkspace(const QString& path,QString& message){
             const auto* t=restoreTool(entry.value("id").toString(),params,input);if(!t)continue;
             w=openTool(*t,mapParameters(*t,params,base,true),input);
             if(auto* selector=w->findChild<AssetInput*>("input"))selector->setPath(input,entry.value("holdInput").toBool());
-        }else if(kind=="rankingReport"||kind=="segmentPlan"||kind=="measurementPath"){
+        }else if(kind=="rankingReport"||kind=="segmentPlan"||kind=="measurementPath"||kind=="solarTransitRecord"){
             const auto p=resolve(entry.value("path"));if(!available(p))continue;
-            if(kind=="rankingReport")analysisPlot(p);else if(kind=="segmentPlan")segmentTable(p);else showMeasurementTable(p);
+            if(kind=="rankingReport")analysisPlot(p);else if(kind=="segmentPlan")segmentTable(p);
+            else if(kind=="solarTransitRecord")solarTransitReview(p);else showMeasurementTable(p);
             for(auto* existing:area->subWindowList())if(existing->property(kind.toLatin1().constData())==p){w=existing;break;}
         }
         if(!w)continue;

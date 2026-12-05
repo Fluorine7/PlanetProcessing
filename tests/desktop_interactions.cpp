@@ -1240,6 +1240,36 @@ int main(int argc,char** argv) {
         QImage fixture(56,40,QImage::Format_RGB32);fixture.fill(QColor(90,40,20));require(fixture.save(a),"write image A");
         fixture.fill(QColor(45,112,96));require(fixture.save(b),"write image B");
         Workspace host(dir.filePath("settings.ini"));host.resultsDir=dir.filePath("results");
+        if(app.arguments().value(1)=="--observing"){
+            host.show();
+            auto* atlas=host.openTool(*findTool("surface-atlas"),{{"body","Moon"},{"utc","2024-04-08T18:42:00Z"}});
+            auto* catalog=atlas->findChild<QTableWidget*>("observingFeatures");
+            atlas->findChild<QLineEdit*>("observingFeatureSearch")->setText("Tycho");
+            until([&]{return catalog->rowCount()>0;});
+            require(catalog->item(0,0)->text().contains("Tycho"),"surface atlas search");
+            auto* planner=host.openTool(*findTool("observation-planner"),{{"mode",3},{"utc","2019-11-11T00:00:00Z"},{"end","2019-11-12T00:00:00Z"}});
+            auto* run=planner->findChild<QPushButton*>("observingRun");run->click();
+            until([&]{return run->isEnabled();});
+            auto* events=planner->findChild<QTableWidget*>("observingEvents");
+            require(events->rowCount()==1&&events->item(0,4)->text()=="行星凌日","planner form and search");
+            auto* moons=host.openTool(*findTool("satellite-view"),{{"body","Saturn"},{"utc","2024-04-08T18:42:00Z"}});
+            until([&]{return moons->findChild<QTableWidget*>("observingMoons")->rowCount()==8;});
+            auto* detector=host.openTool(*findTool("solar-transit-search"));
+            require(detector->findChild<QPushButton*>("previewButton"),"transit preview control");
+            require(request(detector)->tool.id=="solar-transit-search","native transit drag");
+            QString error;
+            require(host.saveWorkspace(dir.filePath("observing.ppworkspace"),error),"observing workspace save");
+            const auto record=dir.filePath("example.pptransits");
+            QFile file(record);require(file.open(QIODevice::WriteOnly),"write transit record fixture");
+            QJsonObject data{{"format","planetprocessing.solar-transits/1"},{"source",dir.filePath("online.ser")},
+                {"source_stamp","42"},{"frames",120},{"first",0},{"last",119},{"events",QJsonArray{QJsonObject{
+                    {"clip_first",7},{"first",12},{"peak",16},{"last",19},{"clip_last",24},{"detections",7},{"contrast",.44}}}}};
+            file.write(QJsonDocument(data).toJson());file.close();
+            host.openAsset(record);
+            auto* review=host.findChild<QTableWidget*>("solarTransitEvents");
+            require(review&&review->rowCount()==1&&review->item(0,1)->text()=="17","review record frame indexing");
+            return 0;
+        }
         if(app.arguments().value(1)=="--preview-playback"){checkPreviewPlayback(host,dir,app.arguments().value(2));return 0;}
         if(app.arguments().value(1)=="--framewise-video"){checkFramewiseSequence(host,dir);return 0;}
         if(app.arguments().value(1)=="--channel-outputs"){checkChannelOutputs(host,dir,a);return 0;}

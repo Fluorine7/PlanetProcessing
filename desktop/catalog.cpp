@@ -509,6 +509,7 @@ const QVector<Tool>& scriptTools(){
 }
 const Tool* findTool(const QString& id) {
     if(id==ephemerisTool().id)return &ephemerisTool();
+    for(const auto& tool:observingTools())if(id==tool.id)return &tool;
     if(id==ephemerisTableTool().id)return &ephemerisTableTool();
     for(const auto& t:catalog())if(t.id==id)return &t;
     for(const auto& t:containerTools())if(t.id==id)return &t;
@@ -580,6 +581,47 @@ const Tool& ephemerisTableTool(){
     static const Tool t{"wj-table","星历时间表",ephemerisTool().group,"表",Input::Image,Engine::Image,{},{}};
     return t;
 }
+const QVector<Tool>& observingTools(){
+    static const QVector<Tool> tools{
+        {"observation-planner","观测计划与天象","观测与天体图鉴","历",Input::Image,Engine::Image,{},{}},
+        {"surface-atlas","日月行星与卫星表面图鉴","观测与天体图鉴","图",Input::Image,Engine::Image,{},{}},
+        {"satellite-view","行星卫星星历","观测与天体图鉴","卫",Input::Image,Engine::Image,{},{}},
+        {"disk-calibration","盘面定标与特征叠印","观测与天体图鉴","⊕",Input::Image,Engine::Image,"disk-calibration",{
+            {"view","输出",QString("轮廓与定标"),0,0,0,{"轮廓与定标","叠印表面特征","叠印卫星与影点"}},
+            {"target","天体",QString("Jupiter"),0,0,0,{"Sun","Moon","Mercury","Venus","Mars","Jupiter","Saturn","Uranus","Neptune"},
+                false,{},false,false,{"太阳","月球","水星","金星","火星","木星","土星","天王星","海王星"}},
+            {"utc","观测 UTC（留空读素材）",QString()},
+            {"longitude","观测站东经",0.,-180,180,3},
+            {"latitude-site","观测站北纬",0.,-90,90,3},
+            {"celestial-north","相机天北角（顺时针）",0.,-180,180,2},
+            {"mirrored","画面镜像",QString("0"),0,0,0,{"0","1"},false,{},false,false,{"关闭","启用"}},
+            {"fit-ring-axis","土星环辅助确定轴线",QString("1"),0,0,0,{"0","1"},false,{},false,false,{"关闭","启用"}},
+            {"cx","圆心 X（−1 自动）",-1.,-1,64000,2},
+            {"cy","圆心 Y（−1 自动）",-1.,-1,64000,2},
+            {"radius","赤道半径 px（0 自动）",0.,0,64000,2},
+            {"feature","筛选特征名称",QString()},
+            {"labels","最多叠印标签",12,1,100},
+            {"solar-regions","NOAA 太阳活动区公报",QString(),0,0,0,{},true,"文本公报 (*.txt *.srs)"}}},
+        {"solar-transit-search","太阳录像凌日搜索","时间序列","凌",Input::Sequence,Engine::Image,"solar-transit-search",{
+            {"first","起始帧（从 0 开始）",0,0,1000000000},
+            {"last","末帧（−1 为结尾）",-1,-1,1000000000},
+            {"darkening","暗化阈值（%）",10.,1,80,1},
+            {"noise-sigma","噪声阈值（σ）",5.,1,15,1},
+            {"track-frames","最少检测帧数",3,3,60},
+            {"filter","候选筛选",QString("validated"),0,0,0,{"validated","sensitive"},false,{},false,false,{"稳健","灵敏"}},
+            {"motion","最短轨迹（分析像素）",8.,1,100,1},
+            {"link","最大逐帧位移（分析像素）",55.,4,200,1},
+            {"gap","允许间断帧数",2,0,8},
+            {"min-area","最小目标面积（分析像素）",8,2,2000},
+            {"max-area","最大目标面积（%）",8.,.1,35,1},
+            {"resolution","分析图最大边长",768,160,1280},
+            {"background-frames","背景采样帧数",25,5,51},
+            {"padding","导出前后各保留帧数",5,0,500},
+            {"registration","搜索前配准",QString("1"),0,0,0,{"0","1"},false,{},false,false,{"关闭","启用"}},
+            {"preview-range","预览范围",QString("连续 240 帧"),0,0,0,{"连续 240 帧","完整帧范围"}}}}
+    };
+    return tools;
+}
 bool isImage(const QString& path) {
     static const QStringList formats={"fit","fits","fts","tif","tiff","png","jpg","jpeg","bmp"};
     return QFileInfo(path).isFile() && formats.contains(QFileInfo(path).suffix().toLower());
@@ -635,6 +677,7 @@ QString outputPath(const Tool& t,const QString& dir,const QString& input,const Q
         name+=params.value("sequence-output",format==t.fields.cend()?QVariant(serOutput):format->initial)==floatingOutput?".smslist":".ser";
     }else if(t.engine==Engine::Image && (t.input==Input::Image || t.command=="derotate-stack" || t.id=="extract-frame" || (acceptsStillAndSequence(t)&&isImage(input)))) name+=".fits";
     else if(t.id=="segment-plan")name+=".ppsegments";
+    else if(t.id=="solar-transit-search")name+=".pptransits";
     else if(t.id=="dark"||t.id=="flat") name+=".tif";
     else if(t.command=="export-ser"||t.id=="ranked-export"||t.id=="planet-screen"||t.id.startsWith("pipp-")) name+=".ser";
     else if(t.id=="as3") name+=".as3";

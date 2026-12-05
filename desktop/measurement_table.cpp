@@ -54,7 +54,8 @@ void Workspace::showMeasurementTable(const QString& path){
     const bool offset=data["format"]=="planetprocessing-offset-1";
     const bool latitude=data["format"]=="planetprocessing-latitude-1",distance=data["format"]=="planetprocessing-distance-1";
     const bool rate=data["format"]=="planetprocessing-rate-1";
-    const bool single=offset||latitude||distance||rate;
+    const bool geometry=data["format"]=="planetprocessing-disk-calibration/1";
+    const bool single=offset||latitude||distance||rate||geometry;
     const bool profile=data["format"]=="planetprocessing-profile-1";
     const auto channels=single?QJsonArray{data}:data[(drift||profile)?"rows":"channels"].toArray();
     if(channels.isEmpty()||(!drift&&!profile&&channels.size()!=1&&channels.size()!=3)||
@@ -62,7 +63,7 @@ void Workspace::showMeasurementTable(const QString& path){
         note("无法读取测量记录  "+path);return;
     }
     const bool background=path.endsWith(".background.json",Qt::CaseInsensitive);
-    const QString title=profile?"两点间强度剖面":rate?"经度漂移与风速换算":latitude?"行星纬度换算":distance?"两点球面距离":offset?"卫星相对位置测量":drift?"经度漂移测量":background?"背景梯度测量":"双图差异测量";
+    const QString title=geometry?"盘面定标":profile?"两点间强度剖面":rate?"经度漂移与风速换算":latitude?"行星纬度换算":distance?"两点球面距离":offset?"卫星相对位置测量":drift?"经度漂移测量":background?"背景梯度测量":"双图差异测量";
     auto* pane=new QWidget;auto* box=new QVBoxLayout(pane);
     auto* caption=new QLabel(background?QString("%1 个背景取样框   ·   %2").arg(data["samples"].toArray().size()).arg(data["mode"].toString()):
         QString("参考图像  %1\n每通道 %2 个线性像素，统计量使用输入减去参考的原始差值。").arg(QFileInfo(data["reference"].toString()).fileName()).arg(data["samples_per_channel"].toInteger()));
@@ -79,6 +80,7 @@ void Workspace::showMeasurementTable(const QString& path){
     if(rate)caption->setText(QString("地理纬度 %1°    经度系统周期 %2 h    经度递增方向：%3")
         .arg(data["latitude"].toDouble()).arg(data["reference_hours"].toDouble()).arg(data["longitude_positive"]=="prograde"?"顺自转":"逆自转"));
     if(distance)caption->setText(QString("起点 (%1°, %2°)    终点 (%3°, %4°)    纬度、经度").arg(data["lat1"].toDouble()).arg(data["lon1"].toDouble()).arg(data["lat2"].toDouble()).arg(data["lon2"].toDouble()));
+    if(geometry)caption->setText(data["body"].toString()+" · "+data["utc"].toString()+" · "+QFileInfo(data["source"].toString()).fileName());
     caption->setTextFormat(Qt::PlainText);caption->setWordWrap(true);box->addWidget(caption);
     QStringList columns{"通道"},keys;
     if(profile){
@@ -87,6 +89,9 @@ void Workspace::showMeasurementTable(const QString& path){
         columns=QStringList{"距起点（px）","X（px）","Y（px）"}+(mono?QStringList{"单色强度"}:QStringList{"R","G","B"});
         keys=QStringList{"distance","x","y"}+planes;
         box->addWidget(new ProfileChart(channels,planes,pane),1);
+    }else if(geometry){
+        columns={"圆心 X","圆心 Y","赤道半径 px","极半径 px","北向角 °","B₀ °","尺度 ″/px"};
+        keys={"cx","cy","equatorial_radius_px","apparent_polar_radius_px","north_clockwise_deg","disk_center_latitude_deg","arcsec_per_px"};
     }else if(latitude){columns={"极半径 / 赤道半径","行星地理纬度（°）","行星地心纬度（°）"};keys={"polar_ratio","planetographic_deg","planetocentric_deg"};}
     else if(rate){columns={"经度漂移（°/日）","顺自转相对风速（m/s）","特征恒星周期（h）","纬圈半径（km）"};keys={"degrees_per_day","prograde_m_s","sidereal_hours","parallel_radius_km"};}
     else if(distance){columns={"中心角（°）","参考球半径（km）","大圆弧长（km）"};keys={"angular_distance_deg","reference_radius_km","arc_km"};}
@@ -118,6 +123,15 @@ void Workspace::showMeasurementTable(const QString& path){
         QStringList targets{"drift-chart"};if(data["kind"]=="pair")targets<<"drift-average";
         handle->setToolTip(targets.size()==2?"拖到经度漂移纬度图或多次观测平均窗口":"拖到经度漂移纬度图窗口");
         handle->snapshot=[=]{return new ParameterDrop(handle,targets,{{"report",path}});};
+    }
+    if(geometry&&data["equatorial_radius_px"].toDouble()>0){
+        auto* handle=new ProcessHandle(pane);actions->addWidget(handle);
+        handle->setToolTip("拖到行星测量、圆柱投影或自转校正窗口，沿用盘面参数");
+        const double radius=data["equatorial_radius_px"].toDouble();
+        const QVariantMap params{{"cx",data["cx"].toDouble()},{"cy",data["cy"].toDouble()},{"radius",radius},
+            {"ratio",data["apparent_polar_radius_px"].toDouble()/radius},{"pa",data["north_clockwise_deg"].toDouble()},
+            {"latitude",data["disk_center_latitude_deg"].toDouble()},{"meridian",data["central_meridian_west_deg"].toDouble()}};
+        handle->snapshot=[=]{return new ParameterDrop(handle,{"diskgrid","diskmap","derotate","derotate-rgb","derotate-stack"},params);};
     }
     actions->addStretch();auto* copy=new QPushButton("复制测量表");actions->addWidget(copy);
     connect(copy,&QPushButton::clicked,pane,[rows]{QApplication::clipboard()->setText(rows.join('\n'));});

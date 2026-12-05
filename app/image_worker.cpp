@@ -8,6 +8,8 @@
 #include "channel_names.h"
 #include "preview_pixels.h"
 #include "segment_recording.h"
+#include "solar_transit.h"
+#include "observing_overlay.h"
 #include "frame_registration.h"
 #include "background_model.h"
 #include "banding.h"
@@ -581,7 +583,7 @@ static QJsonObject applyFrames(const QString& input,const QString& output,Params
 
 int main(int argc, char** argv) {
     const bool previewRequest=argc>1&&QByteArrayView(argv[1])=="preview";
-    const auto chart=[](QByteArrayView id){return id=="drift-chart"||id=="drift-track";};
+    const auto chart=[](QByteArrayView id){return id=="drift-chart"||id=="drift-track"||id=="disk-calibration";};
     bool needsFonts=argc>1&&chart(argv[1]);
     for(int i=4;previewRequest&&i+1<argc;i+=2)if(QByteArrayView(argv[i])=="pipeline"||
         (QByteArrayView(argv[i])=="effect"&&chart(argv[i+1])))needsFonts=true;
@@ -606,6 +608,8 @@ int main(int argc, char** argv) {
         if(op=="imppg-limb"||op=="imppg-phase"){report(alignImages(input,output,params,op=="imppg-limb"));return 0;}
         if (op == "ranked-export") {exportRanking(input,output,params);return 0;}
         if(op=="segment-plan"||op=="segment-export"){report(segmentRecording(op,input,output,params));return 0;}
+        if(op=="solar-transit-search"){report(searchSolarTransits(input,output,params));return 0;}
+        if(op=="solar-transit-clip"){report(exportSolarTransit(input,output,params));return 0;}
         if(op=="disk-atlas"){report(planetAtlas(input,output,params));return 0;}
         QJsonObject measurement;
         sms::Observation observation;
@@ -633,7 +637,8 @@ int main(int argc, char** argv) {
             }
             pp::workProgress("处理图像");
             params["report-iterations"]="1";
-            result=process(std::move(image),op,params,observation,&measurement);
+            if(op=="disk-calibration")result=observingOverlay(image,params,observation,measurement);
+            else result=process(std::move(image),op,params,observation,&measurement);
         }
         pp::workProgress("写入图像和处理记录");
         writeRaster(output,result,observation);

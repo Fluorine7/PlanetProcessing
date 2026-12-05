@@ -77,6 +77,8 @@ private:
     void pickFiles();
     void pickFolder();
     QMdiSubWindow* openEphemeris(const QVariantMap&,bool timeline=false);
+    QMdiSubWindow* openObserving(const Tool&,const QVariantMap&,const QString& target);
+    void solarTransitReview(const QString&);
     void addResult(const Tool&,const QString& output,const QByteArray& data,
                    QMdiSubWindow* target,const QString& input,bool copy,bool openAnalysis=true);
     void analysisPlot(const QString& path);

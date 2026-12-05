@@ -1,0 +1,179 @@
+#include "observing.h"
+#include "core.h"
+#include <QCoreApplication>
+#include <QDataStream>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QProcess>
+#include <QTemporaryDir>
+#include <algorithm>
+#include <iostream>
+#include <stdexcept>
+
+namespace {
+using namespace pp::observing;
+void require(bool passed,const char* message){if(!passed)throw std::runtime_error(message);}
+QDateTime at(const char* date){return QDateTime::fromString(QString::fromLatin1(date),Qt::ISODate);}
+bool near(QDateTime value,const char* expected,int seconds){return value.isValid()&&std::abs(value.secsTo(at(expected)))<=seconds;}
+
+void ephemerides(){
+    const auto time=at("2024-04-08T18:42:00Z");
+    const Site dallas{-96.797,32.777,130};
+    const auto solar=disk("Sun",time,dallas);
+    require(solar.diameter>1900&&solar.diameter<1940&&solar.latitude< -5&&solar.altitude>60,"solar disk or site geometry");
+    const auto phases=plan(Plan::MoonPhases,"Moon",time.addDays(-2),time.addDays(2),dallas);
+    require(phases.size()==1&&phases.first().kind=="朔"&&near(phases.first().peak,"2024-04-08T18:21:00Z",180),"new moon timestamp");
+    const auto sunrise=plan(Plan::Horizon,"Sun",time.addSecs(-12*3600),time.addSecs(10*3600),dallas);
+    require(sunrise.size()==3,"rise, meridian and set");
+    const auto twilight=plan(Plan::Twilight,"Sun",time.addSecs(-14*3600),time.addSecs(10*3600),dallas);
+    require(twilight.size()==6,"twilight thresholds");
+    const auto eclipses=plan(Plan::EclipsesAndTransits,"Sun",time.addDays(-1),time.addDays(1),dallas);
+    require(std::any_of(eclipses.begin(),eclipses.end(),[](const auto& e){
+        return e.kind=="日全食"&&near(e.peak,"2024-04-08T18:42:00Z",180)&&e.start<e.peak&&e.peak<e.end;
+    }),"Dallas totality");
+    const auto lunar=plan(Plan::EclipsesAndTransits,"Moon",at("2022-11-08T00:00:00Z"),at("2022-11-09T00:00:00Z"));
+    require(std::any_of(lunar.begin(),lunar.end(),[](const auto& e){return e.kind.startsWith("月全食")&&near(e.peak,"2022-11-08T10:59:00Z",180);}),"lunar eclipse");
+    const auto transits=plan(Plan::EclipsesAndTransits,"Sun",at("2019-11-11T00:00:00Z"),at("2019-11-12T00:00:00Z"));
+    require(std::any_of(transits.begin(),transits.end(),[](const auto& e){
+        return e.kind=="行星凌日"&&near(e.start,"2019-11-11T12:35:00Z",100)&&near(e.peak,"2019-11-11T15:20:00Z",100)
+               &&near(e.end,"2019-11-11T18:04:00Z",100);
+    }),"Mercury catalog contacts");
+    const auto venus=plan(Plan::EclipsesAndTransits,"Sun",at("2012-06-05T00:00:00Z"),at("2012-06-07T00:00:00Z"));
+    require(std::any_of(venus.begin(),venus.end(),[](const auto& e){return e.target=="金星"&&near(e.peak,"2012-06-06T01:29:00Z",120);}),"Venus transit");
+    const auto moon=features("Moon",time);
+    require(moon.size()>9000&&featureBodies().size()>40,"offline catalog coverage");
+    const auto tycho=std::find_if(moon.begin(),moon.end(),[](const auto& f){return f.name=="Tycho";});
+    require(tycho!=moon.end()&&std::abs(tycho->latitude+43.3)<1&&std::abs(std::remainder(tycho->east,360.)+11.2)<1,"Tycho IAU center");
+    const auto jupiter=features("Jupiter",at("2026-11-29T00:00:00Z"));
+    require(std::any_of(jupiter.begin(),jupiter.end(),[](const auto& f){return f.name=="木星大红斑"&&f.positioned&&f.outline.size()>10;}),"dated GRS");
+    const auto regions=solarRegions("I. Regions with Sunspots. Locations Valid at 05/2400Z\nNmbr Location Lo Area Z LL NN Mag Type\n 3998 S12W10 291 80 HAX 01 01 ALPHA\nIA. H-alpha Plages without Spots\n");
+    require(regions.size()==1&&regions.first().latitude==-12&&regions.first().east==-291,"NOAA SRS parser");
+    const auto view=disk("Jupiter",time);
+    Feature center;center.east=-view.west;
+    center.latitude=view.latitude;
+    bool facing=false;const auto fit=project(center,view,&facing);
+    require(facing&&std::hypot(fit.x(),fit.y())<1e-6,"observer-facing projection");
+    const QVector<int> counts{2,4,8,5,1};
+    const auto bodies=satelliteBodies();
+    for(int i=0;i<bodies.size();++i){
+        const auto list=satellites(bodies[i],time,dallas);
+        require(list.size()==counts[i],"moon model count");
+        for(const auto& m:list)require(std::isfinite(m.x)&&std::isfinite(m.y)&&std::isfinite(m.front)&&std::hypot(m.x,m.y)<100,"moon coordinates");
+    }
+    const auto events=plan(Plan::SatelliteEvents,"Jupiter",time,time.addDays(2),dallas);
+    require(std::any_of(events.begin(),events.end(),[](const auto& e){
+        return e.kind.startsWith("过盘")&&e.end>e.start&&e.start.isValid();
+    }),"satellite transit search");
+    require(std::any_of(events.begin(),events.end(),[](const auto& e){return e.kind.startsWith("影过盘");}),"satellite shadow search");
+    bool stopped=false;
+    try{plan(Plan::SatelliteEvents,"Jupiter",time,time.addDays(1),dallas,[](int,int){return false;});}
+    catch(const std::runtime_error&){stopped=true;}
+    require(stopped,"planner cancellation");
+}
+
+QJsonObject worker(const QString& exe,const QStringList& args){
+    QProcess process;process.start(exe,args);
+    if(!process.waitForStarted()||!process.waitForFinished(60000)||process.exitCode())
+        throw std::runtime_error(process.readAllStandardError().toStdString());
+    const auto data=QJsonDocument::fromJson(process.readAllStandardOutput()).object();
+    require(!data.isEmpty(),"worker response");
+    return data;
+}
+QJsonObject object(const QString& path){
+    QFile file(path);require(file.open(QIODevice::ReadOnly),"cannot read generated result");
+    return QJsonDocument::fromJson(file.readAll()).object();
+}
+
+void makeSer(const QString& path,int mode){
+    constexpr int w=136,h=92,n=44;
+    QFile file(path);require(file.open(QIODevice::WriteOnly),"create SER fixture");
+    file.write("LUCAM-RECORDER",14);
+    QDataStream stream(&file);stream.setByteOrder(QDataStream::LittleEndian);
+    stream<<quint32(0)<<quint32(0)<<quint32(1)<<quint32(w)<<quint32(h)<<quint32(8)<<quint32(n);
+    file.write(QByteArray(120,0));
+    const quint64 start=sms::parseUtc("2026-11-29T19:00:00.0000000Z");
+    stream<<start<<start;
+    for(int frame=0;frame<n;++frame){
+        QByteArray pixels(w*h,0);
+        for(int y=0;y<h;++y)for(int x=0;x<w;++x){
+            double gray=150+14*std::sin(.18*x)+8*std::cos(.23*y)+2*(frame%3);
+            if(mode==1&&frame>=15&&frame<=26&&std::hypot(x-(10+9*(frame-15)),y-44)<5.3)gray*=.45;
+            if(mode==2&&frame>=15&&frame<=20&&std::hypot(x-64,y-44)<5.3)gray*=.45;
+            pixels[y*w+x]=char(qRound(gray));
+        }
+        require(file.write(pixels)==pixels.size(),"write synthetic frame");
+    }
+    for(int f=0;f<n;++f)stream<<(start+quint64(f)*333333ULL);
+    require(stream.status()==QDataStream::Ok,"write synthetic timestamps");
+}
+
+void transitPipeline(const QString& exe){
+    QTemporaryDir files;require(files.isValid(),"temporary directory");
+    for(int mode:{0,1,2}){
+        const auto src=files.filePath(QString::number(mode)+".ser"),record=src+".pptransits";
+        makeSer(src,mode);
+        worker(exe,{"solar-transit-search",src,record,"registration","0"});
+        const auto data=object(record);
+        const auto hits=data["events"].toArray();
+        require(hits.size()==(mode==1?1:0),"moving / stationary / negative fixture");
+        if(mode!=1)continue;
+        const auto hit=hits.first().toObject();
+        require(hit["first"].toInt()==15&&hit["last"].toInt()==26&&hit["detections"].toInt()==12,"candidate frame range");
+        require(hit["peak_utc"].toString().startsWith("2026-11-29T19:00:00"),"raw SER timing");
+        const auto output=files.filePath("event.ser");
+        worker(exe,{"solar-transit-clip",src,output,"source-stamp",data["source_stamp"].toString(),"first","10","last","31"});
+        sms::SerReader original(src.toStdWString()),cut(output.toStdWString());
+        require(cut.info.frames==22&&cut.timestamp(0)==original.timestamp(10)&&cut.timestamp(21)==original.timestamp(31),"exported clip time and size");
+        require(cut.frame(5).p==original.frame(15).p,"lossless clip payload");
+    }
+}
+
+void calibration(const QString& exe){
+    QTemporaryDir files;require(files.isValid(),"temporary disk fixture");
+    const auto input=files.filePath("planet.fits"),output=files.filePath("overlay.fits");
+    sms::Image image(320,260);
+    for(int y=0;y<image.h;++y)for(int x=0;x<image.w;++x){
+        const auto d=std::hypot(x-147.,y-123.);
+        image.at(x,y)=float(.03+.65*std::clamp(84.5-d,0.,1.));
+    }
+    sms::writeFits(input.toStdWString(),image);
+    const auto result=worker(exe,{"disk-calibration",input,output,"target","Moon","utc","2024-04-08T18:42:00Z"});
+    const auto m=result["geometry"].toObject();
+    require(std::abs(m["cx"].toDouble()-147)<1.5&&std::abs(m["cy"].toDouble()-123)<1.5,"auto limb center");
+    require(std::abs(m["equatorial_radius_px"].toDouble()-84)<1.5&&m["arcsec_per_px"].toDouble()>0,"auto limb radius and plate scale");
+    require(QFile::exists(output+".geometry.json")&&sms::readImage(output.toStdWString()).c==3,"annotated FITS and geometry record");
+    const auto ringInput=files.filePath("saturn.fits"),ringOutput=files.filePath("saturn-overlay.fits");
+    sms::Image ringed(350,240);
+    const auto utc=at("2026-11-28T14:27:56Z");
+    const auto saturn=disk("Saturn",utc);
+    const double q=saturn.aspect,a=.23,c=std::cos(a),s=std::sin(a);
+    const double ringAspect=std::max(.06,std::abs(std::sin(saturn.latitude*sms::pi/180)));
+    for(int y=0;y<ringed.h;++y)for(int x=0;x<ringed.w;++x){
+        const double u=(c*(x-170)+s*(y-117))/61,v=(s*(x-170)-c*(y-117))/61;
+        const auto globe=std::hypot(u,v/q),rings=std::hypot(u,v/ringAspect);
+        ringed.at(x,y)=globe<1?.53f:rings>1.28&&rings<2.28?.68f:.015f;
+    }
+    sms::writeFits(ringInput.toStdWString(),ringed);
+    const auto result2=worker(exe,{"disk-calibration",ringInput,ringOutput,"target","Saturn","utc",utc.toString(Qt::ISODate),
+                                  "view","叠印卫星与影点"});
+    const auto m2=result2["geometry"].toObject();
+    require(m2["ring_axis_fit"].toBool()&&std::abs(m2["cx"].toDouble()-170)<3&&std::abs(m2["cy"].toDouble()-117)<3,
+            "ringed Saturn disk center");
+    require(std::abs(m2["equatorial_radius_px"].toDouble()-61)<3&&std::abs(m2["north_clockwise_deg"].toDouble()-a*180/sms::pi)<4,
+            "Saturn body radius and ring axis");
+}
+}
+
+int main(int argc,char** argv){
+    QCoreApplication app(argc,argv);
+    try{
+        const auto args=app.arguments();
+        if(args.value(1)=="ephemerides")ephemerides();
+        else if(args.value(1)=="transit")transitPipeline(args.value(2));
+        else if(args.value(1)=="disk")calibration(args.value(2));
+        else return 2;
+        return 0;
+    }catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}
+}
