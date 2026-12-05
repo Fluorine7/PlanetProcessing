@@ -3,15 +3,19 @@
 #include "map_ephemeris.h"
 #include "observing_body.h"
 #include "observing_overlay.h"
+#include "observing.h"
+#include "capture_metadata.h"
 #include <QTemporaryDir>
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonArray>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include "observation.h"
 #include "solar.hpp"
 #include <iostream>
+#include <deque>
 #include <omp.h>
 
 namespace {
@@ -415,4 +419,144 @@ sms::Image derotateStack(const QString& source,const Params& p,QJsonObject& reco
     if(ticks){record["first_utc_ticks"]=QString::number(first);record["last_utc_ticks"]=QString::number(previous);}
     if(!ticks)record["interval_seconds"]=dt;
     return reference;
+}
+
+namespace {
+struct CalibratedFrame {
+    sms::Image image;
+    sms::Observation time;
+    Disk shape;
+    double meridian;
+};
+
+sms::Observation stackObservation(const QString& path,sms::Observation obs){
+    if(obs.ticks)return obs;
+    const QFileInfo image(path);
+    static const QRegularExpression asSuffix(R"(_lapl\d+_ap\d+(?:_.*)?$)",QRegularExpression::CaseInsensitiveOption);
+    auto stem=image.completeBaseName();
+    stem.remove(asSuffix);
+    auto dir=image.dir();
+    for(int depth=0;depth<2;++depth,dir.cdUp()){
+        const auto metadata=sms::readCaptureMetadata(dir.filePath(stem+".ser").toStdWString());
+        if(metadata.sidecar.empty())continue;
+        const auto first=sms::parseUtc(sms::utf8(metadata.start)),last=sms::parseUtc(sms::utf8(metadata.end));
+        if(sms::validUtcTicks(first)&&sms::validUtcTicks(last)&&last>=first)
+            return sms::referenceObservation(obs,first+(last-first)/2,"capture midpoint");
+    }
+    throw std::runtime_error("缺少曝光中点 UTC。请使用带时间的 FITS 或保留原录像的采集记录");
+}
+
+sms::Image mergeWindow(const std::deque<CalibratedFrame>& window,const Disk& canvas,double direction){
+    const auto& middle=window[window.size()/2];
+    const auto& ref=middle.shape;
+    Disk destination=canvas;
+    destination.cosB=ref.cosB;destination.sinB=ref.sinB;
+    sms::Image out(middle.image.w,middle.image.h,middle.image.c);
+    std::vector<Turn> turns;
+    for(const auto& frame:window)turns.emplace_back(direction*std::remainder(middle.meridian-frame.meridian,360.)*rad);
+    const int workers=std::min({8,omp_get_max_threads(),std::max(1,int(out.p.size()/48000))});
+    #pragma omp parallel for if(workers>1) num_threads(workers) schedule(static)
+    for(int y=0;y<out.h;++y)for(int x=0;x<out.w;++x){
+        auto* output=&out.at(x,y);
+        const double dx=x-canvas.cx,dy=y-canvas.cy;
+        const double u=(dx*canvas.cosP+dy*canvas.sinP)/canvas.rx;
+        const double v=(dx*canvas.sinP-dy*canvas.cosP)/canvas.ry;
+        // Carry the center exposure's limb and sky on the same registered canvas.
+        const Point background{ref.cx+u*ref.rx*ref.cosP+v*ref.ry*ref.sinP,
+                               ref.cy+u*ref.rx*ref.sinP-v*ref.ry*ref.cosP};
+        if(inFrame(background,middle.image))middle.image.samplePixel(float(background.x),float(background.y),output,sms::Resampling::Cubic);
+        Surface surface;
+        if(!destination.inverse(x,y,surface))continue;
+        float sum[3]{},total=0;
+        for(size_t i=0;i<window.size();++i){
+            const auto& frame=window[i];
+            double z;const auto point=frame.shape.project(turns[i].source(surface),z);
+            if(z<=0||!inFrame(point,frame.image))continue;
+            float pixel[3];frame.image.samplePixel(float(point.x),float(point.y),pixel,sms::Resampling::Cubic);
+            const auto weight=float(z*z);
+            for(int c=0;c<out.c;++c)sum[c]+=weight*pixel[c];
+            total+=weight;
+        }
+        if(total>0){
+            const double mix=std::clamp((1-std::hypot(u,v))*canvas.rx/4.,0.,1.);
+            for(int c=0;c<out.c;++c)output[c]=float((1-mix)*output[c]+mix*sum[c]/total);
+        }
+    }
+    return out;
+}
+}
+
+QJsonObject derotateWindows(const QString& source,const QString& output,const Params& p){
+    sms::SerReader reader(source.toStdWString(),nullptr,sms::SequenceMetadata::Preview);
+    const double size=number(p,"window-size",5,3,15);
+    const auto width=uint32_t(size);
+    if(size!=width||width%2==0)throw std::runtime_error("窗口必须使用 3–15 之间的奇数帧");
+    if(reader.info.frames<width)throw std::runtime_error("素材不足一个完整窗口");
+    if(reader.imagePath(0).empty())throw std::runtime_error("请选择已叠加的木星静态图像序列");
+    const bool northUp=p.value("output-orientation")=="north";
+    const bool mirror=p.value("mirrored","0")=="1";
+    const double maxMinutes=number(p,"max-span",12,1,60);
+    const auto count=reader.info.frames-width+1;
+    const QFileInfo destination(output);
+    if(!destination.dir().exists())throw std::runtime_error("输出的上级目录不存在");
+    QTemporaryDir staged(destination.dir().filePath("derotation-XXXXXX"));
+    if(!staged.isValid())throw std::runtime_error("无法创建自转叠加临时目录");
+    auto writeReport=[&](const QString& suffix,const QJsonObject& object){
+        QSaveFile file(staged.filePath(suffix));const auto bytes=QJsonDocument(object).toJson();
+        if(!file.open(QIODevice::WriteOnly)||file.write(bytes)!=bytes.size()||!file.commit())
+            throw std::runtime_error("无法保存逐帧定标与叠加记录");
+    };
+    Params settings=p;settings["target"]="Jupiter";settings["grid"]="0";
+    QJsonArray calibrations,products;
+    std::deque<CalibratedFrame> window;
+    Disk canvas{};
+    const double polar=pp::observing::bodyPolarRatio("Jupiter");
+    for(uint32_t i=0;i<reader.info.frames;++i){
+        const auto path=QString::fromStdWString(reader.imagePath(i).wstring());
+        try{
+            sms::Observation obs;
+            auto image=sms::readImage(path.toStdWString(),&obs);
+            obs=stackObservation(path,std::move(obs));
+            if(!window.empty()&&obs.ticks<=window.back().time.ticks)
+                throw std::runtime_error("曝光中点需要严格递增，请按拍摄时刻排列");
+            if(image.w!=reader.info.w||image.h!=reader.info.h||image.c!=reader.info.channels())
+                throw std::runtime_error("请使用尺寸和通道相同的叠加图");
+            settings["source-file"]=path;
+            QJsonObject record;
+            observingOverlay(image,settings,obs,record,false);
+            if(!record["central_meridian_west_deg"].isDouble())throw std::runtime_error("计算不到木星中央经线");
+            const auto radius=record["equatorial_radius_px"].toDouble();
+            const auto angle=record["north_clockwise_deg"].toDouble()*rad;
+            const auto b0=record["disk_center_latitude_deg"].toDouble()*rad;
+            const auto b=std::atan2(std::sin(b0),polar*std::cos(b0));
+            window.push_back({std::move(image),std::move(obs),{record["cx"].toDouble(),record["cy"].toDouble(),radius,
+                record["apparent_polar_radius_px"].toDouble(),std::cos(angle),std::sin(angle),std::cos(b),std::sin(b)},
+                record["central_meridian_west_deg"].toDouble()});
+            record["frame"]=qint64(i+1);record["time_source"]=QString::fromStdString(window.back().time.basis);
+            calibrations.append(record);
+            if(pp::progressSample(i+1,reader.info.frames))pp::workProgress("逐张标定与滑窗自转叠加",i+1,reader.info.frames);
+            if(window.size()<width)continue;
+            if(double(window.back().time.ticks-window.front().time.ticks)>maxMinutes*600000000.)
+                throw std::runtime_error("窗口跨越拍摄中断，请拆分序列或调整最大时间跨度");
+            const auto& middle=window[width/2];
+            if(products.isEmpty()){
+                canvas=middle.shape;
+                if(northUp){canvas.cosP=1;canvas.sinP=0;}
+            }
+            const auto name=QString("frame-%1.fits").arg(products.size()+1,6,10,QChar('0'));
+            auto combined=mergeWindow(window,canvas,mirror?-1.:1.);
+            sms::writeFits(staged.filePath(name).toStdWString(),combined,middle.time);
+            products.append(QJsonObject{{"file",name},{"first_frame",qint64(i+2-width)},{"reference_frame",qint64(i+1-width/2)},
+                {"last_frame",qint64(i+1)},{"utc",QString::fromStdString(sms::utcString(middle.time.ticks))},
+                {"central_meridian_west_deg",middle.meridian}});
+            window.pop_front();
+        }catch(const std::exception& e){
+            throw std::runtime_error(QString("%1：%2").arg(QFileInfo(path).fileName(),QString::fromUtf8(e.what())).toStdString());
+        }
+    }
+    writeReport("derotation.json",{{"format","planetprocessing-jupiter-windows/1"},{"window_size",int(width)},{"north_up",northUp},
+        {"mirrored",mirror},{"source",source},{"calibrations",calibrations},{"frames",products}});
+    if(!QDir().rename(staged.path(),output))throw std::runtime_error("无法发布叠加结果，输出目录可能已存在");
+    staged.setAutoRemove(false);
+    return {{"directory",output},{"frames",qint64(count)},{"source_frames",qint64(reader.info.frames)},{"window_size",int(width)}};
 }

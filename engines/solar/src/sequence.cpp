@@ -10,12 +10,31 @@
 namespace solar {
 static double quantile(std::vector<double> v,double p=.5){if(v.empty())return 0;std::sort(v.begin(),v.end());return v[size_t(std::clamp(p,0.,1.)*(v.size()-1))];}
 Sequence loadSequence(const fs::path& folder){
-    Sequence s;s.folder=fs::canonical(folder);for(const auto& entry:fs::directory_iterator(s.folder)){
-        if(!entry.is_regular_file())continue;auto ext=entry.path().extension().wstring();std::transform(ext.begin(),ext.end(),ext.begin(),towlower);
-        if(ext==L".tif"||ext==L".tiff"||ext==L".fit"||ext==L".fits"||ext==L".fts"||ext==L".png"||ext==L".jpg"||ext==L".jpeg"||ext==L".bmp")s.frames.push_back(Frame{entry.path()});
+    Sequence s;s.folder=fs::canonical(folder);
+    auto image=[](const fs::path& path){
+        auto ext=path.extension().wstring();std::transform(ext.begin(),ext.end(),ext.begin(),towlower);
+        return ext==L".tif"||ext==L".tiff"||ext==L".fit"||ext==L".fits"||ext==L".fts"||
+            ext==L".png"||ext==L".jpg"||ext==L".jpeg"||ext==L".bmp";
+    };
+    if(fs::is_regular_file(s.folder)&&_wcsicmp(s.folder.extension().c_str(),L".smslist")==0){
+        std::ifstream list(s.folder,std::ios::binary);
+        if(!list)throw std::runtime_error("Cannot open the ordered image list");
+        std::string row;
+        while(std::getline(list,row)){
+            if(s.frames.empty()&&row.starts_with("\xef\xbb\xbf"))row.erase(0,3);
+            if(!row.empty()&&row.back()=='\r')row.pop_back();
+            if(row.empty()||row.front()=='#')continue;
+            const auto file=s.folder.parent_path()/fs::path(std::u8string(row.begin(),row.end()));
+            if(!image(file)||!fs::is_regular_file(file))throw std::runtime_error("Missing or unsupported image in the ordered list");
+            s.frames.push_back(Frame{file});
+        }
+        if(list.bad())throw std::runtime_error("Cannot read the ordered image list");
+    }else{
+        for(const auto& entry:fs::directory_iterator(s.folder))
+            if(entry.is_regular_file()&&image(entry.path()))s.frames.push_back(Frame{entry.path()});
+        std::sort(s.frames.begin(),s.frames.end(),[](const Frame& a,const Frame& b){return StrCmpLogicalW(a.path.filename().c_str(),b.path.filename().c_str())<0;});
     }
-    std::sort(s.frames.begin(),s.frames.end(),[](const Frame& a,const Frame& b){return StrCmpLogicalW(a.path.filename().c_str(),b.path.filename().c_str())<0;});
-    if(s.frames.empty())throw std::runtime_error("No TIFF/FITS/PNG/JPEG/BMP images in the selected folder");
+    if(s.frames.empty())throw std::runtime_error("No TIFF/FITS/PNG/JPEG/BMP images in the selected sequence");
     for(size_t i=0;i<s.frames.size();++i){try{Image first=readImage(s.frames[i].path);s.reference=i;s.w=first.w;s.h=first.h;s.profile=profile(first);return s;}catch(const std::exception& e){s.frames[i].enabled=false;s.frames[i].readable=false;s.frames[i].metrics.reason=e.what();}}
     throw std::runtime_error("All images in the selected folder are unreadable");
 }

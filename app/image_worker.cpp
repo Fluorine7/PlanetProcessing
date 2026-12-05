@@ -621,6 +621,7 @@ int main(int argc, char** argv) {
         if(op=="solar-transit-search"){report(searchSolarTransits(input,output,params));return 0;}
         if(op=="solar-transit-clip"){report(exportSolarTransit(input,output,params));return 0;}
         if(op=="disk-atlas"){report(planetAtlas(input,output,params));return 0;}
+        if(op=="derotate-windows"){report(derotateWindows(input,output,params));return 0;}
         QJsonObject measurement;
         sms::Observation observation;
         sms::Image result;

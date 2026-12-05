@@ -182,7 +182,7 @@ std::optional<SaturnOutline> fitSaturnOutline(const sms::Image& image,double rat
     return SaturnOutline{fit.x,fit.y,fit.r,angle};
 }
 
-sms::Image observingOverlay(const sms::Image& src,const Params& p,const sms::Observation& observation,QJsonObject& record){
+sms::Image observingOverlay(const sms::Image& src,const Params& p,const sms::Observation& observation,QJsonObject& record,bool render){
     using namespace pp::observing;
     auto id=p.value("target","Jupiter");
     if(id=="auto"){
@@ -265,6 +265,7 @@ sms::Image observingOverlay(const sms::Image& src,const Params& p,const sms::Obs
         record["arcsec_per_px"]=diskInfo.diameter/(2*g.r);
     }
     if(id=="Jupiter")record["axis_source"]=manual?"manual":beltAxis?"cloud-belts":useBelts?"camera-fallback":"camera";
+    if(!render)return {};
     const auto direction=[&](QPointF v){
         const double x=v.x()*g.r*(mirrored?-1:1),y=v.y()*g.r;
         return QPointF(g.x+x*std::cos(a)+y*std::sin(a),g.y+x*std::sin(a)-y*std::cos(a));

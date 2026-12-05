@@ -152,6 +152,7 @@ int main(int argc,char** argv){
         }
         for(auto& t:catalog()){
             require(engineName(t.engine)!="pp_original"&&std::none_of(t.fields.begin(),t.fields.end(),[](const Field& f){return f.key=="exe";}),"unexpected external engine or executable selector");
+            if(t.id=="derotate-windows")continue; // Timed stills and window membership are covered by observing_disk_calibration.
             if(legacy&&(t.id.startsWith("as4-")||t.id.startsWith("imppg-")||t.id.startsWith("astro-")||t.id.startsWith("registax-")||t.id.startsWith("wj-")||t.id.startsWith("pipp-")))continue;
             if(legacy && (t.id=="cfa-drizzle"||t.id=="sigma-stack"||t.id=="multi-stack"||t.id=="as3-stack"))continue;
             if(legacy&&((t.group==findTool("diskgrid")->group||t.id=="wj-macro"||t.id=="panel-polarization")||t.id=="extract-frame"||t.id=="extract-channel"||t.id=="autostf"||t.id=="ranked-export"||t.id=="rgb-shift"||t.id=="lrgb"||t.id=="wavelet-layers"||t.id=="register"||t.id=="rgb-combine"||t.id.startsWith("segment-")))continue;
@@ -427,6 +428,21 @@ int main(int argc,char** argv){
             }else if(t.id=="temporal"||t.id=="animate"){
                 const auto final=QDir(data["output"].toString()).filePath(t.id=="temporal"?"stack_linear.fits":"animation.gif");
                 require(QFileInfo(final).size()>0,t.id+" missing final file");
+                if(t.id=="animate"&&!legacy){
+                    const auto list=root.filePath("ordered-animation.smslist");
+                    sms::SerReader frames(input.toStdWString());
+                    const auto first=QString::fromStdWString(frames.imagePath(1).wstring());
+                    const auto second=QString::fromStdWString(frames.imagePath(0).wstring());
+                    QFile manifest(list);require(manifest.open(QIODevice::WriteOnly),"create animation list");
+                    manifest.write(("# playback order\n"+first+"\n"+second+"\n").toUtf8());manifest.close();
+                    p["mode"]="none";
+                    const auto ordered=QJsonDocument::fromJson(run(directory,engineName(t.engine),argumentsFor(t,list,root.filePath("ordered-animate"),p))).object();
+                    QFile receipt(QDir(ordered["output"].toString()).filePath("manifest.json"));
+                    require(receipt.open(QIODevice::ReadOnly),"read animation source order");
+                    const auto steps=QJsonDocument::fromJson(receipt.readAll()).object()["frames"].toArray();
+                    require(steps.size()==2&&QFileInfo(steps[0].toObject()["source"].toString())==QFileInfo(first)&&
+                            QFileInfo(steps[1].toObject()["source"].toString())==QFileInfo(second),"animation reordered the FITS sequence");
+                }
             }
             std::cout<<"PASS "<<t.id.toStdString()<<" "<<ms<<" ms "<<digest.constData()<<"\n";
         }

@@ -1598,6 +1598,10 @@ QMdiSubWindow* Workspace::openTool(const Tool& tool,const QVariantMap& preset,co
             const auto products=productPaths(jobTool,output,bytes);
             if(products.size()==1)message+=stackFramesSummary(products.front())+drizzleSummary(products.front());
         }
+        if(jobTool.id=="derotate-windows"){
+            const auto report=QJsonDocument::fromJson(bytes).object();
+            message+=QString(" · %1 张定标，%2 张叠加").arg(report["source_frames"].toInt()).arg(report["frames"].toInt());
+        }
         if((jobTool.id=="diskgrid"||jobTool.id=="disk-calibration")&&!isSequence(output)){
             const auto m=QJsonDocument::fromJson(bytes).object()["geometry"].toObject();
             message+=QString("\n圆心 (%1, %2)  ·  赤道半径 %3 px").arg(m["cx"].toDouble(),0,'f',1).arg(m["cy"].toDouble(),0,'f',1).arg(m["equatorial_radius_px"].toDouble(),0,'f',1);

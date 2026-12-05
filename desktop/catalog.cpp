@@ -353,7 +353,7 @@ const QVector<Tool>& catalog() {
         items.push_back({"temporal","序列统计合成",time,"μ",Input::Folder,Engine::Solar,"stack",{
             choice("stack","合成方式",{"mean","median","min","max","sigma","dark-trail","light-trail"}),
             choice("stack-align","几何配准",{"none","disk","current"}),n("stack-step","帧步长",1,1,100000)}});
-        items.push_back({"animate","导出延时动画",time,"▷",Input::Folder,Engine::Solar,"export",{
+        items.push_back({"animate","导出延时动画",time,"▷",Input::Sequence,Engine::Solar,"export",{
             choice("format","动画格式",{"mp4","gif"}),n("fps","帧率",15,.01,100,2),choice("mode","配准方式",{"none","texture","disk","hybrid"})}});
         const QString rotation=measurementGroup;
         QVector<Field> pairFields{file("second","较晚拍摄的图像",true),choice("projection","输入类型",{"经纬等距地图","原始盘面"}),
@@ -423,6 +423,12 @@ const QVector<Tool>& catalog() {
             file("green","独立绿通道（可选）"),file("blue","独立蓝通道（可选）")});
         planet("derotate-stack","序列自转校正叠加","Σ",spin+QVector<Field>{
             first,last,n("step","帧步长",1,1,100000),n("interval","原始相邻帧间隔秒（0 读素材）",0,0,86400,6)},true);
+        items.push_back({"derotate-windows","木星滑窗自转叠加",rotation,"Σ",Input::Sequence,Engine::Image,"derotate-windows",{
+            choice("window-size","每组图像数",{"5","3","7","9","11","13","15"}),
+            n("max-span","窗口最大跨度（分钟）",12,1,60,1),
+            n("celestial-north","相机天北角（顺时针 °）",0,-180,180,2),
+            choice("mirrored","画面镜像",{"0","1"},{"关闭","启用"}),
+            choice("output-orientation","输出方向",{"original","north"},{"保留相机方向","北朝上"})}});
         planet("diskmap","行星圆柱投影图","图",{n("meridian","中央经线（°）",0,0,360,2),
             choice("cm-system","中央经线系统",{"未指定","CM","CM I","CM II","CM III"}),
             choice("lon-direction","盘面经度增加方向",{"向左","向右"}),n("map-width","地图宽度（px）",720,64,4096)});
@@ -544,7 +550,7 @@ const ToolModes* modesFor(const QString& id){
         {"色彩与白平衡","颜色与通道",{"astro-hsl","menu-saturation","imppg-awb","menu-rgb-gain"}},
         {"颜色通道操作","颜色与通道",{"extract-channel","rgb-combine","lrgb","panel-swap","imppg-channel-settings","pipp-mono"}},
         {"RGB 通道配准","颜色与通道",{"rgbalign","imppg-align-rgb","rgb-shift"}},
-        {"行星自转校正",measurementGroup,{"derotate","derotate-rgb","derotate-stack"}},
+        {"行星自转校正",measurementGroup,{"derotate","derotate-rgb","derotate-stack","derotate-windows"}},
         {"行星地图与环投影",measurementGroup,{"diskmap","disk-atlas","saturn-rings"}},
         {"经度漂移测量",measurementGroup,{"drift-pair","drift-average","drift-chart","drift-track","longitude-rate"}},
         {"行星坐标换算",measurementGroup,{"latitude-convert","surface-distance"}},
@@ -667,7 +673,8 @@ bool accepts(const Tool& t,const QString& path) {
     if(t.engine==Engine::Script)return accepts(*findTool("stack"),path);
     if(acceptsStillAndSequence(t)&&isImage(path))return true;
     if(t.id.startsWith("pipp-"))return isSequence(path);
-    if(t.id=="disk-atlas")return QFileInfo(path).isDir()||(QFileInfo(path).isFile()&&QFileInfo(path).suffix().compare("smslist",Qt::CaseInsensitive)==0);
+    if(t.id=="disk-atlas"||t.id=="derotate-windows"||t.id=="animate")
+        return QFileInfo(path).isDir()||(QFileInfo(path).isFile()&&QFileInfo(path).suffix().compare("smslist",Qt::CaseInsensitive)==0);
     if(t.id=="segment-plan"||t.id=="segment-export")return QFileInfo(path).isFile()&&QFileInfo(path).suffix().compare("ser",Qt::CaseInsensitive)==0;
     if(t.input==Input::Image)return isImage(path)||(acceptsStillAndSequence(t)&&isSequence(path));
     return t.input==Input::Folder?QFileInfo(path).isDir():isSequence(path);

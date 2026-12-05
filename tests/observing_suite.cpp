@@ -205,9 +205,58 @@ void jupiterCalibration(const QString& exe,const QTemporaryDir& files){
     require(m["axis_source"]=="camera-fallback"&&m["north_clockwise_deg"]==17,"a smooth, unbanded disk reported a belt detection");
 }
 
+void jupiterWindows(const QString& exe,const QTemporaryDir& files){
+    QDir root(files.path());require(root.mkdir("Jupiter"),"timelapse fixture folder");
+    QDir inputs(root.filePath("Jupiter"));
+    const auto start=at("2026-11-28T21:51:30Z");
+    const auto origin=disk("Jupiter",start);
+    const double equator=67;
+    std::vector<uint64_t> times;
+    for(int i=0;i<7;++i){
+        const auto t=start.addSecs(110*i+2*i*i);
+        const auto ephemeris=disk("Jupiter",t);
+        const auto featureX=equator*std::sin((ephemeris.west-origin.west)*sms::pi/180);
+        const double cx=99+(i%3)*2,cy=89-i%2;
+        sms::Image image(202,180);
+        for(int y=0;y<image.h;++y)for(int x=0;x<image.w;++x){
+            const double u=x-cx,v=y-cy;
+            const double rho=std::hypot(u,v/ephemeris.aspect)/equator;
+            const double spot=std::exp(-((u-featureX)*(u-featureX)+(v-6)*(v-6))/5);
+            image.at(x,y)=float(.014+std::clamp((1-rho)*equator+.5,0.,1.)*
+                (.42+.12*std::sqrt(std::max(0.,1-rho*rho))-.12*std::exp(-std::pow((std::abs(v)-20)/4,2))+.31*spot));
+        }
+        times.push_back(sms::parseUtc(t.toString(Qt::ISODateWithMs).toStdString()));
+        auto observation=sms::referenceObservation({},times.back(),"test UTC");
+        sms::writeFits(inputs.filePath(QString("%1.fits").arg(i+1)).toStdWString(),image,observation);
+    }
+    const auto output=root.filePath("jupiter-window");
+    const auto result=worker(exe,{"derotate-windows",inputs.path(),output,"window-size","5","output-orientation","north"});
+    require(result["frames"]==3&&result["source_frames"]==7,"five-frame window count");
+    QFile report(QDir(output).filePath("derotation.json"));
+    require(report.open(QIODevice::ReadOnly),"per-frame geometry report");
+    const auto manifest=QJsonDocument::fromJson(report.readAll()).object();
+    const auto emitted=manifest["frames"].toArray(),geometry=manifest["calibrations"].toArray();
+    require(geometry.size()==7&&emitted.size()==3&&geometry[0].toObject()["cx"]!=geometry[1].toObject()["cx"],
+            "every exposure should have its own disk fit");
+    for(int i=0;i<3;++i){
+        const auto row=emitted[i].toObject();
+        require(row["first_frame"]==i+1&&row["reference_frame"]==i+3&&row["last_frame"]==i+5,"window order or center changed");
+        sms::Observation observation;
+        const auto pixels=sms::readImage(QDir(output).filePath(row["file"].toString()).toStdWString(),&observation);
+        require(observation.ticks==times[i+2],"window output must keep the center exposure timestamp");
+        const auto diskCenter=geometry[2].toObject();
+        const int cx=qRound(diskCenter["cx"].toDouble()),cy=qRound(diskCenter["cy"].toDouble());
+        auto peakX=cx;float peak=0;
+        for(int x=cx-5;x<=cx+25;++x)if(pixels.at(x,cy+6)>peak){peak=pixels.at(x,cy+6);peakX=x;}
+        const auto expected=equator*std::sin((row["central_meridian_west_deg"].toDouble()-origin.west)*sms::pi/180);
+        require(std::abs(peakX-cx-expected)<2&&peak>.73,"sliding derotation smeared or reversed the moving detail");
+    }
+}
+
 void calibration(const QString& exe){
     QTemporaryDir files;require(files.isValid(),"temporary disk fixture");
     jupiterCalibration(exe,files);
+    jupiterWindows(exe,files);
     const auto input=files.filePath("Moon.fits"),output=files.filePath("overlay.fits");
     sms::Image image(320,260);
     for(int y=0;y<image.h;++y)for(int x=0;x<image.w;++x){
