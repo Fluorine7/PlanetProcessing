@@ -1280,7 +1280,8 @@ QMdiSubWindow* Workspace::openTool(const Tool& tool,const QVariantMap& preset,co
             });
         }
     }
-    if(tool.group==ephemerisTool().group&&pane->findChild<QDoubleSpinBox*>("value_cx")){
+    if(tool.group==ephemerisTool().group&&pane->findChild<QDoubleSpinBox*>("value_cx")&&
+       pane->findChild<QDoubleSpinBox*>("value_ratio")){
         if(tool.id=="disk-atlas"){
             auto* ephem=new QPushButton("生成星历时间表…");form->addRow("",ephem);
             connect(ephem,&QPushButton::clicked,pane,[=,this]{openTool(ephemerisTableTool(),{},input->path());});

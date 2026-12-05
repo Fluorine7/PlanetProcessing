@@ -586,7 +586,7 @@ const QVector<Tool>& observingTools(){
         {"observation-planner","观测计划与天象","观测与天体图鉴","历",Input::Image,Engine::Image,{},{}},
         {"surface-atlas","日月行星与卫星表面图鉴","观测与天体图鉴","图",Input::Image,Engine::Image,{},{}},
         {"satellite-view","行星卫星星历","观测与天体图鉴","卫",Input::Image,Engine::Image,{},{}},
-        {"disk-calibration","盘面定标与特征叠印","观测与天体图鉴","⊕",Input::Image,Engine::Image,"disk-calibration",{
+        {"disk-calibration","盘面定标与特征叠印",ephemerisTool().group,"⊕",Input::Image,Engine::Image,"disk-calibration",{
             {"view","输出",QString("轮廓与定标"),0,0,0,{"轮廓与定标","叠印表面特征","叠印卫星与影点"}},
             {"target","天体",QString("Jupiter"),0,0,0,{"Sun","Moon","Mercury","Venus","Mars","Jupiter","Saturn","Uranus","Neptune"},
                 false,{},false,false,{"太阳","月球","水星","金星","火星","木星","土星","天王星","海王星"}},

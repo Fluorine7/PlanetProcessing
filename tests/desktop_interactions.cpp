@@ -1242,6 +1242,15 @@ int main(int argc,char** argv) {
         Workspace host(dir.filePath("settings.ini"));host.resultsDir=dir.filePath("results");
         if(app.arguments().value(1)=="--observing"){
             host.show();
+            auto* library=host.findChild<QTreeWidget*>("processLibrary");
+            const auto entries=library->findItems("盘面定标与特征叠印",Qt::MatchExactly|Qt::MatchRecursive);
+            require(entries.size()==1&&entries.first()->parent()&&entries.first()->parent()->text(0)=="行星测量与自转",
+                    "disk calibration library group");
+            emit library->itemDoubleClicked(entries.first(),0);
+            auto* calibration=host.findChild<QMdiArea*>()->activeSubWindow();
+            require(calibration&&request(calibration)->tool.id=="disk-calibration","open disk calibration from the library");
+            require(!calibration->findChild<QPushButton*>("measureDisk"),"disk calibration has no manual ratio control");
+            calibration->findChild<QDoubleSpinBox*>("value_radius")->setValue(42);
             auto* atlas=host.openTool(*findTool("surface-atlas"),{{"body","Moon"},{"utc","2024-04-08T18:42:00Z"}});
             auto* catalog=atlas->findChild<QTableWidget*>("observingFeatures");
             atlas->findChild<QLineEdit*>("observingFeatureSearch")->setText("Tycho");
@@ -1258,7 +1267,12 @@ int main(int argc,char** argv) {
             require(detector->findChild<QPushButton*>("previewButton"),"transit preview control");
             require(request(detector)->tool.id=="solar-transit-search","native transit drag");
             QString error;
-            require(host.saveWorkspace(dir.filePath("observing.ppworkspace"),error),"observing workspace save");
+            const auto workspacePath=dir.filePath("observing.ppworkspace");
+            require(host.saveWorkspace(workspacePath,error),"observing workspace save");
+            Workspace restored(dir.filePath("restored.ini"));restored.show();
+            require(restored.loadWorkspace(workspacePath,error),"observing workspace load");
+            const auto* restoredRadius=restored.findChild<QDoubleSpinBox*>("value_radius");
+            require(restoredRadius&&restoredRadius->value()==42,"restore calibration by its existing tool ID");
             const auto record=dir.filePath("example.pptransits");
             QFile file(record);require(file.open(QIODevice::WriteOnly),"write transit record fixture");
             QJsonObject data{{"format","planetprocessing.solar-transits/1"},{"source",dir.filePath("online.ser")},
