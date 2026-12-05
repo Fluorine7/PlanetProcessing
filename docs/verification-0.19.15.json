@@ -1,0 +1,3052 @@
+{
+  "archive_paths_relative_to": "SharpCap",
+  "version": "0.19.15",
+  "date": "2026-12-05",
+  "library_entry_count": 50,
+  "visible_modes": 140,
+  "suites": [
+    [
+      {
+        "test": "observing_calculations",
+        "seconds": 0.702077,
+        "result": "passed"
+      },
+      {
+        "test": "observing_transit_pipeline",
+        "seconds": 1.17245,
+        "result": "passed"
+      },
+      {
+        "test": "observing_disk_calibration",
+        "seconds": 2.2711,
+        "result": "passed"
+      },
+      {
+        "test": "desktop_drag_light",
+        "seconds": 18.2588,
+        "result": "passed"
+      },
+      {
+        "test": "desktop_program_library",
+        "seconds": 3.59846,
+        "result": "passed"
+      },
+      {
+        "test": "desktop_compressed_stack_modes",
+        "seconds": 8.99735,
+        "result": "passed"
+      },
+      {
+        "test": "desktop_drag_dark",
+        "seconds": 18.235,
+        "result": "passed"
+      },
+      {
+        "test": "desktop_containers",
+        "seconds": 5.29208,
+        "result": "passed"
+      },
+      {
+        "test": "desktop_follows_selected_image",
+        "seconds": 2.03835,
+        "result": "passed"
+      },
+      {
+        "test": "desktop_joint_preview",
+        "seconds": 7.19826,
+        "result": "passed"
+      },
+      {
+        "test": "preview_media_playback",
+        "seconds": 3.56941,
+        "result": "passed"
+      },
+      {
+        "test": "framewise_video_processing",
+        "seconds": 2.63819,
+        "result": "passed"
+      },
+      {
+        "test": "channel_outputs",
+        "seconds": 3.66518,
+        "result": "passed"
+      },
+      {
+        "test": "channel_handoff_after_sharpening",
+        "seconds": 3.07106,
+        "result": "passed"
+      },
+      {
+        "test": "panel_drag_workflow",
+        "seconds": 3.5486,
+        "result": "passed"
+      },
+      {
+        "test": "pipp_image_container",
+        "seconds": 0.696755,
+        "result": "passed"
+      },
+      {
+        "test": "quality_review",
+        "seconds": 2.43895,
+        "result": "passed"
+      },
+      {
+        "test": "stacking_script_workflow",
+        "seconds": 7.54765,
+        "result": "passed"
+      },
+      {
+        "test": "astrodrizzle_desktop_workflow",
+        "seconds": 9.59432,
+        "result": "passed"
+      },
+      {
+        "test": "stacking_preview_reuse_and_compare",
+        "seconds": 6.69589,
+        "result": "passed"
+      },
+      {
+        "test": "processing_progress_panel",
+        "seconds": 1.16968,
+        "result": "passed"
+      },
+      {
+        "test": "desktop_statistics",
+        "seconds": 1.8271,
+        "result": "passed"
+      },
+      {
+        "test": "chain_preview",
+        "seconds": 4.01991,
+        "result": "passed"
+      },
+      {
+        "test": "image_history",
+        "seconds": 2.41421,
+        "result": "passed"
+      },
+      {
+        "test": "workspace_roundtrip",
+        "seconds": 1.65082,
+        "result": "passed"
+      },
+      {
+        "test": "ordered_image_list",
+        "seconds": 2.18408,
+        "result": "passed"
+      },
+      {
+        "test": "container_branches",
+        "seconds": 2.96514,
+        "result": "passed"
+      },
+      {
+        "test": "preview_geometry_and_points",
+        "seconds": 2.76546,
+        "result": "passed"
+      },
+      {
+        "test": "ser_segment_workflow",
+        "seconds": 2.84157,
+        "result": "passed"
+      },
+      {
+        "test": "winjupos_ephemeris",
+        "seconds": 1.13357,
+        "result": "passed"
+      },
+      {
+        "test": "observing_desktop",
+        "seconds": 1.37735,
+        "result": "passed"
+      },
+      {
+        "test": "planetary_desktop",
+        "seconds": 2.50467,
+        "result": "passed"
+      },
+      {
+        "test": "desktop_view_hidpi",
+        "seconds": 16.4377,
+        "result": "passed"
+      },
+      {
+        "test": "process_catalog",
+        "seconds": 48.0564,
+        "result": "passed"
+      },
+      {
+        "test": "planetary_geometry",
+        "seconds": 3.78212,
+        "result": "passed"
+      },
+      {
+        "test": "indexed_avi",
+        "seconds": 0.0876092,
+        "result": "passed"
+      },
+      {
+        "test": "ser_sampling",
+        "seconds": 0.95771,
+        "result": "passed"
+      },
+      {
+        "test": "raster_sampling",
+        "seconds": 1.51444,
+        "result": "passed"
+      },
+      {
+        "test": "reference_alignment",
+        "seconds": 0.538187,
+        "result": "passed"
+      },
+      {
+        "test": "desktop_pipeline",
+        "seconds": 2.29317,
+        "result": "passed"
+      },
+      {
+        "test": "stack_core",
+        "seconds": 1.64115,
+        "result": "passed"
+      },
+      {
+        "test": "stack_features",
+        "seconds": 0.806659,
+        "result": "passed"
+      },
+      {
+        "test": "stack_resampling",
+        "seconds": 0.701988,
+        "result": "passed"
+      },
+      {
+        "test": "stack_precision",
+        "seconds": 0.756323,
+        "result": "passed"
+      },
+      {
+        "test": "stack_fourier",
+        "seconds": 3.47086,
+        "result": "passed"
+      },
+      {
+        "test": "stack_tracking_cache",
+        "seconds": 0.963274,
+        "result": "passed"
+      },
+      {
+        "test": "stack_as4_workflow",
+        "seconds": 0.88141,
+        "result": "passed"
+      },
+      {
+        "test": "stack_grid",
+        "seconds": 7.76009,
+        "result": "passed"
+      },
+      {
+        "test": "solar_core",
+        "seconds": 3.76957,
+        "result": "passed"
+      }
+    ],
+    [
+      {
+        "test": "observing_calculations",
+        "seconds": 0.665976,
+        "result": "passed"
+      },
+      {
+        "test": "observing_transit_pipeline",
+        "seconds": 0.758706,
+        "result": "passed"
+      },
+      {
+        "test": "observing_disk_calibration",
+        "seconds": 1.94781,
+        "result": "passed"
+      },
+      {
+        "test": "desktop_drag_light",
+        "seconds": 16.6727,
+        "result": "passed"
+      },
+      {
+        "test": "desktop_program_library",
+        "seconds": 3.10409,
+        "result": "passed"
+      },
+      {
+        "test": "desktop_compressed_stack_modes",
+        "seconds": 8.07495,
+        "result": "passed"
+      },
+      {
+        "test": "desktop_drag_dark",
+        "seconds": 16.6387,
+        "result": "passed"
+      },
+      {
+        "test": "desktop_containers",
+        "seconds": 4.74665,
+        "result": "passed"
+      },
+      {
+        "test": "desktop_follows_selected_image",
+        "seconds": 2.1303,
+        "result": "passed"
+      },
+      {
+        "test": "desktop_joint_preview",
+        "seconds": 6.39512,
+        "result": "passed"
+      },
+      {
+        "test": "preview_media_playback",
+        "seconds": 3.00252,
+        "result": "passed"
+      },
+      {
+        "test": "framewise_video_processing",
+        "seconds": 2.00511,
+        "result": "passed"
+      },
+      {
+        "test": "channel_outputs",
+        "seconds": 3.21534,
+        "result": "passed"
+      },
+      {
+        "test": "channel_handoff_after_sharpening",
+        "seconds": 3.38053,
+        "result": "passed"
+      },
+      {
+        "test": "panel_drag_workflow",
+        "seconds": 3.18266,
+        "result": "passed"
+      },
+      {
+        "test": "pipp_image_container",
+        "seconds": 0.955793,
+        "result": "passed"
+      },
+      {
+        "test": "quality_review",
+        "seconds": 2.6483,
+        "result": "passed"
+      },
+      {
+        "test": "stacking_script_workflow",
+        "seconds": 7.30312,
+        "result": "passed"
+      },
+      {
+        "test": "astrodrizzle_desktop_workflow",
+        "seconds": 9.73733,
+        "result": "passed"
+      },
+      {
+        "test": "stacking_preview_reuse_and_compare",
+        "seconds": 6.35819,
+        "result": "passed"
+      },
+      {
+        "test": "processing_progress_panel",
+        "seconds": 1.11726,
+        "result": "passed"
+      },
+      {
+        "test": "desktop_statistics",
+        "seconds": 2.09649,
+        "result": "passed"
+      },
+      {
+        "test": "chain_preview",
+        "seconds": 3.809,
+        "result": "passed"
+      },
+      {
+        "test": "image_history",
+        "seconds": 2.37337,
+        "result": "passed"
+      },
+      {
+        "test": "workspace_roundtrip",
+        "seconds": 2.32388,
+        "result": "passed"
+      },
+      {
+        "test": "ordered_image_list",
+        "seconds": 1.5459,
+        "result": "passed"
+      },
+      {
+        "test": "container_branches",
+        "seconds": 2.36717,
+        "result": "passed"
+      },
+      {
+        "test": "preview_geometry_and_points",
+        "seconds": 2.41281,
+        "result": "passed"
+      },
+      {
+        "test": "ser_segment_workflow",
+        "seconds": 2.87089,
+        "result": "passed"
+      },
+      {
+        "test": "winjupos_ephemeris",
+        "seconds": 1.01601,
+        "result": "passed"
+      },
+      {
+        "test": "observing_desktop",
+        "seconds": 1.21657,
+        "result": "passed"
+      },
+      {
+        "test": "planetary_desktop",
+        "seconds": 2.43214,
+        "result": "passed"
+      },
+      {
+        "test": "desktop_view_hidpi",
+        "seconds": 15.3528,
+        "result": "passed"
+      },
+      {
+        "test": "process_catalog",
+        "seconds": 44.0167,
+        "result": "passed"
+      },
+      {
+        "test": "planetary_geometry",
+        "seconds": 4.22911,
+        "result": "passed"
+      },
+      {
+        "test": "indexed_avi",
+        "seconds": 0.0489032,
+        "result": "passed"
+      },
+      {
+        "test": "ser_sampling",
+        "seconds": 0.224333,
+        "result": "passed"
+      },
+      {
+        "test": "raster_sampling",
+        "seconds": 1.32475,
+        "result": "passed"
+      },
+      {
+        "test": "reference_alignment",
+        "seconds": 0.565944,
+        "result": "passed"
+      },
+      {
+        "test": "desktop_pipeline",
+        "seconds": 2.3884,
+        "result": "passed"
+      },
+      {
+        "test": "stack_core",
+        "seconds": 1.78015,
+        "result": "passed"
+      },
+      {
+        "test": "stack_features",
+        "seconds": 0.949987,
+        "result": "passed"
+      },
+      {
+        "test": "stack_resampling",
+        "seconds": 0.825564,
+        "result": "passed"
+      },
+      {
+        "test": "stack_precision",
+        "seconds": 0.257193,
+        "result": "passed"
+      },
+      {
+        "test": "stack_fourier",
+        "seconds": 3.16297,
+        "result": "passed"
+      },
+      {
+        "test": "stack_tracking_cache",
+        "seconds": 1.04749,
+        "result": "passed"
+      },
+      {
+        "test": "stack_as4_workflow",
+        "seconds": 0.289563,
+        "result": "passed"
+      },
+      {
+        "test": "stack_grid",
+        "seconds": 6.49128,
+        "result": "passed"
+      },
+      {
+        "test": "solar_core",
+        "seconds": 4.01061,
+        "result": "passed"
+      }
+    ]
+  ],
+  "release_build_passed": 49,
+  "packaged_desktop_smoke_exit": 0,
+  "legacy_routes": [
+    "astro-original",
+    "best",
+    "diskgrid",
+    "imppg-channel",
+    "ranked-export",
+    "wj-image-derotation",
+    "wj-measure",
+    "wj-original",
+    "wj-rgb-derotation",
+    "wj-video-derotation"
+  ],
+  "per_mode": [
+    {
+      "entry": "提取指定帧",
+      "framewise": false,
+      "group": "素材与标定",
+      "id": "extract-frame",
+      "mode": "提取指定帧",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "逐像素比对指定帧，检查从 1 开始的帧号",
+      "controlled_ms": [
+        338,
+        253
+      ],
+      "jupiter_run_ms": 118,
+      "saturn_run_ms": 187,
+      "raw_recording_run_ms": 117
+    },
+    {
+      "entry": "校准素材与坏点",
+      "framewise": false,
+      "group": "素材与标定",
+      "id": "dark",
+      "mode": "制作主暗场",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "读取主暗场，检查尺寸与像素均值",
+      "controlled_ms": [
+        150,
+        128
+      ],
+      "jupiter_run_ms": 82,
+      "saturn_run_ms": 194,
+      "raw_recording_run_ms": 288
+    },
+    {
+      "entry": "校准素材与坏点",
+      "framewise": false,
+      "group": "素材与标定",
+      "id": "flat",
+      "mode": "制作主平场",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "扣主暗场后制作主平场，回读尺寸与均值",
+      "controlled_ms": [
+        159,
+        127
+      ],
+      "jupiter_run_ms": 100,
+      "saturn_run_ms": 239,
+      "raw_recording_run_ms": 199
+    },
+    {
+      "entry": "校准素材与坏点",
+      "framewise": false,
+      "group": "素材与标定",
+      "id": "hotpixels",
+      "mode": "检测热像素",
+      "result": "通过",
+      "input": "已知坏点",
+      "checks": "输入已知坏点坐标，验证只标出该像素",
+      "controlled_ms": [
+        115,
+        141
+      ],
+      "jupiter_run_ms": 110,
+      "saturn_run_ms": 397,
+      "raw_recording_run_ms": 171
+    },
+    {
+      "entry": "校准素材与坏点",
+      "framewise": false,
+      "group": "素材与标定",
+      "id": "calibrate",
+      "mode": "标定并导出帧",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "加载暗场、平场、坏点图，检查导出帧数",
+      "controlled_ms": [
+        209,
+        134
+      ],
+      "jupiter_run_ms": 118,
+      "saturn_run_ms": 143,
+      "raw_recording_run_ms": 483
+    },
+    {
+      "entry": "Bayer 解码",
+      "framewise": true,
+      "group": "素材与标定",
+      "id": "debayer",
+      "mode": "Bayer 解码",
+      "result": "通过",
+      "input": "已知阵列＋木星原始 SER",
+      "checks": "Bayer 解码结果与同一录像解码帧逐像素比较",
+      "controlled_ms": [
+        185,
+        109
+      ],
+      "jupiter_run_ms": 91,
+      "saturn_run_ms": 161,
+      "raw_recording_run_ms": 398
+    },
+    {
+      "entry": "盘面检测与筛帧",
+      "framewise": false,
+      "group": "素材与标定",
+      "id": "planet-screen",
+      "mode": "出框与过曝筛帧",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "在已选亮度与边缘阈值下运行逐帧筛选，检查导出",
+      "controlled_ms": [
+        168,
+        153
+      ],
+      "jupiter_run_ms": 304,
+      "saturn_run_ms": 160
+    },
+    {
+      "entry": "盘面检测与筛帧",
+      "framewise": false,
+      "group": "素材与标定",
+      "id": "pipp-original",
+      "mode": "盘面检测与过曝剔帧",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "解码输出序列，核对帧存在且可读取",
+      "controlled_ms": [
+        181,
+        202
+      ],
+      "jupiter_run_ms": 154,
+      "saturn_run_ms": 236,
+      "native_replay": true
+    },
+    {
+      "entry": "行列条带校正",
+      "framewise": true,
+      "group": "素材与标定",
+      "id": "banding",
+      "mode": "行列条带校正",
+      "result": "通过",
+      "input": "已知条纹＋木星",
+      "checks": "已知横纵条纹叠加到测试盘面，核对校正残差",
+      "controlled_ms": [
+        186,
+        151
+      ],
+      "jupiter_run_ms": 121,
+      "saturn_run_ms": 263,
+      "raw_recording_run_ms": 123
+    },
+    {
+      "entry": "裁切与画布",
+      "framewise": true,
+      "group": "图像几何",
+      "id": "crop",
+      "mode": "精确裁切",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "逐像素核对裁切边界与原图坐标",
+      "controlled_ms": [
+        141,
+        116
+      ],
+      "jupiter_run_ms": 89,
+      "saturn_run_ms": 231,
+      "raw_recording_run_ms": 131
+    },
+    {
+      "entry": "裁切与画布",
+      "framewise": true,
+      "group": "图像几何",
+      "id": "panel-canvas",
+      "mode": "扩展图像画布",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "核对扩边尺寸、填充值与原图位置",
+      "controlled_ms": [
+        254,
+        187
+      ],
+      "jupiter_run_ms": 87,
+      "saturn_run_ms": 214,
+      "additional_numerical_cases": 1
+    },
+    {
+      "entry": "裁切与画布",
+      "framewise": false,
+      "group": "图像几何",
+      "id": "center",
+      "mode": "行星居中裁切",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "检查输出帧数、裁切尺寸及目标重心",
+      "controlled_ms": [
+        834,
+        276
+      ],
+      "jupiter_run_ms": 133,
+      "saturn_run_ms": 326,
+      "raw_recording_run_ms": 453
+    },
+    {
+      "entry": "裁切与画布",
+      "framewise": false,
+      "group": "图像几何",
+      "id": "pipp-aoi",
+      "mode": "跟踪兴趣区裁切",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "解码输出序列，核对帧存在且可读取",
+      "controlled_ms": [
+        231,
+        242
+      ],
+      "jupiter_run_ms": 231,
+      "saturn_run_ms": 747,
+      "native_replay": true
+    },
+    {
+      "entry": "定点克隆图章",
+      "framewise": true,
+      "group": "图像几何",
+      "id": "panel-clone",
+      "mode": "定点克隆图章",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "比对边缘、取样区重叠、透明度与羽化",
+      "controlled_ms": [
+        188,
+        222
+      ],
+      "jupiter_run_ms": 113,
+      "saturn_run_ms": 217,
+      "additional_numerical_cases": 1
+    },
+    {
+      "entry": "图像缩放与合像素",
+      "framewise": true,
+      "group": "图像几何",
+      "id": "panel-dimensions",
+      "mode": "按宽高重采样",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "指定宽高后比对最近邻复制的全部像素",
+      "controlled_ms": [
+        116,
+        197
+      ],
+      "jupiter_run_ms": 83,
+      "saturn_run_ms": 205,
+      "additional_numerical_cases": 1
+    },
+    {
+      "entry": "图像缩放与合像素",
+      "framewise": true,
+      "group": "图像几何",
+      "id": "panel-resample",
+      "mode": "重采样滤镜缩放",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "对四种重采样核独立计算输出采样",
+      "controlled_ms": [
+        177,
+        199
+      ],
+      "jupiter_run_ms": 103,
+      "saturn_run_ms": 141,
+      "additional_numerical_cases": 4
+    },
+    {
+      "entry": "图像缩放与合像素",
+      "framewise": true,
+      "group": "图像几何",
+      "id": "menu-resize",
+      "mode": "按比例缩放图像",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "将实拍输出与独立像素运算的预期值比对",
+      "controlled_ms": [
+        175,
+        162
+      ],
+      "jupiter_run_ms": 140,
+      "saturn_run_ms": 183,
+      "additional_numerical_cases": 1
+    },
+    {
+      "entry": "图像缩放与合像素",
+      "framewise": true,
+      "group": "图像几何",
+      "id": "menu-bin",
+      "mode": "图像合像素",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "将实拍输出与独立像素运算的预期值比对",
+      "controlled_ms": [
+        128,
+        169
+      ],
+      "jupiter_run_ms": 139,
+      "saturn_run_ms": 228,
+      "additional_numerical_cases": 1
+    },
+    {
+      "entry": "图像缩放与合像素",
+      "framewise": true,
+      "group": "图像几何",
+      "id": "pipp-resize",
+      "mode": "序列宽高缩放",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "解码输出序列，核对帧存在且可读取",
+      "controlled_ms": [
+        431,
+        338
+      ],
+      "jupiter_run_ms": 366,
+      "saturn_run_ms": 351,
+      "native_replay": true
+    },
+    {
+      "entry": "图像缩放与合像素",
+      "framewise": true,
+      "group": "图像几何",
+      "id": "pipp-bin",
+      "mode": "序列合像素",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "解码输出序列，核对帧存在且可读取",
+      "controlled_ms": [
+        227,
+        171
+      ],
+      "jupiter_run_ms": 191,
+      "saturn_run_ms": 202,
+      "native_replay": true
+    },
+    {
+      "entry": "图像旋转与变换",
+      "framewise": true,
+      "group": "图像几何",
+      "id": "menu-orient",
+      "mode": "镜像与直角旋转",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "将实拍输出与独立像素运算的预期值比对",
+      "controlled_ms": [
+        163,
+        207
+      ],
+      "jupiter_run_ms": 107,
+      "saturn_run_ms": 172,
+      "additional_numerical_cases": 1
+    },
+    {
+      "entry": "图像旋转与变换",
+      "framewise": true,
+      "group": "图像几何",
+      "id": "menu-rotate",
+      "mode": "绕图心旋转",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "将实拍输出与独立像素运算的预期值比对",
+      "controlled_ms": [
+        118,
+        124
+      ],
+      "jupiter_run_ms": 114,
+      "saturn_run_ms": 185,
+      "additional_numerical_cases": 1
+    },
+    {
+      "entry": "图像旋转与变换",
+      "framewise": true,
+      "group": "图像几何",
+      "id": "menu-translate",
+      "mode": "图像平移",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "将实拍输出与独立像素运算的预期值比对",
+      "controlled_ms": [
+        166,
+        130
+      ],
+      "jupiter_run_ms": 99,
+      "saturn_run_ms": 188,
+      "additional_numerical_cases": 1
+    },
+    {
+      "entry": "图像旋转与变换",
+      "framewise": true,
+      "group": "图像几何",
+      "id": "panel-perspective",
+      "mode": "四角透视校正",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "按角点反求逆变换，核对平移与梯形投影",
+      "controlled_ms": [
+        259,
+        153
+      ],
+      "jupiter_run_ms": 92,
+      "saturn_run_ms": 220,
+      "additional_numerical_cases": 2
+    },
+    {
+      "entry": "图像旋转与变换",
+      "framewise": true,
+      "group": "图像几何",
+      "id": "pipp-orient",
+      "mode": "序列翻转与旋转",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "解码输出序列，核对帧存在且可读取",
+      "controlled_ms": [
+        286,
+        266
+      ],
+      "jupiter_run_ms": 203,
+      "saturn_run_ms": 435,
+      "native_replay": true
+    },
+    {
+      "entry": "帧质量与择优导出",
+      "framewise": false,
+      "group": "分析与叠加",
+      "id": "analyze",
+      "mode": "帧质量与择优导出",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "检查质量排名、参考图与择优导出后的帧数",
+      "controlled_ms": [
+        144,
+        174
+      ],
+      "jupiter_run_ms": 153,
+      "saturn_run_ms": 216,
+      "raw_recording_run_ms": 1079
+    },
+    {
+      "entry": "序列配准与稳像",
+      "framewise": false,
+      "group": "分析与叠加",
+      "id": "stabilize",
+      "mode": "序列稳像",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "检查稳像序列导出的帧数",
+      "controlled_ms": [
+        351,
+        197
+      ],
+      "jupiter_run_ms": 213,
+      "saturn_run_ms": 231,
+      "raw_recording_run_ms": 1365
+    },
+    {
+      "entry": "序列配准与稳像",
+      "framewise": false,
+      "group": "分析与叠加",
+      "id": "limb-stabilize",
+      "mode": "完整日轮边缘稳像",
+      "result": "通过",
+      "input": "太阳 Hα 平移对",
+      "checks": "完整太阳 Hα 盘面与已知平移帧，检查生成的稳像序列",
+      "controlled_ms": [
+        176,
+        161
+      ],
+      "jupiter_run_ms": 249,
+      "saturn_run_ms": 337
+    },
+    {
+      "entry": "序列配准与稳像",
+      "framewise": false,
+      "group": "分析与叠加",
+      "id": "imppg-limb",
+      "mode": "太阳边缘稳像",
+      "result": "通过",
+      "input": "太阳 Hα 平移对",
+      "checks": "完整太阳 Hα 盘面与已知平移帧，重读输出帧",
+      "controlled_ms": [
+        198,
+        329
+      ],
+      "jupiter_run_ms": 293,
+      "saturn_run_ms": 154,
+      "native_replay": true
+    },
+    {
+      "entry": "序列配准与稳像",
+      "framewise": false,
+      "group": "分析与叠加",
+      "id": "imppg-phase",
+      "mode": "相位相关配准",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "检查配准序列可重新解码",
+      "controlled_ms": [
+        278,
+        313
+      ],
+      "jupiter_run_ms": 346,
+      "saturn_run_ms": 168,
+      "native_replay": true
+    },
+    {
+      "entry": "序列配准与稳像",
+      "framewise": false,
+      "group": "分析与叠加",
+      "id": "pipp-anchor",
+      "mode": "地表锚点跟踪",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "解码输出序列，核对帧存在且可读取",
+      "controlled_ms": [
+        251,
+        208
+      ],
+      "jupiter_run_ms": 255,
+      "saturn_run_ms": 186,
+      "native_replay": true
+    },
+    {
+      "entry": "序列叠加",
+      "framewise": false,
+      "group": "分析与叠加",
+      "id": "stack",
+      "mode": "多点择优叠加",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "检查实际叠加帧数、图幅和通道",
+      "controlled_ms": [
+        130,
+        221
+      ],
+      "jupiter_run_ms": 202,
+      "saturn_run_ms": 279,
+      "raw_recording_run_ms": 2498
+    },
+    {
+      "entry": "序列叠加",
+      "framewise": false,
+      "group": "分析与叠加",
+      "id": "drizzle",
+      "mode": "Drizzle 叠加",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "检查 1.5 倍图幅及实际叠加帧数",
+      "controlled_ms": [
+        177,
+        216
+      ],
+      "jupiter_run_ms": 390,
+      "saturn_run_ms": 358,
+      "raw_recording_run_ms": 1797
+    },
+    {
+      "entry": "序列叠加",
+      "framewise": false,
+      "group": "分析与叠加",
+      "id": "cfa-drizzle",
+      "mode": "原始 Bayer Drizzle 叠加",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "检查 Bayer 覆盖记录、三通道及贡献帧 UTC",
+      "controlled_ms": [
+        196,
+        225
+      ],
+      "jupiter_run_ms": 209,
+      "saturn_run_ms": 341,
+      "raw_recording_run_ms": 1663
+    },
+    {
+      "entry": "序列叠加",
+      "framewise": false,
+      "group": "分析与叠加",
+      "id": "sigma-stack",
+      "mode": "Sigma 异常值剔除叠加",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "检查实际执行 Sigma 剔除及叠加帧数",
+      "controlled_ms": [
+        430,
+        509
+      ],
+      "jupiter_run_ms": 393,
+      "saturn_run_ms": 277,
+      "raw_recording_run_ms": 3075
+    },
+    {
+      "entry": "序列叠加",
+      "framewise": false,
+      "group": "分析与叠加",
+      "id": "multi-stack",
+      "mode": "多比例择优叠加",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "核对各档帧数，重复档与关闭档均有断言",
+      "controlled_ms": [
+        267,
+        218
+      ],
+      "jupiter_run_ms": 322,
+      "saturn_run_ms": 253,
+      "raw_recording_run_ms": 1327
+    },
+    {
+      "entry": "序列叠加",
+      "framewise": false,
+      "group": "分析与叠加",
+      "id": "fourier",
+      "mode": "局部傅里叶叠加（实验）",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "检查傅里叶叠加输出图幅、帧数、通道",
+      "controlled_ms": [
+        225,
+        206
+      ],
+      "jupiter_run_ms": 328,
+      "saturn_run_ms": 340,
+      "raw_recording_run_ms": 2062
+    },
+    {
+      "entry": "序列叠加",
+      "framewise": false,
+      "group": "分析与叠加",
+      "id": "speckle",
+      "mode": "Knox–Thompson 散斑重建（实验）",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "检查散斑重建状态及参与帧数",
+      "controlled_ms": [
+        582,
+        508
+      ],
+      "jupiter_run_ms": 647,
+      "saturn_run_ms": 573,
+      "raw_recording_run_ms": 1850
+    },
+    {
+      "entry": "序列叠加",
+      "framewise": false,
+      "group": "分析与叠加",
+      "id": "as4-quality",
+      "mode": "估质设置与叠加",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "实拍 MP4 拖拽叠加，重读图像并核对输入和模式记录",
+      "controlled_ms": [
+        189,
+        348
+      ],
+      "jupiter_run_ms": 493,
+      "saturn_run_ms": 344,
+      "native_replay": true
+    },
+    {
+      "entry": "序列叠加",
+      "framewise": false,
+      "group": "分析与叠加",
+      "id": "as4-reference",
+      "mode": "参考帧构建",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "实拍 MP4 拖拽叠加，重读图像并核对输入和模式记录",
+      "controlled_ms": [
+        272,
+        238
+      ],
+      "jupiter_run_ms": 249,
+      "saturn_run_ms": 387,
+      "native_replay": true
+    },
+    {
+      "entry": "序列叠加",
+      "framewise": false,
+      "group": "分析与叠加",
+      "id": "as4-options",
+      "mode": "多档叠加与归一化",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "实拍 MP4 拖拽叠加，重读图像并核对输入和模式记录",
+      "controlled_ms": [
+        750,
+        202
+      ],
+      "jupiter_run_ms": 320,
+      "saturn_run_ms": 317,
+      "native_replay": true
+    },
+    {
+      "entry": "序列叠加",
+      "framewise": false,
+      "group": "分析与叠加",
+      "id": "as4-drizzle",
+      "mode": "Drizzle 与立方重采样",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "实拍 MP4 拖拽叠加，重读图像并核对输入和模式记录",
+      "controlled_ms": [
+        219,
+        194
+      ],
+      "jupiter_run_ms": 428,
+      "saturn_run_ms": 473,
+      "native_replay": true
+    },
+    {
+      "entry": "序列叠加",
+      "framewise": false,
+      "group": "分析与叠加",
+      "id": "as4-field",
+      "mode": "地平式视场去旋转",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "实拍 MP4 拖拽叠加，重读图像并核对输入和模式记录",
+      "controlled_ms": [
+        232,
+        206
+      ],
+      "jupiter_run_ms": 735,
+      "saturn_run_ms": 473,
+      "native_replay": true
+    },
+    {
+      "entry": "序列叠加",
+      "framewise": false,
+      "group": "分析与叠加",
+      "id": "as4-prefilter",
+      "mode": "配准预滤波",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "实拍 MP4 拖拽叠加，重读图像并核对输入和模式记录",
+      "controlled_ms": [
+        281,
+        244
+      ],
+      "jupiter_run_ms": 834,
+      "saturn_run_ms": 374,
+      "native_replay": true
+    },
+    {
+      "entry": "序列叠加",
+      "framewise": false,
+      "group": "分析与叠加",
+      "id": "as4-sigma",
+      "mode": "Sigma 多轮剔除叠加",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "实拍 MP4 拖拽叠加，重读图像并核对输入和模式记录",
+      "controlled_ms": [
+        336,
+        252
+      ],
+      "jupiter_run_ms": 487,
+      "saturn_run_ms": 426,
+      "native_replay": true
+    },
+    {
+      "entry": "序列叠加",
+      "framewise": false,
+      "group": "分析与叠加",
+      "id": "as4-banding",
+      "mode": "行列背景标定",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "实拍 MP4 拖拽叠加，重读图像并核对输入和模式记录",
+      "controlled_ms": [
+        437,
+        234
+      ],
+      "jupiter_run_ms": 496,
+      "saturn_run_ms": 433,
+      "native_replay": true
+    },
+    {
+      "entry": "叠加会话",
+      "framewise": false,
+      "group": "分析与叠加",
+      "id": "as3-stack",
+      "mode": "按叠加会话运行",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "会话回读后核对选帧比例和输出格式",
+      "controlled_ms": [
+        162,
+        198
+      ],
+      "jupiter_run_ms": 203,
+      "saturn_run_ms": 367,
+      "raw_recording_run_ms": 1434
+    },
+    {
+      "entry": "叠加会话",
+      "framewise": false,
+      "group": "分析与叠加",
+      "id": "as4-original",
+      "mode": "会话叠加与锐化副本",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "实拍 MP4 拖拽叠加，重读图像并核对输入和模式记录",
+      "controlled_ms": [
+        142,
+        191
+      ],
+      "jupiter_run_ms": 328,
+      "saturn_run_ms": 224,
+      "native_replay": true
+    },
+    {
+      "entry": "叠加会话",
+      "framewise": false,
+      "group": "分析与叠加",
+      "id": "as3",
+      "mode": "导出叠加会话",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "写入会话，重载该会话执行叠加",
+      "controlled_ms": [
+        186,
+        158
+      ],
+      "jupiter_run_ms": 393,
+      "saturn_run_ms": 237,
+      "raw_recording_run_ms": 583
+    },
+    {
+      "entry": "对齐到参考图像",
+      "framewise": true,
+      "group": "分析与叠加",
+      "id": "register",
+      "mode": "对齐到参考图像",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "同图配准检查像素与配准记录",
+      "controlled_ms": [
+        213,
+        136
+      ],
+      "jupiter_run_ms": 199,
+      "saturn_run_ms": 317,
+      "raw_recording_run_ms": 176
+    },
+    {
+      "entry": "衍射与点扩散函数",
+      "framewise": false,
+      "group": "锐化与降噪",
+      "id": "panel-psf",
+      "mode": "生成环形光瞳衍射 PSF",
+      "result": "通过",
+      "input": "设定光学参数",
+      "checks": "与独立衍射计算比对，验证对称性及核总和",
+      "controlled_ms": [
+        177,
+        147
+      ],
+      "jupiter_run_ms": 107,
+      "saturn_run_ms": 248,
+      "additional_numerical_cases": 2
+    },
+    {
+      "entry": "衍射与点扩散函数",
+      "framewise": true,
+      "group": "锐化与降噪",
+      "id": "panel-psf-apply",
+      "mode": "应用自定义 PSF 卷积",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "以非对称卷积核核对方向及像素值",
+      "controlled_ms": [
+        228,
+        258
+      ],
+      "jupiter_run_ms": 119,
+      "saturn_run_ms": 136,
+      "additional_numerical_cases": 1
+    },
+    {
+      "entry": "降噪与滤波",
+      "framewise": true,
+      "group": "锐化与降噪",
+      "id": "menu-median",
+      "mode": "中值滤波",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "将实拍输出与独立像素运算的预期值比对",
+      "controlled_ms": [
+        140,
+        145
+      ],
+      "jupiter_run_ms": 123,
+      "saturn_run_ms": 143,
+      "additional_numerical_cases": 1
+    },
+    {
+      "entry": "降噪与滤波",
+      "framewise": true,
+      "group": "锐化与降噪",
+      "id": "menu-gaussian",
+      "mode": "高斯平滑",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "将实拍输出与独立像素运算的预期值比对",
+      "controlled_ms": [
+        135,
+        132
+      ],
+      "jupiter_run_ms": 109,
+      "saturn_run_ms": 202,
+      "additional_numerical_cases": 1
+    },
+    {
+      "entry": "降噪与滤波",
+      "framewise": true,
+      "group": "锐化与降噪",
+      "id": "menu-impulse",
+      "mode": "脉冲噪声剔除",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "将实拍输出与独立像素运算的预期值比对",
+      "controlled_ms": [
+        123,
+        139
+      ],
+      "jupiter_run_ms": 110,
+      "saturn_run_ms": 138,
+      "additional_numerical_cases": 1
+    },
+    {
+      "entry": "降噪与滤波",
+      "framewise": true,
+      "group": "锐化与降噪",
+      "id": "chroma",
+      "mode": "色度降噪",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "回读处理结果，检查图像尺寸、通道与有限像素",
+      "controlled_ms": [
+        240,
+        169
+      ],
+      "jupiter_run_ms": 216,
+      "saturn_run_ms": 156,
+      "raw_recording_run_ms": 151
+    },
+    {
+      "entry": "降噪与滤波",
+      "framewise": true,
+      "group": "锐化与降噪",
+      "id": "astro-noise",
+      "mode": "色彩降噪",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "回读处理结果，检查图像尺寸、通道与有限像素",
+      "controlled_ms": [
+        384,
+        135
+      ],
+      "jupiter_run_ms": 157,
+      "saturn_run_ms": 248,
+      "native_replay": true
+    },
+    {
+      "entry": "降噪与滤波",
+      "framewise": true,
+      "group": "锐化与降噪",
+      "id": "panel-notch",
+      "mode": "傅里叶周期噪声抑制",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "注入周期噪声，与独立频域陷波计算比对",
+      "controlled_ms": [
+        172,
+        138
+      ],
+      "jupiter_run_ms": 101,
+      "saturn_run_ms": 264,
+      "additional_numerical_cases": 1
+    },
+    {
+      "entry": "降噪与滤波",
+      "framewise": true,
+      "group": "锐化与降噪",
+      "id": "panel-kernel",
+      "mode": "自定义 5×5 滤波核",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "核对方向、系数、除数与偏置",
+      "controlled_ms": [
+        181,
+        157
+      ],
+      "jupiter_run_ms": 101,
+      "saturn_run_ms": 143,
+      "additional_numerical_cases": 2
+    },
+    {
+      "entry": "小波锐化",
+      "framewise": true,
+      "group": "锐化与降噪",
+      "id": "wavelet",
+      "mode": "小波锐化",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "回读处理结果，检查图像尺寸、通道与有限像素",
+      "controlled_ms": [
+        120,
+        151
+      ],
+      "jupiter_run_ms": 132,
+      "saturn_run_ms": 348,
+      "raw_recording_run_ms": 129
+    },
+    {
+      "entry": "小波锐化",
+      "framewise": true,
+      "group": "锐化与降噪",
+      "id": "wavelet-layers",
+      "mode": "六层小波",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "检验中性设置保持像素、增强设置改变细节",
+      "controlled_ms": [
+        164,
+        231
+      ],
+      "jupiter_run_ms": 142,
+      "saturn_run_ms": 183,
+      "raw_recording_run_ms": 126
+    },
+    {
+      "entry": "小波锐化",
+      "framewise": true,
+      "group": "锐化与降噪",
+      "id": "rwv-wavelets",
+      "mode": "联动小波与 RWV 预设",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "回读处理结果，检查图像尺寸、通道与有限像素",
+      "controlled_ms": [
+        152,
+        111
+      ],
+      "jupiter_run_ms": 169,
+      "saturn_run_ms": 145
+    },
+    {
+      "entry": "小波锐化",
+      "framewise": true,
+      "group": "锐化与降噪",
+      "id": "registax-wavelets",
+      "mode": "独立设置六层小波",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "回读处理结果，检查图像尺寸、通道与有限像素",
+      "controlled_ms": [
+        130,
+        112
+      ],
+      "jupiter_run_ms": 146,
+      "saturn_run_ms": 193,
+      "native_replay": true
+    },
+    {
+      "entry": "小波锐化",
+      "framewise": true,
+      "group": "锐化与降噪",
+      "id": "registax-original",
+      "mode": "小波与宏",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "回读处理结果，检查图像尺寸、通道与有限像素",
+      "controlled_ms": [
+        118,
+        134
+      ],
+      "jupiter_run_ms": 187,
+      "saturn_run_ms": 164,
+      "native_replay": true
+    },
+    {
+      "entry": "小波锐化",
+      "framewise": true,
+      "group": "锐化与降噪",
+      "id": "registax-filter",
+      "mode": "自定义小波滤波核",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "回读处理结果，检查图像尺寸、通道与有限像素",
+      "controlled_ms": [
+        146,
+        124
+      ],
+      "jupiter_run_ms": 162,
+      "saturn_run_ms": 242,
+      "native_replay": true
+    },
+    {
+      "entry": "小波锐化",
+      "framewise": true,
+      "group": "锐化与降噪",
+      "id": "local-enhance",
+      "mode": "选区反卷积与小波",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "回读处理结果，检查图像尺寸、通道与有限像素",
+      "controlled_ms": [
+        136,
+        142
+      ],
+      "jupiter_run_ms": 169,
+      "saturn_run_ms": 177
+    },
+    {
+      "entry": "反卷积与反锐化掩模",
+      "framewise": true,
+      "group": "锐化与降噪",
+      "id": "rl",
+      "mode": "Richardson–Lucy 反卷积",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "回读处理结果，检查图像尺寸、通道与有限像素",
+      "controlled_ms": [
+        148,
+        235
+      ],
+      "jupiter_run_ms": 245,
+      "saturn_run_ms": 329,
+      "raw_recording_run_ms": 340
+    },
+    {
+      "entry": "反卷积与反锐化掩模",
+      "framewise": true,
+      "group": "锐化与降噪",
+      "id": "wiener",
+      "mode": "Wiener 反卷积",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "回读处理结果，检查图像尺寸、通道与有限像素",
+      "controlled_ms": [
+        195,
+        180
+      ],
+      "jupiter_run_ms": 180,
+      "saturn_run_ms": 160,
+      "raw_recording_run_ms": 132
+    },
+    {
+      "entry": "反卷积与反锐化掩模",
+      "framewise": true,
+      "group": "锐化与降噪",
+      "id": "menu-vancittert",
+      "mode": "Van Cittert 反卷积",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "将实拍输出与独立像素运算的预期值比对",
+      "controlled_ms": [
+        167,
+        131
+      ],
+      "jupiter_run_ms": 118,
+      "saturn_run_ms": 198,
+      "additional_numerical_cases": 1
+    },
+    {
+      "entry": "反卷积与反锐化掩模",
+      "framewise": true,
+      "group": "锐化与降噪",
+      "id": "astro-motion",
+      "mode": "运动模糊校正",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "回读处理结果，检查图像尺寸、通道与有限像素",
+      "controlled_ms": [
+        161,
+        158
+      ],
+      "jupiter_run_ms": 128,
+      "saturn_run_ms": 134,
+      "native_replay": true
+    },
+    {
+      "entry": "反卷积与反锐化掩模",
+      "framewise": true,
+      "group": "锐化与降噪",
+      "id": "imppg-rl",
+      "mode": "带去振铃的反卷积",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "回读处理结果，检查图像尺寸、通道与有限像素",
+      "controlled_ms": [
+        153,
+        129
+      ],
+      "jupiter_run_ms": 204,
+      "saturn_run_ms": 325,
+      "native_replay": true
+    },
+    {
+      "entry": "反卷积与反锐化掩模",
+      "framewise": true,
+      "group": "锐化与降噪",
+      "id": "unsharp",
+      "mode": "反锐化掩模（USM）",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "回读处理结果，检查图像尺寸、通道与有限像素",
+      "controlled_ms": [
+        165,
+        234
+      ],
+      "jupiter_run_ms": 242,
+      "saturn_run_ms": 276,
+      "raw_recording_run_ms": 210
+    },
+    {
+      "entry": "反卷积与反锐化掩模",
+      "framewise": true,
+      "group": "锐化与降噪",
+      "id": "imppg-fixed-usm",
+      "mode": "定增益 USM",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "回读处理结果，检查图像尺寸、通道与有限像素",
+      "controlled_ms": [
+        199,
+        133
+      ],
+      "jupiter_run_ms": 160,
+      "saturn_run_ms": 190,
+      "native_replay": true
+    },
+    {
+      "entry": "反卷积与反锐化掩模",
+      "framewise": true,
+      "group": "锐化与降噪",
+      "id": "imppg-usm",
+      "mode": "自适应 USM",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "回读处理结果，检查图像尺寸、通道与有限像素",
+      "controlled_ms": [
+        159,
+        121
+      ],
+      "jupiter_run_ms": 156,
+      "saturn_run_ms": 202,
+      "native_replay": true
+    },
+    {
+      "entry": "亮度阈值蒙版",
+      "framewise": true,
+      "group": "亮度与背景",
+      "id": "menu-threshold",
+      "mode": "亮度阈值蒙版",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "将实拍输出与独立像素运算的预期值比对",
+      "controlled_ms": [
+        137,
+        120
+      ],
+      "jupiter_run_ms": 101,
+      "saturn_run_ms": 172,
+      "additional_numerical_cases": 1
+    },
+    {
+      "entry": "序列亮度调整",
+      "framewise": true,
+      "group": "亮度与背景",
+      "id": "pipp-exposure",
+      "mode": "序列增益与伽马",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "解码输出序列，核对帧存在且可读取",
+      "controlled_ms": [
+        220,
+        183
+      ],
+      "jupiter_run_ms": 230,
+      "saturn_run_ms": 250,
+      "native_replay": true
+    },
+    {
+      "entry": "序列亮度调整",
+      "framewise": true,
+      "group": "亮度与背景",
+      "id": "pipp-histogram",
+      "mode": "序列直方图拉伸",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "解码输出序列，核对帧存在且可读取",
+      "controlled_ms": [
+        246,
+        311
+      ],
+      "jupiter_run_ms": 173,
+      "saturn_run_ms": 223,
+      "native_replay": true
+    },
+    {
+      "entry": "多点背景梯度校正",
+      "framewise": true,
+      "group": "亮度与背景",
+      "id": "background-plane",
+      "mode": "多点背景梯度校正",
+      "result": "通过",
+      "input": "已知梯度＋木星",
+      "checks": "用已知梯度与天空取样点检验拟合残差",
+      "controlled_ms": [
+        141,
+        122
+      ],
+      "jupiter_run_ms": 158,
+      "saturn_run_ms": 193,
+      "raw_recording_run_ms": 214
+    },
+    {
+      "entry": "色调与拉伸",
+      "framewise": true,
+      "group": "亮度与背景",
+      "id": "stretch",
+      "mode": "中间调拉伸",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "回读处理结果，检查图像尺寸、通道与有限像素",
+      "controlled_ms": [
+        161,
+        264
+      ],
+      "jupiter_run_ms": 183,
+      "saturn_run_ms": 257,
+      "raw_recording_run_ms": 114
+    },
+    {
+      "entry": "色调与拉伸",
+      "framewise": true,
+      "group": "亮度与背景",
+      "id": "autostf",
+      "mode": "自动亮度拉伸",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "验证亮度改变及 RGB 通道比例",
+      "controlled_ms": [
+        157,
+        156
+      ],
+      "jupiter_run_ms": 139,
+      "saturn_run_ms": 141,
+      "raw_recording_run_ms": 204
+    },
+    {
+      "entry": "色调与拉伸",
+      "framewise": true,
+      "group": "亮度与背景",
+      "id": "panel-levels",
+      "mode": "分通道直方图黑白点与伽马",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "绿色通道伽马比对，另两通道像素保持一致",
+      "controlled_ms": [
+        122,
+        227
+      ],
+      "jupiter_run_ms": 103,
+      "saturn_run_ms": 125,
+      "additional_numerical_cases": 1
+    },
+    {
+      "entry": "色调与拉伸",
+      "framewise": true,
+      "group": "亮度与背景",
+      "id": "menu-gamma",
+      "mode": "伽马、增益与偏置",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "将实拍输出与独立像素运算的预期值比对",
+      "controlled_ms": [
+        107,
+        127
+      ],
+      "jupiter_run_ms": 88,
+      "saturn_run_ms": 165,
+      "additional_numerical_cases": 1
+    },
+    {
+      "entry": "色调与拉伸",
+      "framewise": true,
+      "group": "亮度与背景",
+      "id": "menu-invert",
+      "mode": "反转亮度",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "将实拍输出与独立像素运算的预期值比对",
+      "controlled_ms": [
+        130,
+        134
+      ],
+      "jupiter_run_ms": 120,
+      "saturn_run_ms": 125,
+      "additional_numerical_cases": 1
+    },
+    {
+      "entry": "色调与拉伸",
+      "framewise": true,
+      "group": "亮度与背景",
+      "id": "imppg-exposure",
+      "mode": "线性强度倍率",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "回读处理结果，检查图像尺寸、通道与有限像素",
+      "controlled_ms": [
+        129,
+        193
+      ],
+      "jupiter_run_ms": 232,
+      "saturn_run_ms": 140,
+      "native_replay": true
+    },
+    {
+      "entry": "色调与拉伸",
+      "framewise": true,
+      "group": "亮度与背景",
+      "id": "imppg-normal",
+      "mode": "亮度归一化",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "回读处理结果，检查图像尺寸、通道与有限像素",
+      "controlled_ms": [
+        108,
+        116
+      ],
+      "jupiter_run_ms": 303,
+      "saturn_run_ms": 281,
+      "native_replay": true
+    },
+    {
+      "entry": "色调与拉伸",
+      "framewise": true,
+      "group": "亮度与背景",
+      "id": "imppg-curve",
+      "mode": "色调曲线",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "回读处理结果，检查图像尺寸、通道与有限像素",
+      "controlled_ms": [
+        132,
+        163
+      ],
+      "jupiter_run_ms": 214,
+      "saturn_run_ms": 107,
+      "native_replay": true
+    },
+    {
+      "entry": "色调与拉伸",
+      "framewise": true,
+      "group": "亮度与背景",
+      "id": "imppg-points",
+      "mode": "多控制点曲线",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "回读处理结果，检查图像尺寸、通道与有限像素",
+      "controlled_ms": [
+        111,
+        144
+      ],
+      "jupiter_run_ms": 183,
+      "saturn_run_ms": 123,
+      "native_replay": true
+    },
+    {
+      "entry": "色调与拉伸",
+      "framewise": true,
+      "group": "亮度与背景",
+      "id": "astro-equalize",
+      "mode": "直方图均衡",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "回读处理结果，检查图像尺寸、通道与有限像素",
+      "controlled_ms": [
+        170,
+        159
+      ],
+      "jupiter_run_ms": 237,
+      "saturn_run_ms": 197,
+      "native_replay": true
+    },
+    {
+      "entry": "色调与拉伸",
+      "framewise": true,
+      "group": "亮度与背景",
+      "id": "astro-local",
+      "mode": "局部对比度",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "回读处理结果，检查图像尺寸、通道与有限像素",
+      "controlled_ms": [
+        209,
+        121
+      ],
+      "jupiter_run_ms": 252,
+      "saturn_run_ms": 191,
+      "native_replay": true
+    },
+    {
+      "entry": "色调与拉伸",
+      "framewise": true,
+      "group": "亮度与背景",
+      "id": "astro-hdr",
+      "mode": "HDR 对比度",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "回读处理结果，检查图像尺寸、通道与有限像素",
+      "controlled_ms": [
+        380,
+        160
+      ],
+      "jupiter_run_ms": 181,
+      "saturn_run_ms": 162,
+      "native_replay": true
+    },
+    {
+      "entry": "RGB 通道配准",
+      "framewise": true,
+      "group": "颜色与通道",
+      "id": "rgbalign",
+      "mode": "RGB 通道对齐",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "生成三通道配准结果并检查尺寸和有限像素",
+      "controlled_ms": [
+        169,
+        147
+      ],
+      "jupiter_run_ms": 164,
+      "saturn_run_ms": 323,
+      "raw_recording_run_ms": 194
+    },
+    {
+      "entry": "RGB 通道配准",
+      "framewise": true,
+      "group": "颜色与通道",
+      "id": "imppg-align-rgb",
+      "mode": "RGB 相位对齐",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "回读处理结果，检查图像尺寸、通道与有限像素",
+      "controlled_ms": [
+        115,
+        162
+      ],
+      "jupiter_run_ms": 139,
+      "saturn_run_ms": 228,
+      "native_replay": true
+    },
+    {
+      "entry": "RGB 通道配准",
+      "framewise": true,
+      "group": "颜色与通道",
+      "id": "rgb-shift",
+      "mode": "RGB 通道微调",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "逐像素验证方向、参考通道及亚像素插值",
+      "controlled_ms": [
+        129,
+        177
+      ],
+      "jupiter_run_ms": 283,
+      "saturn_run_ms": 288,
+      "raw_recording_run_ms": 167
+    },
+    {
+      "entry": "色彩与白平衡",
+      "framewise": true,
+      "group": "颜色与通道",
+      "id": "astro-hsl",
+      "mode": "色相、饱和度与明度",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "回读处理结果，检查图像尺寸、通道与有限像素",
+      "controlled_ms": [
+        152,
+        158
+      ],
+      "jupiter_run_ms": 251,
+      "saturn_run_ms": 199,
+      "native_replay": true
+    },
+    {
+      "entry": "色彩与白平衡",
+      "framewise": true,
+      "group": "颜色与通道",
+      "id": "menu-saturation",
+      "mode": "色彩饱和度",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "将实拍输出与独立像素运算的预期值比对",
+      "controlled_ms": [
+        151,
+        209
+      ],
+      "jupiter_run_ms": 113,
+      "saturn_run_ms": 226,
+      "additional_numerical_cases": 1
+    },
+    {
+      "entry": "色彩与白平衡",
+      "framewise": true,
+      "group": "颜色与通道",
+      "id": "imppg-awb",
+      "mode": "自动白平衡",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "回读处理结果，检查图像尺寸、通道与有限像素",
+      "controlled_ms": [
+        164,
+        129
+      ],
+      "jupiter_run_ms": 189,
+      "saturn_run_ms": 132,
+      "native_replay": true
+    },
+    {
+      "entry": "色彩与白平衡",
+      "framewise": true,
+      "group": "颜色与通道",
+      "id": "menu-rgb-gain",
+      "mode": "RGB 通道增益",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "将实拍输出与独立像素运算的预期值比对",
+      "controlled_ms": [
+        141,
+        109
+      ],
+      "jupiter_run_ms": 116,
+      "saturn_run_ms": 134,
+      "additional_numerical_cases": 1
+    },
+    {
+      "entry": "颜色通道操作",
+      "framewise": true,
+      "group": "颜色与通道",
+      "id": "extract-channel",
+      "mode": "提取颜色通道（L/R/G/B）",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "提取通道逐像素回对源图，另测多选和后缀",
+      "controlled_ms": [
+        126,
+        182
+      ],
+      "jupiter_run_ms": 247,
+      "saturn_run_ms": 139,
+      "raw_recording_run_ms": 257
+    },
+    {
+      "entry": "颜色通道操作",
+      "framewise": true,
+      "group": "颜色与通道",
+      "id": "rgb-combine",
+      "mode": "R/G/B 合成（可加 L）",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "逐像素检查三色重组、独立增益及视频配对",
+      "controlled_ms": [
+        112,
+        212
+      ],
+      "jupiter_run_ms": 188,
+      "saturn_run_ms": 176,
+      "raw_recording_run_ms": 217
+    },
+    {
+      "entry": "颜色通道操作",
+      "framewise": true,
+      "group": "颜色与通道",
+      "id": "lrgb",
+      "mode": "RGB + L 亮度合成",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "逐像素核对结果亮度与原色比例",
+      "controlled_ms": [
+        184,
+        188
+      ],
+      "jupiter_run_ms": 112,
+      "saturn_run_ms": 194,
+      "raw_recording_run_ms": 278
+    },
+    {
+      "entry": "颜色通道操作",
+      "framewise": true,
+      "group": "颜色与通道",
+      "id": "panel-swap",
+      "mode": "交换 RGB 通道",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "逐像素检查 6 种通道排列",
+      "controlled_ms": [
+        189,
+        181
+      ],
+      "jupiter_run_ms": 107,
+      "saturn_run_ms": 170,
+      "additional_numerical_cases": 1
+    },
+    {
+      "entry": "颜色通道操作",
+      "framewise": true,
+      "group": "颜色与通道",
+      "id": "imppg-channel-settings",
+      "mode": "分通道 XML 处理",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "回读处理结果，检查图像尺寸、通道与有限像素",
+      "controlled_ms": [
+        199,
+        218
+      ],
+      "jupiter_run_ms": 169,
+      "saturn_run_ms": 236,
+      "native_replay": true
+    },
+    {
+      "entry": "颜色通道操作",
+      "framewise": true,
+      "group": "颜色与通道",
+      "id": "pipp-mono",
+      "mode": "通道混合转单色",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "解码输出序列，核对帧存在且可读取",
+      "controlled_ms": [
+        182,
+        216
+      ],
+      "jupiter_run_ms": 194,
+      "saturn_run_ms": 198,
+      "native_replay": true
+    },
+    {
+      "entry": "两点间强度剖面",
+      "framewise": false,
+      "group": "图像分析与测量",
+      "id": "intensity-profile",
+      "mode": "两点间强度剖面",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "核对 63 个采样点及剖面记录",
+      "controlled_ms": [
+        206,
+        252
+      ],
+      "jupiter_run_ms": 115,
+      "saturn_run_ms": 181,
+      "additional_numerical_cases": 1
+    },
+    {
+      "entry": "图像代数运算",
+      "framewise": true,
+      "group": "图像分析与测量",
+      "id": "panel-arithmetic",
+      "mode": "图像代数运算",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "核对图像运算、浮点负值与归一化",
+      "controlled_ms": [
+        120,
+        140
+      ],
+      "jupiter_run_ms": 96,
+      "saturn_run_ms": 159,
+      "additional_numerical_cases": 1
+    },
+    {
+      "entry": "傅里叶功率谱",
+      "framewise": true,
+      "group": "图像分析与测量",
+      "id": "panel-spectrum",
+      "mode": "傅里叶功率谱",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "与二维 FFT 的归一化对数功率谱比对",
+      "controlled_ms": [
+        186,
+        162
+      ],
+      "jupiter_run_ms": 100,
+      "saturn_run_ms": 327,
+      "additional_numerical_cases": 1
+    },
+    {
+      "entry": "双图差异比较",
+      "framewise": true,
+      "group": "图像分析与测量",
+      "id": "difference",
+      "mode": "双图差异比较",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "检查残差图、通道 RMS 和最大差值",
+      "controlled_ms": [
+        340,
+        129
+      ],
+      "jupiter_run_ms": 210,
+      "saturn_run_ms": 284,
+      "raw_recording_run_ms": 217
+    },
+    {
+      "entry": "六角度线偏振测量",
+      "framewise": false,
+      "group": "图像分析与测量",
+      "id": "panel-polarization",
+      "mode": "六角度线偏振测量",
+      "result": "通过",
+      "input": "六路样本＋月面调制",
+      "checks": "用月面强度构造已知偏振角与偏振度并反演",
+      "controlled_ms": [
+        118,
+        84
+      ],
+      "jupiter_run_ms": 182,
+      "saturn_run_ms": 192,
+      "additional_numerical_cases": 1
+    },
+    {
+      "entry": "从测量记录写入 FITS 时间",
+      "framewise": false,
+      "group": "行星测量与自转",
+      "id": "wj-measurement-time",
+      "mode": "从测量记录写入 FITS 时间",
+      "result": "通过",
+      "input": "测量 XML＋实拍底图",
+      "checks": "输入关联测量 XML，运行时间写入",
+      "controlled_ms": [
+        195,
+        175
+      ],
+      "jupiter_run_ms": 193,
+      "saturn_run_ms": 329
+    },
+    {
+      "entry": "经度漂移测量",
+      "framewise": false,
+      "group": "行星测量与自转",
+      "id": "drift-pair",
+      "mode": "图像对分纬带经度漂移",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "木星图像对及已知平移的地图，另测 FITS 时间差",
+      "controlled_ms": [
+        263,
+        142
+      ],
+      "jupiter_run_ms": 243,
+      "saturn_run_ms": 419,
+      "additional_numerical_cases": 3
+    },
+    {
+      "entry": "经度漂移测量",
+      "framewise": false,
+      "group": "行星测量与自转",
+      "id": "drift-average",
+      "mode": "多次观测经度漂移平均",
+      "result": "通过",
+      "input": "漂移记录＋实拍底图",
+      "checks": "检查多次漂移记录的合并",
+      "controlled_ms": [
+        191,
+        132
+      ],
+      "jupiter_run_ms": 209,
+      "saturn_run_ms": 192,
+      "additional_numerical_cases": 1
+    },
+    {
+      "entry": "经度漂移测量",
+      "framewise": false,
+      "group": "行星测量与自转",
+      "id": "drift-chart",
+      "mode": "绘制经度漂移纬度图",
+      "result": "通过",
+      "input": "漂移记录＋实拍底图",
+      "checks": "核对输出尺寸和程序容器内的图表预览",
+      "controlled_ms": [
+        285,
+        211
+      ],
+      "jupiter_run_ms": 533,
+      "saturn_run_ms": 275,
+      "additional_numerical_cases": 1
+    },
+    {
+      "entry": "经度漂移测量",
+      "framewise": false,
+      "group": "行星测量与自转",
+      "id": "drift-track",
+      "mode": "特征经度随时间变化图",
+      "result": "通过",
+      "input": "经度轨迹＋实拍底图",
+      "checks": "经度跨零点的轨迹图及非法参数拒绝",
+      "controlled_ms": [
+        183,
+        171
+      ],
+      "jupiter_run_ms": 495,
+      "saturn_run_ms": 338,
+      "additional_numerical_cases": 1
+    },
+    {
+      "entry": "经度漂移测量",
+      "framewise": false,
+      "group": "行星测量与自转",
+      "id": "longitude-rate",
+      "mode": "经度漂移、风速与恒星周期换算",
+      "result": "通过",
+      "input": "给定自转参数",
+      "checks": "核对纬度、风速和周期换算",
+      "controlled_ms": [
+        152,
+        126
+      ],
+      "jupiter_run_ms": 304,
+      "saturn_run_ms": 230,
+      "additional_numerical_cases": 1
+    },
+    {
+      "entry": "行星坐标换算",
+      "framewise": false,
+      "group": "行星测量与自转",
+      "id": "latitude-convert",
+      "mode": "行星地理纬度与地心纬度换算",
+      "result": "通过",
+      "input": "给定坐标",
+      "checks": "核对地理与地心纬度换算",
+      "controlled_ms": [
+        137,
+        139
+      ],
+      "jupiter_run_ms": 400,
+      "saturn_run_ms": 339,
+      "additional_numerical_cases": 1
+    },
+    {
+      "entry": "行星坐标换算",
+      "framewise": false,
+      "group": "行星测量与自转",
+      "id": "surface-distance",
+      "mode": "经纬度两点球面距离",
+      "result": "通过",
+      "input": "给定坐标",
+      "checks": "核对球面角距及线距离",
+      "controlled_ms": [
+        155,
+        168
+      ],
+      "jupiter_run_ms": 333,
+      "saturn_run_ms": 296,
+      "additional_numerical_cases": 1
+    },
+    {
+      "entry": "卫星相对位置测量",
+      "framewise": false,
+      "group": "行星测量与自转",
+      "id": "satellite-offset",
+      "mode": "卫星相对位置测量",
+      "result": "通过",
+      "input": "已知坐标＋实拍底图",
+      "checks": "3、4 像素位移按 0.2 角秒/像素换算为 1 角秒",
+      "controlled_ms": [
+        177,
+        125
+      ],
+      "jupiter_run_ms": 150,
+      "saturn_run_ms": 266,
+      "additional_numerical_cases": 1
+    },
+    {
+      "entry": "行星自转校正",
+      "framewise": false,
+      "group": "行星测量与自转",
+      "id": "derotate",
+      "mode": "单幅图像自转校正",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "按时间差校正单图，复测土星球体拟合",
+      "controlled_ms": [
+        236,
+        117
+      ],
+      "jupiter_run_ms": 227,
+      "saturn_run_ms": 246,
+      "raw_recording_run_ms": 216
+    },
+    {
+      "entry": "行星自转校正",
+      "framewise": false,
+      "group": "行星测量与自转",
+      "id": "derotate-rgb",
+      "mode": "RGB 分时自转合成",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "红绿蓝分时曝光校正，复测土星球体拟合",
+      "controlled_ms": [
+        174,
+        139
+      ],
+      "jupiter_run_ms": 169,
+      "saturn_run_ms": 338,
+      "raw_recording_run_ms": 213
+    },
+    {
+      "entry": "行星自转校正",
+      "framewise": false,
+      "group": "行星测量与自转",
+      "id": "derotate-stack",
+      "mode": "序列自转校正叠加",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "按选帧、自转模型与参考时刻叠加，复测土星 SER",
+      "controlled_ms": [
+        179,
+        153
+      ],
+      "jupiter_run_ms": 265,
+      "saturn_run_ms": 312,
+      "raw_recording_run_ms": 335
+    },
+    {
+      "entry": "行星地图与环投影",
+      "framewise": true,
+      "group": "行星测量与自转",
+      "id": "diskmap",
+      "mode": "行星圆柱投影图",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "检查圆柱图尺寸，复测土星球体拟合",
+      "controlled_ms": [
+        199,
+        169
+      ],
+      "jupiter_run_ms": 307,
+      "saturn_run_ms": 446,
+      "raw_recording_run_ms": 287
+    },
+    {
+      "entry": "行星地图与环投影",
+      "framewise": false,
+      "group": "行星测量与自转",
+      "id": "disk-atlas",
+      "mode": "多时刻行星地图拼接",
+      "result": "通过",
+      "input": "实拍帧＋给定星历",
+      "checks": "带时间的三帧地图跨 0° 经线拼接，核对覆盖图",
+      "controlled_ms": [
+        105,
+        79
+      ],
+      "jupiter_run_ms": 288,
+      "saturn_run_ms": 244,
+      "raw_recording_run_ms": 217
+    },
+    {
+      "entry": "行星地图与环投影",
+      "framewise": true,
+      "group": "行星测量与自转",
+      "id": "saturn-rings",
+      "mode": "土星环投影轮廓",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "核对内外环投影尺寸，复测真实土星盘面",
+      "controlled_ms": [
+        130,
+        155
+      ],
+      "jupiter_run_ms": 560,
+      "saturn_run_ms": 295,
+      "additional_numerical_cases": 1
+    },
+    {
+      "entry": "盘面测量与经纬网",
+      "framewise": true,
+      "group": "行星测量与自转",
+      "id": "disk-calibration",
+      "mode": "盘面测量与经纬网",
+      "result": "通过",
+      "input": "木／土／火／月",
+      "checks": "四个天体切换轮廓和 15° 网格时圆心及半径一致。另比对网线像素、预览、流程和逐帧结果"
+    },
+    {
+      "entry": "SER 分段与截取",
+      "framewise": false,
+      "group": "时间序列",
+      "id": "segment-plan",
+      "mode": "按时长划分 SER",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "已知时长和帧率核对分段边界",
+      "controlled_ms": [
+        223,
+        94
+      ],
+      "jupiter_run_ms": 82,
+      "saturn_run_ms": 264,
+      "raw_recording_run_ms": 144
+    },
+    {
+      "entry": "SER 分段与截取",
+      "framewise": false,
+      "group": "时间序列",
+      "id": "segment-export",
+      "mode": "导出 SER 片段",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "逐帧核对选中片段像素、顺序和时间戳",
+      "controlled_ms": [
+        287,
+        253
+      ],
+      "jupiter_run_ms": 82,
+      "saturn_run_ms": 324,
+      "raw_recording_run_ms": 124
+    },
+    {
+      "entry": "SER 分段与截取",
+      "framewise": false,
+      "group": "时间序列",
+      "id": "range",
+      "mode": "截取 SER",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "指定首末帧与步长，核对导出帧数",
+      "controlled_ms": [
+        270,
+        132
+      ],
+      "jupiter_run_ms": 94,
+      "saturn_run_ms": 155,
+      "raw_recording_run_ms": 236
+    },
+    {
+      "entry": "序列统计合成",
+      "framewise": false,
+      "group": "时间序列",
+      "id": "temporal",
+      "mode": "序列统计合成",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "检查序列统计生成的线性 FITS",
+      "controlled_ms": [
+        209,
+        119
+      ],
+      "jupiter_run_ms": 222,
+      "saturn_run_ms": 227,
+      "raw_recording_run_ms": 561
+    },
+    {
+      "entry": "导出延时动画",
+      "framewise": false,
+      "group": "时间序列",
+      "id": "animate",
+      "mode": "导出延时动画",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "解码 GIF 并确认包含多帧，另测播放和定位",
+      "controlled_ms": [
+        445,
+        234
+      ],
+      "jupiter_run_ms": 621,
+      "saturn_run_ms": 368,
+      "raw_recording_run_ms": 759
+    },
+    {
+      "entry": "太阳录像凌日搜索",
+      "framewise": false,
+      "group": "时间序列",
+      "id": "solar-transit-search",
+      "mode": "太阳录像凌日搜索",
+      "result": "通过",
+      "input": "太阳正负例",
+      "checks": "重放太阳正负例，检查事件起止帧和无损片段导出"
+    },
+    {
+      "entry": "观测计划与天象",
+      "framewise": false,
+      "group": "观测与天体图鉴",
+      "id": "observation-planner",
+      "mode": "观测计划与天象",
+      "result": "通过",
+      "input": "历史天象",
+      "checks": "核对历史凌日、月相及食事件，并验证取消"
+    },
+    {
+      "entry": "日月行星与卫星表面图鉴",
+      "framewise": false,
+      "group": "观测与天体图鉴",
+      "id": "surface-atlas",
+      "mode": "日月行星与卫星表面图鉴",
+      "result": "通过",
+      "input": "命名目录",
+      "checks": "检索 Tycho，核对坐标及太阳活动区解析"
+    },
+    {
+      "entry": "行星卫星星历",
+      "framewise": false,
+      "group": "观测与天体图鉴",
+      "id": "satellite-view",
+      "mode": "行星卫星星历",
+      "result": "通过",
+      "input": "参考星历",
+      "checks": "核对五个行星系统的卫星数、位置与影过盘事件"
+    },
+    {
+      "entry": "星历与观测高度",
+      "framewise": false,
+      "group": "观测与天体图鉴",
+      "id": "wj-ephemeris",
+      "mode": "星历与观测高度",
+      "result": "通过",
+      "input": "参考星历",
+      "checks": "界面逐个计算九个天体，检查参考星历"
+    },
+    {
+      "entry": "星历与观测高度",
+      "framewise": false,
+      "group": "观测与天体图鉴",
+      "id": "wj-table",
+      "mode": "星历时间表",
+      "result": "通过",
+      "input": "参考星历",
+      "checks": "生成时间表，检查行数、时刻和中央经线"
+    },
+    {
+      "entry": "序列分析与叠加",
+      "framewise": false,
+      "group": "脚本",
+      "id": "script-as4",
+      "mode": "序列分析与叠加",
+      "result": "通过",
+      "input": "木／土录像",
+      "checks": "工作台运行木星、土星录像，各取 32 帧的 25%，各叠加 8 帧"
+    },
+    {
+      "entry": "Lua / XML 处理",
+      "framewise": false,
+      "group": "脚本",
+      "id": "imppg-original",
+      "mode": "Lua / XML 处理",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "运行 Lua 图像脚本并回读结果",
+      "controlled_ms": [
+        136,
+        173
+      ],
+      "jupiter_run_ms": 174,
+      "saturn_run_ms": 135,
+      "native_replay": true
+    },
+    {
+      "entry": "执行图像处理流程",
+      "framewise": false,
+      "group": "脚本",
+      "id": "wj-macro",
+      "mode": "执行图像处理流程",
+      "result": "通过",
+      "input": "木／土短样本",
+      "checks": "运行 JSON 图像处理步骤并回读结果",
+      "controlled_ms": [
+        189,
+        166
+      ],
+      "jupiter_run_ms": 160,
+      "saturn_run_ms": 237,
+      "native_replay": true
+    },
+    {
+      "entry": "图像容器",
+      "framewise": false,
+      "group": "容器",
+      "id": "image-container",
+      "mode": "图像容器",
+      "result": "通过",
+      "input": "木土／月火",
+      "checks": "恢复两组实拍图列表，批处理后各生成两份 FITS 副本"
+    },
+    {
+      "entry": "程序容器",
+      "framewise": false,
+      "group": "容器",
+      "id": "process-container",
+      "mode": "程序容器",
+      "result": "通过",
+      "input": "木土／月火",
+      "checks": "恢复两步处理顺序，拖入图像容器并检查整链预览"
+    }
+  ],
+  "native_routes": [
+    "as4-banding",
+    "as4-drizzle",
+    "as4-field",
+    "as4-options",
+    "as4-original",
+    "as4-prefilter",
+    "as4-quality",
+    "as4-reference",
+    "as4-sigma",
+    "astro-equalize",
+    "astro-hdr",
+    "astro-hsl",
+    "astro-local",
+    "astro-motion",
+    "astro-noise",
+    "astro-original",
+    "imppg-align-rgb",
+    "imppg-awb",
+    "imppg-channel",
+    "imppg-channel-settings",
+    "imppg-curve",
+    "imppg-exposure",
+    "imppg-fixed-usm",
+    "imppg-limb",
+    "imppg-normal",
+    "imppg-original",
+    "imppg-phase",
+    "imppg-points",
+    "imppg-rl",
+    "imppg-usm",
+    "pipp-anchor",
+    "pipp-aoi",
+    "pipp-bin",
+    "pipp-exposure",
+    "pipp-histogram",
+    "pipp-mono",
+    "pipp-orient",
+    "pipp-original",
+    "pipp-resize",
+    "registax-filter",
+    "registax-original",
+    "registax-wavelets",
+    "wj-image-derotation",
+    "wj-macro",
+    "wj-measure",
+    "wj-original",
+    "wj-rgb-derotation",
+    "wj-video-derotation"
+  ],
+  "observing": [
+    {
+      "id": "disk-calibration",
+      "sample": "Jupiter-real",
+      "source": "木星/2026-11-29/AS_P40/2026-11-29_05-51-26_木星_当前滤镜_AE676C_2.753ms_447_当前滤镜_循环1_段182_lapl6_ap307.tif",
+      "radius": 99.82862145903697,
+      "cx": 133.12455642211356,
+      "cy": 137.32771042024478,
+      "ring": false,
+      "labels": 1
+    },
+    {
+      "id": "disk-calibration",
+      "sample": "Saturn-final",
+      "source": "土星/2026-11-28/AS_P25/2026-11-28_22-27-56_土星_当前滤镜_AE676C_10ms_562_lapl6_ap153.tif",
+      "radius": 50.00438007428756,
+      "cx": 89.2685312708925,
+      "cy": 164.23224688611552,
+      "ring": true,
+      "labels": 0
+    },
+    {
+      "id": "disk-calibration",
+      "sample": "Mars-real",
+      "source": "火星/2026-11-29/AS_P25/2026-11-29_02-15-15_火星_当前滤镜_AE676C_2.839ms_100_lapl6_ap21.tif",
+      "radius": 17.726618926352955,
+      "cx": 63.56933348459002,
+      "cy": 63.08884941676497,
+      "ring": false,
+      "labels": 12
+    },
+    {
+      "id": "disk-calibration",
+      "sample": "Moon-real",
+      "source": "月球/2026-09-25/AS_P60/2026-09-25_22-05-13_月球_当前滤镜_QHY533M_10.127ms_0_lapl2_ap741.tif",
+      "radius": 211.2724762667797,
+      "cx": 686.4039166037833,
+      "cy": 346.6044802171051,
+      "ring": false,
+      "labels": 12
+    },
+    {
+      "id": "solar-transit-search",
+      "sample": "negative",
+      "frames": 16,
+      "events": []
+    },
+    {
+      "id": "solar-transit-search",
+      "sample": "plane",
+      "frames": 28,
+      "events": [
+        {
+          "clip_first": 0,
+          "clip_last": 26,
+          "contrast": 0.8378716835010543,
+          "detections": 14,
+          "first": 5,
+          "first_utc": "",
+          "last": 21,
+          "last_utc": "",
+          "motion": 1344.8618860310623,
+          "peak": 16,
+          "peak_utc": "",
+          "x": 1274.9670571600807,
+          "y": 492.226493007786
+        }
+      ]
+    }
+  ],
+  "saturn_geometry": {
+    "diskgrid": {
+      "cx": 89.69450642331817,
+      "cy": 119.30407442936693,
+      "r": 48.534120748668144,
+      "width": 182,
+      "height": 238
+    },
+    "diskmap": {
+      "cx": 89.69450642331817,
+      "cy": 119.30407442936693,
+      "r": 48.534120748668144,
+      "width": 182,
+      "height": 238
+    },
+    "saturn-rings": {
+      "cx": 89.69450642331817,
+      "cy": 119.30407442936693,
+      "r": 48.534120748668144,
+      "width": 182,
+      "height": 238
+    },
+    "derotate": {
+      "cx": 89.69450642331817,
+      "cy": 119.30407442936693,
+      "r": 48.534120748668144,
+      "width": 182,
+      "height": 238
+    },
+    "derotate-rgb": {
+      "cx": 89.69450642331817,
+      "cy": 119.30407442936693,
+      "r": 48.534120748668144,
+      "width": 182,
+      "height": 238
+    },
+    "derotate-stack": {
+      "cx": 85.79298957454928,
+      "cy": 120.79001587329589,
+      "r": 48.42194692861069,
+      "width": 182,
+      "height": 238
+    }
+  },
+  "unified_disk_grid": [
+    {
+      "body": "Jupiter",
+      "grid_deg": 15,
+      "changed_interior_pixels": 3378,
+      "labels": 1,
+      "r": 99.82862145903697,
+      "preview_matches": true
+    },
+    {
+      "body": "Saturn",
+      "grid_deg": 15,
+      "changed_interior_pixels": 1651,
+      "labels": 0,
+      "r": 50.00438007428756,
+      "preview_matches": true
+    },
+    {
+      "body": "Mars",
+      "grid_deg": 15,
+      "changed_interior_pixels": 447,
+      "labels": 12,
+      "r": 17.726618926352955,
+      "preview_matches": true
+    },
+    {
+      "body": "Moon",
+      "grid_deg": 15,
+      "changed_interior_pixels": 6922,
+      "labels": 12,
+      "r": 211.2724762667797,
+      "preview_matches": true
+    }
+  ],
+  "stack_script": {
+    "Jupiter": {
+      "frames": 8,
+      "contributing_frames": 8,
+      "width": 250,
+      "height": 242,
+      "channels": 3,
+      "alignment_points": 303
+    },
+    "Saturn": {
+      "frames": 8,
+      "contributing_frames": 8,
+      "width": 182,
+      "height": 238,
+      "channels": 3,
+      "alignment_points": 64
+    }
+  },
+  "compressed_video": {
+    "as4-original": "lucky_n3_d100.tif",
+    "as4-drizzle": "lucky_n3_d150.tif",
+    "as4-quality": "lucky_n3_d100.tif",
+    "as4-reference": "lucky_n3_d100.tif",
+    "as4-options": "lucky_n3_d100.tif",
+    "as4-field": "lucky_n3_d100.tif",
+    "as4-prefilter": "lucky_n3_d100.tif",
+    "as4-sigma": "lucky_n3_d100.tif",
+    "as4-banding": "lucky_n3_d100.tif"
+  },
+  "additional_numerical_cases": 48
+}

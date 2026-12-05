@@ -3,6 +3,7 @@
 #include <QCoreApplication>
 #include <QDataStream>
 #include <QFile>
+#include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -132,7 +133,7 @@ void transitPipeline(const QString& exe){
 
 void calibration(const QString& exe){
     QTemporaryDir files;require(files.isValid(),"temporary disk fixture");
-    const auto input=files.filePath("planet.fits"),output=files.filePath("overlay.fits");
+    const auto input=files.filePath("Moon.fits"),output=files.filePath("overlay.fits");
     sms::Image image(320,260);
     for(int y=0;y<image.h;++y)for(int x=0;x<image.w;++x){
         const auto d=std::hypot(x-147.,y-123.);
@@ -144,6 +145,39 @@ void calibration(const QString& exe){
     require(std::abs(m["cx"].toDouble()-147)<1.5&&std::abs(m["cy"].toDouble()-123)<1.5,"auto limb center");
     require(std::abs(m["equatorial_radius_px"].toDouble()-84)<1.5&&m["arcsec_per_px"].toDouble()>0,"auto limb radius and plate scale");
     require(QFile::exists(output+".geometry.json")&&sms::readImage(output.toStdWString()).c==3,"annotated FITS and geometry record");
+    const auto gridded=files.filePath("gridded.fits");
+    auto g=worker(exe,{"disk-calibration",input,gridded,"target","Moon","utc","2024-04-08T18:42:00Z","grid","15"})["geometry"].toObject();
+    require(g["cx"]==m["cx"]&&g["equatorial_radius_px"]==m["equatorial_radius_px"]&&g["grid_spacing_deg"]==15,
+            "grid changed the measured disk");
+    const auto overlay=sms::readImage(output.toStdWString()),mesh=sms::readImage(gridded.toStdWString());
+    int interior=0;
+    for(int y=60;y<185;++y)for(int x=85;x<210;++x)
+        if(std::hypot(x-147.,y-123.)<60&&mesh.at(x,y)!=overlay.at(x,y))++interior;
+    require(interior>200,"graticule missing from the disk interior");
+    auto values=QStringList{"cx","147","cy","123","radius","84","ratio",".92","pa","11","latitude","-3","grid","15"};
+    const auto old=files.filePath("legacy.fits"),combined=files.filePath("manual.fits");
+    worker(exe,QStringList{"diskgrid",input,old}+values);
+    const auto hand=worker(exe,QStringList{"disk-calibration",input,combined,"geometry-mode","manual"}+values)["geometry"].toObject();
+    require(sms::readImage(old.toStdWString()).p==sms::readImage(combined.toStdWString()).p&&hand["north_clockwise_deg"]==11,
+            "untimed legacy grid must preserve manual parameters and pixels");
+    const auto frames=files.filePath("input.smslist"),batch=files.filePath("output.smslist");
+    QFile list(frames);require(list.open(QIODevice::WriteOnly),"disk sequence fixture");list.write("Moon.fits\nMoon.fits\n");list.close();
+    worker(exe,QStringList{"apply-frames",frames,batch,"frame-operation","disk-calibration","grid","15","target","Moon","utc","2024-04-08T18:42:00Z"});
+    sms::SerReader movie(batch.toStdWString());
+    require(movie.info.frames==2&&movie.frame(1).p==mesh.p,"framewise and single-image grids differ");
+    const auto direct=files.filePath("preview.bmp"),expected=files.filePath("expected.bmp");
+    worker(exe,{"preview",input,direct,"effect","disk-calibration","grid","15","target","Moon","utc","2024-04-08T18:42:00Z"});
+    worker(exe,{"preview",gridded,expected});
+    const auto pixels=[](const QString& path){return QImage(path).convertToFormat(QImage::Format_RGB32);};
+    const auto reference=pixels(expected);
+    require(!reference.isNull()&&pixels(direct)==reference,"preview and applied grid pixels differ");
+    const auto recipe=files.filePath("recipe.json"),pipeline=files.filePath("pipeline.bmp");
+    QJsonArray steps{QJsonObject{{"id","extract-channel"},{"values",QJsonObject{{"channel","亮度"}}}},
+                     QJsonObject{{"id","disk-calibration"},{"values",QJsonObject{{"target","auto"},{"utc","2024-04-08T18:42:00Z"},{"grid",15}}}}};
+    QFile recipeFile(recipe);require(recipeFile.open(QIODevice::WriteOnly),"write grid pipeline");
+    recipeFile.write(QJsonDocument(steps).toJson());recipeFile.close();
+    worker(exe,{"preview",input,pipeline,"pipeline",recipe});
+    require(pixels(pipeline)==reference,"pipeline lost the original observation body");
     const auto ringInput=files.filePath("saturn.fits"),ringOutput=files.filePath("saturn-overlay.fits");
     sms::Image ringed(350,240);
     const auto utc=at("2026-11-28T14:27:56Z");
@@ -163,6 +197,13 @@ void calibration(const QString& exe){
             "ringed Saturn disk center");
     require(std::abs(m2["equatorial_radius_px"].toDouble()-61)<3&&std::abs(m2["north_clockwise_deg"].toDouble()-a*180/sms::pi)<4,
             "Saturn body radius and ring axis");
+    for(const auto& op:{QString("diskgrid"),QString("derotate")}){
+        const auto record=worker(exe,{op,ringInput,files.filePath(op+".fits"),"ratio",QString::number(q,'g',14),
+            "pa","17","cx","168","minutes","2","body","土星近似"})["geometry"].toObject();
+        require(record["cx"].toDouble()==168&&record["north_clockwise_deg"].toDouble()==17,"manual coordinates and north angle");
+        require(std::abs(record["cy"].toDouble()-117)<3&&std::abs(record["equatorial_radius_px"].toDouble()-61)<3,
+                "measurement and derotation should fit Saturn's globe inside its rings");
+    }
 }
 }
 

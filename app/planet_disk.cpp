@@ -2,6 +2,7 @@
 #include "work_progress.h"
 #include "map_ephemeris.h"
 #include "observing_body.h"
+#include "observing_overlay.h"
 #include <QTemporaryDir>
 #include <QDir>
 #include <QFileInfo>
@@ -32,16 +33,23 @@ struct Disk {
         return {cx+u*cosP+v*sinP,cy+u*sinP-v*cosP};
     }
 };
-Disk geometry(const sms::Image& im,const Params& p,QJsonObject* record=nullptr){
+Disk geometry(const sms::Image& im,const Params& p,bool saturn,QJsonObject* record=nullptr){
     double x=number(p,"cx",-1,-1,64000),y=number(p,"cy",-1,-1,64000),r=number(p,"radius",0,0,64000);
+    const double ratio=number(p,"ratio",1,.5,1),pa=number(p,"pa",0,-180,180),lat=number(p,"latitude",0,-90,90);
     if(x<0||y<0||r==0){
-        solar::Image mono;mono.w=im.w;mono.h=im.h;mono.p=sms::gray(im).p;
-        const auto detected=solar::detectDisk(mono);
-        if(!detected.valid)throw std::runtime_error("无法自动拟合完整盘缘，请在预览中手动设置圆心和赤道半径");
-        if(x<0)x=detected.x;if(y<0)y=detected.y;if(r==0)r=detected.r;
+        const auto ring=saturn?fitSaturnOutline(im,ratio,pa*rad,true):std::optional<SaturnOutline>{};
+        if(ring){
+            if(x<0)x=ring->x;
+            if(y<0)y=ring->y;
+            if(r==0)r=ring->radius;
+        }else{
+            solar::Image mono;mono.w=im.w;mono.h=im.h;mono.p=sms::gray(im).p;
+            const auto detected=solar::detectDisk(mono);
+            if(!detected.valid)throw std::runtime_error("无法自动拟合完整盘缘，请载入盘面测量，或在预览中设置圆心和赤道半径");
+            if(x<0)x=detected.x;if(y<0)y=detected.y;if(r==0)r=detected.r;
+        }
     }
     if(x>=im.w||y>=im.h||r<1)throw std::runtime_error("圆心超出图像或半径小于 1 px");
-    const double ratio=number(p,"ratio",1,.5,1),pa=number(p,"pa",0,-180,180),lat=number(p,"latitude",0,-90,90);
     if(record)*record={{"cx",x},{"cy",y},{"equatorial_radius_px",r},{"apparent_polar_radius_px",r*ratio},
         {"north_clockwise_deg",pa},{"disk_center_latitude_deg",lat},{"width",im.w},{"height",im.h}};
     return {x,y,r,r*ratio,std::cos(pa*rad),std::sin(pa*rad),std::cos(lat*rad),std::sin(lat*rad)};
@@ -103,12 +111,12 @@ void grid(sms::Image& im,const Disk& disk,double step){
     };
     const int n=std::max(180,int(std::ceil(2*sms::pi*disk.rx*1.5)));
     std::vector<Point> meridians,parallels;
-    for(double a=0;a<180;a+=step){
+    for(double a=0;step>0&&a<180;a+=step){
         meridians.push_back({std::sin(a*rad),std::cos(a*rad)});
         if(a)meridians.push_back({-std::sin(a*rad),std::cos(a*rad)});
     }
-    meridians.push_back({0,-1});
-    for(double b=0;b<90;b+=step){
+    if(step>0)meridians.push_back({0,-1});
+    for(double b=0;step>0&&b<90;b+=step){
         parallels.push_back({std::sin(b*rad),std::cos(b*rad)});
         if(b)parallels.push_back({-std::sin(b*rad),std::cos(b*rad)});
     }
@@ -148,7 +156,7 @@ QJsonObject planetAtlas(const QString& source,const QString& output,const Params
         const auto image=sms::readImage(entry.file);
         if(!channels){channels=image.c;sum.resize(cells*channels);}
         if(channels!=image.c)throw std::runtime_error("地图序列混用了单色和 RGB 图像，请先统一通道");
-        QJsonObject row;const auto disk=geometry(image,p,&row);
+        QJsonObject row;const auto disk=geometry(image,p,observationBody(table.body)=="Saturn",&row);
         projectedPixels(image,disk,w,entry.cm,direction,cutoff,[&](int x,int y,Point q,double depth){
             float values[3]{};image.samplePixel(float(q.x),float(q.y),values,sms::Resampling::Cubic);
             const double weight=power==1?depth:std::pow(depth,power);const size_t pixel=size_t(y)*w+x;
@@ -232,7 +240,10 @@ sms::Image planetImage(sms::Image image,const QString& op,const Params& p,sms::O
             {"separation_arcsec",std::hypot(de,dn)},{"position_angle_deg",std::fmod(std::atan2(de,dn)/rad+360.,360.)}};
         return image;
     }
-    const Disk disk=geometry(image,p,record);
+    auto body=observationBody(p.value("body"));
+    if(body.isEmpty())body=observationBody(QString::fromStdString(observation.object));
+    if(body.isEmpty())body=observationBody(p.value("source-file"));
+    const Disk disk=geometry(image,p,op=="saturn-rings"||body=="Saturn",record);
     if(op=="saturn-rings"){
         const double inner=number(p,"inner",1.24,1.001,5),outer=number(p,"outer",2.27,1.001,5);
         if(inner>=outer)throw std::runtime_error("内缘须位于外缘以内");
@@ -250,7 +261,11 @@ sms::Image planetImage(sms::Image image,const QString& op,const Params& p,sms::O
             (*record)["inner_semiminor_px"]=inner*disk.rx*std::abs(disk.sinB);(*record)["outer_semiminor_px"]=outer*disk.rx*std::abs(disk.sinB);}
         return image;
     }
-    if(op=="diskgrid"){grid(image,disk,number(p,"grid",30,5,90));return image;}
+    if(op=="diskgrid"){
+        const double step=number(p,"grid",30,0,90);
+        if(step>0&&step<1)throw std::runtime_error("经纬网间隔须为 0 或至少 1°");
+        grid(image,disk,step);return image;
+    }
     if(op=="diskmap"){
         if(record){
             (*record)["central_meridian_deg"]=number(p,"meridian",0,0,360);
@@ -339,7 +354,8 @@ sms::Image derotateStack(const QString& source,const Params& p,QJsonObject& reco
     const auto referenceTime=sms::readObservation(reader.imagePath(ref));
     const auto refTicks=fitsTimes?referenceTime.ticks:reader.timestamp(ref);
     if(fitsTimes&&!refTicks)throw std::runtime_error("参考 FITS 缺少可用 UTC，请核对 DATE-AVG、DATE-OBS、TIMESYS，或指定帧间隔");
-    auto reference=reader.frame(ref);const auto outDisk=geometry(reference,p,&record);
+    const bool saturn=observationBody(p.value("body"))=="Saturn";
+    auto reference=reader.frame(ref);const auto outDisk=geometry(reference,p,saturn,&record);
     sms::Image sum(reference.w,reference.h,reference.c);std::vector<float> weights(size_t(sum.w)*sum.h);
     const int left=std::max(0,int(std::floor(outDisk.cx-outDisk.rx)));
     const int top=std::max(0,int(std::floor(outDisk.cy-outDisk.rx)));
@@ -372,7 +388,7 @@ sms::Image derotateStack(const QString& source,const Params& p,QJsonObject& reco
         sms::Image loaded;if(i!=ref)loaded=reader.frame(i);
         const auto& im=i==ref?reference:loaded;
         if(im.w!=sum.w||im.h!=sum.h||im.c!=sum.c)throw std::runtime_error("序列帧尺寸或通道数不同");
-        const auto srcDisk=fixed||i==ref?outDisk:geometry(im,p);
+        const auto srcDisk=fixed||i==ref?outDisk:geometry(im,p,saturn);
         const Turn turn(rate*seconds/60.);
         #pragma omp parallel for if(workers>1) num_threads(workers) schedule(static)
         for(int y=top;y<=bottom;++y)for(int x=left;x<=right;++x){

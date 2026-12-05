@@ -80,7 +80,14 @@ void Workspace::showMeasurementTable(const QString& path){
     if(rate)caption->setText(QString("地理纬度 %1°    经度系统周期 %2 h    经度递增方向：%3")
         .arg(data["latitude"].toDouble()).arg(data["reference_hours"].toDouble()).arg(data["longitude_positive"]=="prograde"?"顺自转":"逆自转"));
     if(distance)caption->setText(QString("起点 (%1°, %2°)    终点 (%3°, %4°)    纬度、经度").arg(data["lat1"].toDouble()).arg(data["lon1"].toDouble()).arg(data["lat2"].toDouble()).arg(data["lon2"].toDouble()));
-    if(geometry)caption->setText(data["body"].toString()+" · "+data["utc"].toString()+" · "+QFileInfo(data["source"].toString()).fileName());
+    if(geometry){
+        QStringList summary{data["body"].toString(),data["utc"].toString(),QFileInfo(data["source"].toString()).fileName()};
+        summary.removeAll(QString{});
+        if(data["grid_spacing_deg"].toDouble()>0)
+            summary<<QString("%1，间隔 %2°").arg(data["grid_reference"]=="planetographic"?"观测时刻经纬网":"相对盘心经纬网")
+                .arg(data["grid_spacing_deg"].toDouble());
+        caption->setText(summary.join(" · "));
+    }
     caption->setTextFormat(Qt::PlainText);caption->setWordWrap(true);box->addWidget(caption);
     QStringList columns{"通道"},keys;
     if(profile){
@@ -128,10 +135,11 @@ void Workspace::showMeasurementTable(const QString& path){
         auto* handle=new ProcessHandle(pane);actions->addWidget(handle);
         handle->setToolTip("拖到行星测量、圆柱投影或自转校正窗口，沿用盘面参数");
         const double radius=data["equatorial_radius_px"].toDouble();
-        const QVariantMap params{{"cx",data["cx"].toDouble()},{"cy",data["cy"].toDouble()},{"radius",radius},
+        QVariantMap params{{"geometry-mode","manual"},{"cx",data["cx"].toDouble()},{"cy",data["cy"].toDouble()},{"radius",radius},
             {"ratio",data["apparent_polar_radius_px"].toDouble()/radius},{"pa",data["north_clockwise_deg"].toDouble()},
-            {"latitude",data["disk_center_latitude_deg"].toDouble()},{"meridian",data["central_meridian_west_deg"].toDouble()}};
-        handle->snapshot=[=]{return new ParameterDrop(handle,{"diskgrid","diskmap","derotate","derotate-rgb","derotate-stack"},params);};
+            {"latitude",data["disk_center_latitude_deg"].toDouble()}};
+        if(data["central_meridian_west_deg"].isDouble())params["meridian"]=data["central_meridian_west_deg"].toDouble();
+        handle->snapshot=[=]{return new ParameterDrop(handle,{"disk-calibration","diskgrid","diskmap","derotate","derotate-rgb","derotate-stack"},params);};
     }
     actions->addStretch();auto* copy=new QPushButton("复制测量表");actions->addWidget(copy);
     connect(copy,&QPushButton::clicked,pane,[rows]{QApplication::clipboard()->setText(rows.join('\n'));});

@@ -377,12 +377,16 @@ Workspace::Workspace(const QString& settingsPath) : settings(settingsPath,QSetti
     QMap<QString,QTreeWidgetItem*> groups;
     for(const auto& tool:containerTools()+scriptTools()+catalog()+observingTools()+QVector<Tool>{ephemerisTool(),ephemerisTableTool()}){
         if(QStringList{"wj-original","wj-measure","wj-image-derotation","wj-rgb-derotation","wj-video-derotation",
-                       "best","ranked-export","astro-original","imppg-channel"}.contains(tool.id))continue;
+                       "best","ranked-export","astro-original","imppg-channel","diskgrid"}.contains(tool.id))continue;
         const auto* family=modesFor(tool.id);
         if(family&&family->ids.first()!=tool.id)continue;
-        if(!groups.contains(tool.group)) groups[tool.group]=new QTreeWidgetItem(library,{tool.group});
+        if(!groups.contains(tool.group))groups[tool.group]=new QTreeWidgetItem(QStringList{tool.group});
         auto* item=new QTreeWidgetItem(groups[tool.group],{family?family->title:tool.name});item->setData(0,Qt::UserRole,tool.id);item->setData(0,Qt::UserRole+1,tool.id);item->setIcon(0,glyph(tool));
     }
+    const QStringList order{"素材与标定","图像几何","分析与叠加","锐化与降噪","亮度与背景","颜色与通道",
+                            "图像分析与测量","行星测量与自转","时间序列","观测与天体图鉴","脚本","容器"};
+    for(const auto& name:order)if(auto* group=groups.take(name))library->addTopLevelItem(group);
+    library->addTopLevelItems(groups.values());
     auto* palette=new QWidget;auto* column=new QVBoxLayout(palette);column->setContentsMargins(3,3,3,3);column->setSpacing(4);
     auto* search=new QLineEdit;search->setObjectName("processSearch");search->setClearButtonEnabled(true);
     search->setPlaceholderText("搜索处理程序（Ctrl+K）");search->setAccessibleName("搜索处理程序");
@@ -391,21 +395,28 @@ Workspace::Workspace(const QString& settingsPath) : settings(settingsPath,QSetti
     auto* focusSearch=new QShortcut(QKeySequence("Ctrl+K"),this);
     connect(focusSearch,&QShortcut::activated,this,[dock,search]{dock->show();search->setFocus();search->selectAll();});
     connect(search,&QLineEdit::textChanged,this,[this](const QString& value){
-        const auto words=value.simplified().split(' ',Qt::SkipEmptyParts);QTreeWidgetItem* first=nullptr;
+        const auto query=value.simplified();
+        const auto words=query.split(' ',Qt::SkipEmptyParts);QTreeWidgetItem* first=nullptr;
+        int bestOverall=0;
         for(int i=0;i<library->topLevelItemCount();++i){
             auto* group=library->topLevelItem(i);bool any=false;
             for(int j=0;j<group->childCount();++j){
                 auto* item=group->child(j);const auto id=item->data(0,Qt::UserRole+1).toString();
-                const auto* family=modesFor(id);bool match=false;
+                const auto* family=modesFor(id);int bestMode=0;
                 for(const auto& mode:family?family->ids:QStringList{id}){
                     const auto* t=findTool(mode);if(!t)continue;
                     auto names=item->text(0)+" "+t->name+" "+t->id+" "+t->command+" "+t->group;
                     if(t->id=="analyze")names+=" 帧质量分析 按已有质量排名导出 导出优质帧";
+                    if(t->id=="disk-calibration")names+=" 盘面自动测量 自动定标 轮廓拟合 盘面定标与特征叠印 盘面轮廓与经纬网测量 盘面经纬度 diskgrid";
                     if(std::all_of(words.begin(),words.end(),[&](const auto& word){return names.contains(word,Qt::CaseInsensitive);})){
-                        item->setData(0,Qt::UserRole,mode);match=true;break;
+                        const bool exact=query.compare(t->name,Qt::CaseInsensitive)==0||query.compare(t->id,Qt::CaseInsensitive)==0;
+                        const int score=exact?3:(query==item->text(0)?2:1);
+                        if(score>bestMode){item->setData(0,Qt::UserRole,mode);bestMode=score;}
                     }
                 }
-                item->setHidden(!match);if(match&&!first)first=item;any|=match;
+                item->setHidden(!bestMode);
+                if(bestMode>bestOverall){first=item;bestOverall=bestMode;}
+                if(bestMode)any=true;
             }
             group->setHidden(!any);if(any&&!words.isEmpty())group->setExpanded(true);
         }
@@ -651,8 +662,8 @@ void Workspace::importPins(const QVariantList& pins){
 void Workspace::loadPins(){
     if(settings.contains("pins")){
         const auto list=settings.value("pins").toList();
-        for(const auto& value:list){auto map=value.toMap();if(auto* t=findTool(map.value("id").toString())){
-            QPoint pos(map["x"].toInt(),map["y"].toInt());pin(*t,map["params"].toMap(),pinLabel(*t,map["label"].toString()),pos);
+        for(const auto& value:list){auto map=value.toMap();auto params=map["params"].toMap();if(auto* t=restoreTool(map.value("id").toString(),params)){
+            QPoint pos(map["x"].toInt(),map["y"].toInt());pin(*t,params,pinLabel(*t,map["label"].toString()),pos);
         }}
     }else{
         int k=0;for(QString id:{"analyze","stack","wavelet","wiener","rgbalign","stretch"}){
@@ -919,7 +930,7 @@ protected:
 };
 QMdiSubWindow* Workspace::openTool(const Tool& tool,const QVariantMap& preset,const QString& target,
                                    std::function<void(QVariantMap)> edited){
-    if(tool.id=="wj-original"){
+    if(tool.id=="wj-original"||tool.id=="diskgrid"||tool.id=="wj-measure"){
         auto params=preset;return openTool(*restoreTool(tool.id,params,target),params,target,std::move(edited));
     }
     if(tool.id==ephemerisTool().id||tool.id==ephemerisTableTool().id){
@@ -1000,6 +1011,18 @@ QMdiSubWindow* Workspace::openTool(const Tool& tool,const QVariantMap& preset,co
     if(auto* format=fieldControls.value("sequence-output")){
         auto updateFormat=[=](const QString& path){form->setRowVisible(format,isSequence(path.trimmed()));};
         updateFormat(input->path());connect(input,&AssetInput::pathChanged,pane,updateFormat);
+    }
+    if(auto* mode=fieldControls.value("geometry-mode")){
+        auto* view=fieldControls.value("view");
+        auto update=[=]{
+            const bool manual=mode->value()=="manual",features=view->value()=="叠印表面特征";
+            for(const auto* key:{"ratio","pa","latitude"})form->setRowVisible(fieldControls.value(key),manual);
+            for(const auto* key:{"celestial-north","fit-ring-axis"})form->setRowVisible(fieldControls.value(key),!manual);
+            for(const auto* key:{"labels","feature"})form->setRowVisible(fieldControls.value(key),features);
+            for(auto* field:fileControls)if(field->objectName()=="file_solar-regions")form->setRowVisible(field->parentWidget(),features);
+        };
+        connect(mode,&ParameterControl::valueChanged,pane,update);
+        connect(view,&ParameterControl::valueChanged,pane,update);update();
     }
     if(auto* automatic=fieldControls.value("reference-auto")){
         auto* fixed=fieldControls.value("reference");
@@ -1280,7 +1303,7 @@ QMdiSubWindow* Workspace::openTool(const Tool& tool,const QVariantMap& preset,co
             });
         }
     }
-    if(tool.group==ephemerisTool().group&&pane->findChild<QDoubleSpinBox*>("value_cx")&&
+    if(pane->findChild<QDoubleSpinBox*>("value_cx")&&
        pane->findChild<QDoubleSpinBox*>("value_ratio")){
         if(tool.id=="disk-atlas"){
             auto* ephem=new QPushButton("生成星历时间表…");form->addRow("",ephem);
@@ -1289,7 +1312,7 @@ QMdiSubWindow* Workspace::openTool(const Tool& tool,const QVariantMap& preset,co
         auto* measure=new QPushButton("预览三点测量");measure->setObjectName("measureDisk");form->addRow("",measure);
         connect(measure,&QPushButton::clicked,pane,[=,this]{measureDisk(pane,input,state);});
         auto* load=new QPushButton("载入盘面测量…");load->setObjectName("loadDiskMeasurement");choose->addWidget(load);
-        connect(load,&QPushButton::clicked,pane,[pane,state]{
+        connect(load,&QPushButton::clicked,pane,[pane,state,mode=fieldControls.value("geometry-mode")]{
             auto path=QFileDialog::getOpenFileName(pane,"载入盘面测量",{},"盘面测量 (*.geometry.json)");
             if(path.isEmpty())return;
             QFile file(path);if(!file.open(QIODevice::ReadOnly)){state->setText(file.errorString());return;}
@@ -1304,6 +1327,7 @@ QMdiSubWindow* Workspace::openTool(const Tool& tool,const QVariantMap& preset,co
                 auto* field=pane->findChild<QDoubleSpinBox*>("value_"+i.key());
                 if(!field||i.value()<field->minimum()||i.value()>field->maximum()){state->setText("盘面参数超出支持范围");return;}
             }
+            if(mode)mode->setValue("manual");
             for(auto i=values.begin();i!=values.end();++i)pane->findChild<QDoubleSpinBox*>("value_"+i.key())->setValue(i.value());
             state->setText("已载入盘面测量  "+QFileInfo(path).fileName());
         });
@@ -1567,7 +1591,7 @@ QMdiSubWindow* Workspace::openTool(const Tool& tool,const QVariantMap& preset,co
             const auto products=productPaths(jobTool,output,bytes);
             if(products.size()==1)message+=stackFramesSummary(products.front())+drizzleSummary(products.front());
         }
-        if(jobTool.id=="diskgrid"||jobTool.id=="disk-calibration"){
+        if((jobTool.id=="diskgrid"||jobTool.id=="disk-calibration")&&!isSequence(output)){
             const auto m=QJsonDocument::fromJson(bytes).object()["geometry"].toObject();
             message+=QString("\n圆心 (%1, %2)  ·  赤道半径 %3 px").arg(m["cx"].toDouble(),0,'f',1).arg(m["cy"].toDouble(),0,'f',1).arg(m["equatorial_radius_px"].toDouble(),0,'f',1);
         }
@@ -1621,7 +1645,7 @@ void Workspace::addResult(const Tool& tool,const QString& output,const QByteArra
     if(tool.id=="analyze"&&openAnalysis)analysisPlot(QDir(output).filePath("analysis.json"));
     if(tool.id=="segment-plan"&&copy)segmentTable(output);
     if(tool.id=="solar-transit-search")solarTransitReview(output);
-    if(tool.id=="disk-calibration")showMeasurementTable(output+".geometry.json");
+    if(tool.id=="disk-calibration"&&QFileInfo::exists(output+".geometry.json"))showMeasurementTable(output+".geometry.json");
     auto data=QJsonDocument::fromJson(bytes).object();
     if(tool.id=="disk-atlas")note(QString("地图覆盖 %1% · 覆盖图  %2").arg(100*data["covered_fraction"].toDouble(),0,'f',1).arg(data["coverage"].toString()));
     if(tool.id=="animate"||tool.id=="as3"||(tool.id=="segment-export"&&data["segments"].toInt()>1)){

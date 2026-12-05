@@ -1,9 +1,9 @@
 #include "workspace.h"
 #include "appearance.h"
+#include "display_font.h"
 #include <QApplication>
 #include <QDir>
 #include <QFileInfo>
-#include <QFontDatabase>
 #include <QStandardPaths>
 #include <QTimer>
 
@@ -13,12 +13,7 @@ int main(int argc,char** argv) {
     app.setApplicationName("PlanetProcessing");
     app.setApplicationVersion(PP_VERSION);
     applyWorkspaceTheme(app);
-    if(app.platformName()=="offscreen"){
-        QDir fonts(qEnvironmentVariable("WINDIR")+"/Fonts");
-        for(const auto* file:{"msyh.ttc","msyhbd.ttc","segoeui.ttf","seguisym.ttf"})
-            QFontDatabase::addApplicationFont(fonts.filePath(file));
-    }
-    app.setFont(QFont("Microsoft YaHei UI",9));
+    app.setFont(displayFont(9));
     const bool test = app.arguments().value(1)=="--smoke";
     QTemporaryDir temporary;
     if(test && !temporary.isValid()) return 2;

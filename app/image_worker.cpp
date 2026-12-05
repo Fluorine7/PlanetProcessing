@@ -10,6 +10,7 @@
 #include "segment_recording.h"
 #include "solar_transit.h"
 #include "observing_overlay.h"
+#include "observing_body.h"
 #include "frame_registration.h"
 #include "background_model.h"
 #include "banding.h"
@@ -162,6 +163,11 @@ static sms::Image previewPipeline(sms::Image image,const QString& path,sms::Obse
         try{
             if(!previousDrift.isEmpty())args["preview-drift"]=QString::fromUtf8(QJsonDocument(previousDrift).toJson(QJsonDocument::Compact));
             QJsonObject measurement;const QString id=step["id"].toString();
+            if(i>0&&id=="disk-calibration"&&args.value("target")=="auto"&&
+                observationBody(QString::fromStdString(observation.object)).isEmpty()){
+                const auto body=observationBody(source);
+                if(!body.isEmpty())args["target"]=body;
+            }
             image=process(std::move(image),id,args,observation,&measurement);
             previousDrift=id.startsWith("drift-")?measurement:QJsonObject{};
         }
@@ -385,6 +391,10 @@ static sms::Image composeLrgb(sms::Image image,const Params& params,QJsonObject*
 }
 static sms::Image process(sms::Image image,const QString& op,const Params& p,sms::Observation& observation,QJsonObject* measurement,
                           const ChannelFrames* frames) {
+    if(op=="disk-calibration"){
+        QJsonObject scratch;
+        return observingOverlay(image,measurementGeometry(p.value("source-file"),p),observation,measurement?*measurement:scratch);
+    }
     if(op=="wj-macro"){
         static thread_local int depth=0;
         if(depth>=8)throw std::runtime_error("流程嵌套超过 8 层，请检查是否循环引用");
@@ -583,10 +593,10 @@ static QJsonObject applyFrames(const QString& input,const QString& output,Params
 
 int main(int argc, char** argv) {
     const bool previewRequest=argc>1&&QByteArrayView(argv[1])=="preview";
-    const auto chart=[](QByteArrayView id){return id=="drift-chart"||id=="drift-track"||id=="disk-calibration";};
+    const auto chart=[](QByteArrayView id){return id=="drift-chart"||id=="drift-track"||id=="disk-calibration"||id=="wj-macro";};
     bool needsFonts=argc>1&&chart(argv[1]);
-    for(int i=4;previewRequest&&i+1<argc;i+=2)if(QByteArrayView(argv[i])=="pipeline"||
-        (QByteArrayView(argv[i])=="effect"&&chart(argv[i+1])))needsFonts=true;
+    for(int i=4;i+1<argc;i+=2)if((previewRequest&&QByteArrayView(argv[i])=="pipeline")||
+        ((QByteArrayView(argv[i])=="effect"||QByteArrayView(argv[i])=="frame-operation")&&chart(argv[i+1])))needsFonts=true;
     std::unique_ptr<QCoreApplication> app;
     if(needsFonts){qputenv("QT_QPA_PLATFORM","offscreen");app=std::make_unique<QGuiApplication>(argc,argv);}
     else app=std::make_unique<QCoreApplication>(argc,argv);
@@ -637,8 +647,7 @@ int main(int argc, char** argv) {
             }
             pp::workProgress("处理图像");
             params["report-iterations"]="1";
-            if(op=="disk-calibration")result=observingOverlay(image,params,observation,measurement);
-            else result=process(std::move(image),op,params,observation,&measurement);
+            result=process(std::move(image),op,params,observation,&measurement);
         }
         pp::workProgress("写入图像和处理记录");
         writeRaster(output,result,observation);

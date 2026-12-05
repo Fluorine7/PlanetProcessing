@@ -1,4 +1,5 @@
 #include "panel_filters.h"
+#include "display_font.h"
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -137,7 +138,7 @@ QJsonObject track(const Params& p){
 }
 sms::Image chart(const QJsonObject& data){
     QImage bitmap(800,460,QImage::Format_RGB32);bitmap.fill(Qt::white);QPainter painter(&bitmap);painter.setRenderHint(QPainter::Antialiasing);
-    painter.setFont(QFont("Microsoft YaHei UI",11));const QRectF graph(76,58,688,333);double lo=0,hi=0;
+    painter.setFont(displayFont(11));const QRectF graph(76,58,688,333);double lo=0,hi=0;
     const auto rows=data["rows"].toArray();
     const bool timing=data["kind"]=="track";
     const QString xKey=timing?"hours":"latitude",yKey=timing?"unwrapped":"degrees_per_day";

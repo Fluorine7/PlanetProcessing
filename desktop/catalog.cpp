@@ -19,6 +19,7 @@ static Field multiChoice(QString key,QString name,QStringList values,QString ini
 }
 static Field file(QString key,QString name,bool required=false) { Field f{key,name,QString()}; f.file=true;f.required=required;return f; }
 static Field channelFile(QString key,QString name,bool required=false){auto f=file(key,name,required);f.sequenceFile=true;return f;}
+static const QString measurementGroup="行星测量与自转", observingGroup="观测与天体图鉴";
 static const QString serOutput="16 位 SER", floatingOutput="浮点 FITS 序列";
 
 // This function constructs static UI metadata once. Optimizing its hundreds
@@ -107,12 +108,12 @@ const QVector<Tool>& catalog() {
         auto xyPair=[&](const QString& firstLabel,const QString& secondLabel){
             return QVector<Field>{n("x1",firstLabel+" X",0,0,1000000),n("y1",firstLabel+" Y",0,0,1000000),
                                   n("x2",secondLabel+" X",1,0,1000000),n("y2",secondLabel+" Y",0,0,1000000)};};
-        image("panel-clone","定点克隆图章",detail,"印",xyPair("取样中心","目标中心")+QVector<Field>{
+        image("panel-clone","定点克隆图章","图像几何","印",xyPair("取样中心","目标中心")+QVector<Field>{
             n("radius","笔刷半径（px）",8,.5,2048,1),n("feather","边缘羽化（% 半径）",30,0,100),
             n("opacity","不透明度（%）",100,0,100,1)});
-        image("intensity-profile","两点间强度剖面",detail,"剖",xyPair("起点","终点")+QVector<Field>{
+        image("intensity-profile","两点间强度剖面","图像分析与测量","剖",xyPair("起点","终点")+QVector<Field>{
             n("samples","含两端的采样数（0 按像素间距）",0,0,4096)});
-        image("panel-arithmetic","图像代数运算",detail,"±",{
+        image("panel-arithmetic","图像代数运算","图像分析与测量","±",{
             choice("operation","运算（当前图为左操作数）",{"加","减","乘","除","绝对差"}),
             choice("operand","右操作数",{"常数","图像文件"}),n("value","常数（线性强度）",0,-1000,1000,5),file("operand-file","右操作数图像"),
             choice("flat","除法归一化",{"关闭","乘以除数通道均值"}),n("factor","运算后倍率",1,0,100000,4)});
@@ -123,7 +124,7 @@ const QVector<Tool>& catalog() {
             choice("channel","处理通道",{"全部","R","G","B"}),n("black","输入黑点",0,0,1,5),
             n("white","输入白点",1,0,1,5),n("gamma","显示伽马（1 为线性）",1,.05,10,3)});
         image("panel-resample","重采样滤镜缩放",geometryGroup,"RS",{choice("kernel","插值核",{"Mitchell","Lanczos 3","B-Spline","Bell"}),n("scale","倍率（%）",100,1,400,1)});
-        image("panel-spectrum","傅里叶功率谱",detail,"FFT",{});
+        image("panel-spectrum","傅里叶功率谱","图像分析与测量","FFT",{});
         image("panel-notch","傅里叶周期噪声抑制",detail,"±ƒ",{n("fx","水平频率（周期/px）",.125,-.5,.5,5),
             n("fy","垂直频率（向下为正）",0,-.5,.5,5),n("band","陷波宽度 σ（周期/px）",.01,.0001,.25,5),n("strength","抑制比例",1,0,1,3)});
         QVector<Field> weights;
@@ -142,11 +143,11 @@ const QVector<Tool>& catalog() {
         image("menu-median","中值滤波",detail,"M",{n("radius","邻域半径（px）",1,1,3)});
         image("menu-impulse","脉冲噪声剔除",detail,"I",{n("radius","中值邻域半径（px）",1,1,3),n("threshold","偏离中值的绝对阈值",.05,0,1,4)});
         image("menu-vancittert","Van Cittert 反卷积",detail,"VC",{n("iterations","迭代次数",4,0,40),n("sigma","高斯 PSF σ（px）",1,.1,8,2),n("relax","每步校正比例",.6,.01,1,2)});
-        image("menu-invert","反转亮度",detail,"±",{});
+        image("menu-invert","反转亮度","亮度与背景","±",{});
         image("menu-gamma","伽马、增益与偏置",detail,"γ",{n("gamma","伽马（指数为 1/γ）",1,.05,10,2),n("gain","增益",1,0,16,3),n("offset","线性偏置",0,-1,1,4)});
         image("menu-rgb-gain","RGB 通道增益",detail,"×",{n("red","红通道增益",1,0,8,3),n("green","绿通道增益",1,0,8,3),n("blue","蓝通道增益",1,0,8,3)});
         image("menu-saturation","色彩饱和度",detail,"彩",{n("saturation","相对线性亮度的色差倍率",1,0,4,2)});
-        image("menu-threshold","亮度阈值蒙版",detail,"01",{n("cutoff","线性亮度下限",.25,0,1,4)});
+        image("menu-threshold","亮度阈值蒙版","亮度与背景","01",{n("cutoff","线性亮度下限",.25,0,1,4)});
         sequence("calibrate","标定并导出帧",preparation,"±","export-frames",{dark,flat,mask,first,last});
         sequence("analyze","帧质量与择优导出",stacking,"∿","analyze",{target,quality,n("noise","抗噪级别（0 自动）",4,0,8),first,last,stride});
         sequence("stabilize","序列稳像",stacking,"◎","export-frames",{target,first,last});
@@ -185,7 +186,7 @@ const QVector<Tool>& catalog() {
         const auto correlation=n("min-correlation","最低交叠相关系数",.25,0,1,2);
         const auto interpolation=choice("resampling","插值方式",{"限幅双三次","双线性"});
         image("register","对齐到参考图像",stacking,"↔",{file("reference","参考图像",true),maximumShift,correlation,interpolation});
-        image("difference","双图差异比较",detail,"Δ",{file("reference","参考图像",true),
+        image("difference","双图差异比较","图像分析与测量","Δ",{file("reference","参考图像",true),
             choice("difference-mode","输出方式",{"中灰表示零差","绝对差","带符号残差"}),n("gain","差值倍率",1,.01,100,2)});
         image("rgb-combine","R/G/B 合成（可加 L）",detail,"三色",{channelFile("green","G · 绿色",true),
             channelFile("blue","B · 蓝色",true),channelFile("luma","L · 亮度（可选）"),
@@ -304,7 +305,7 @@ const QVector<Tool>& catalog() {
             recipe("preset","测量 / 配方 / 宏（可选）","测量、配方或宏 (*.ims *.icm *.ics *.drs *.wjm)"),
             choice("body","天体",{"Jupiter","Saturn","Mars","Venus","Mercury","Uranus","Neptune","Moon","Sun"})});
         const auto winjupos=items.back();
-        image("wj-measurement-time","从测量记录写入 FITS 时间",ephemerisTool().group,"UT",{
+        image("wj-measurement-time","从测量记录写入 FITS 时间",measurementGroup,"UT",{
             recipe("measurement","同源 .ims.xml（留空查找图像名.ims.xml）","测量副本 (*.ims.xml *.xml)")});
         const QList<QPair<QString,QString>> modules={{"wj-measure","图像测量"},{"wj-image-derotation","图像去自转"},
             {"wj-rgb-derotation","RGB 去自转"},{"wj-video-derotation","视频去自转"},{"wj-macro","执行宏"}};
@@ -337,7 +338,7 @@ const QVector<Tool>& catalog() {
         items.push_back({"pipp-mono","通道混合转单色",preparation,"灰",Input::Sequence,Engine::Image,"pipp-mono",{
             multiChoice("channels","参与的颜色通道",{"R","G","B"},"RGB","")}});
         auto samples=file("samples","背景取样列表",true);samples.fileFilter="背景取样 (*.csv)";
-        image("background-plane","多点背景梯度校正",detail,"BG",{samples,
+        image("background-plane","多点背景梯度校正","亮度与背景","BG",{samples,
             choice("background-mode","背景处理",{"保留中心背景","中和背景颜色","减至零"}),n("strength","校正混合比例",1,0,1,2)});
         image("banding","行列条带校正",preparation,"行列",{choice("direction","条带方向",{"横向条带","纵向条带","先横后纵"}),
             n("percentile","逐行或逐列背景百分位",6,0,100,1),choice("baseline","背景基准",{"保留原背景","固定背景"}),
@@ -354,7 +355,7 @@ const QVector<Tool>& catalog() {
             choice("stack-align","几何配准",{"none","disk","current"}),n("stack-step","帧步长",1,1,100000)}});
         items.push_back({"animate","导出延时动画",time,"▷",Input::Folder,Engine::Solar,"export",{
             choice("format","动画格式",{"mp4","gif"}),n("fps","帧率",15,.01,100,2),choice("mode","配准方式",{"none","texture","disk","hybrid"})}});
-        const QString rotation=ephemerisTool().group;
+        const QString rotation=measurementGroup;
         QVector<Field> pairFields{file("second","较晚拍摄的图像",true),choice("projection","输入类型",{"经纬等距地图","原始盘面"}),
             choice("target","测量天体",{"木星","土星","火星","其他"}),choice("system","经度系统",{"III","II","I","自定义"}),
             choice("time-mode","时间差来源",{"读取两幅 FITS 的 UTC","手动间隔"}),n("hours","较晚减较早（小时）",1,.00001,87600,5),
@@ -379,7 +380,7 @@ const QVector<Tool>& catalog() {
         polarFields<<choice("map","输出量",{"线偏振度（比例）","偏振角（半周归一化）","总强度 I","拟合残差 RMS"},
                             {"线偏振度","偏振角","总强度 I","残差 RMS"})
                    <<n("floor","平均强度阈值（低于阈值填零）",.001,0,1,5);
-        image("panel-polarization","六角度线偏振测量",rotation,"偏",polarFields);
+        image("panel-polarization","六角度线偏振测量","图像分析与测量","偏",polarFields);
         image("latitude-convert","行星地理纬度与地心纬度换算",rotation,"φ",{
             n("input-lat","输入纬度（°）",0,-90,90,5),n("polar-ratio","真实极半径 / 赤道半径",1,.1,1,6),
             choice("from","输入类型",{"行星地理纬度","行星地心纬度"})});
@@ -446,7 +447,7 @@ const QVector<Tool>& catalog() {
                 const QMap<QString,QString> native{{"wj-original","diskgrid"},{"wj-measure","diskgrid"},{"wj-image-derotation","derotate"},{"wj-rgb-derotation","derotate-rgb"},{"wj-video-derotation","derotate-stack"}};
                 const QString id=t.id;t.originalModule.clear();
                 if(id=="wj-macro"){
-                    t.engine=Engine::Image;t.command="wj-macro";t.input=Input::Image;t.group=rotation;t.name="执行图像处理流程";
+                    t.engine=Engine::Image;t.command="wj-macro";t.input=Input::Image;t.group="脚本";t.name="执行图像处理流程";
                     t.fields={recipe("preset","处理流程文件","工作台单图流程 (*.json)",true)};
                 }else{
                     const auto source=*std::find_if(items.cbegin(),items.cend(),[&](const Tool& o){return o.id==native[id];});
@@ -457,6 +458,7 @@ const QVector<Tool>& catalog() {
             const bool imppg=t.id.startsWith("imppg-");
             if(astro||imppg||t.id.startsWith("registax-")){
                 t.engine=Engine::Image;t.group=detail;t.name.remove("原版");
+                if(t.id=="imppg-original")t.group="脚本";
                 if(t.input==Input::Folder)t.group=stacking;
                 if(t.id=="registax-wavelets")t.command="rwv-wavelets";
                 if(t.id=="astro-original"){
@@ -466,6 +468,10 @@ const QVector<Tool>& catalog() {
             }
         }
         for(auto& t:items){
+            if(const auto* family=modesFor(t.id))t.group=family->group;
+            else if(t.id=="astro-original")t.group="锐化与降噪";
+            else if(t.id=="imppg-channel")t.group="颜色与通道";
+            t.name=t.name.trimmed();
             if(t.input==Input::Image&&supportsFramewiseProcessing(t.command)){
                 auto format=choice("sequence-output","序列输出格式",{serOutput,floatingOutput});
                 if(QStringList{"panel-arithmetic","panel-kernel","difference","menu-bin","menu-gamma","imppg-exposure"}.contains(t.id))
@@ -518,32 +524,31 @@ const Tool* findTool(const QString& id) {
 }
 const ToolModes* modesFor(const QString& id){
     static const QVector<ToolModes> families{
-        {"SER 分段与截取",{"segment-plan","segment-export","range"}},
-        {"校准素材与坏点",{"dark","flat","hotpixels","calibrate"}},
-        {"盘面检测与筛帧",{"planet-screen","pipp-original"}},
-        {"序列配准与稳像",{"stabilize","limb-stabilize","imppg-limb","imppg-phase"}},
-        {"序列叠加",{"stack","drizzle","cfa-drizzle","sigma-stack","multi-stack","fourier","speckle",
+        {"SER 分段与截取","时间序列",{"segment-plan","segment-export","range"}},
+        {"校准素材与坏点","素材与标定",{"dark","flat","hotpixels","calibrate"}},
+        {"盘面检测与筛帧","素材与标定",{"planet-screen","pipp-original"}},
+        {"序列配准与稳像","分析与叠加",{"stabilize","limb-stabilize","imppg-limb","imppg-phase","pipp-anchor"}},
+        {"序列叠加","分析与叠加",{"stack","drizzle","cfa-drizzle","sigma-stack","multi-stack","fourier","speckle",
             "as4-quality","as4-reference","as4-options","as4-drizzle","as4-field","as4-prefilter","as4-sigma","as4-banding"}},
-        {"叠加会话",{"as3-stack","as4-original","as3"}},
-        {"裁切与画布",{"crop","panel-canvas","center"}},
-        {"图像缩放与合像素",{"panel-dimensions","panel-resample","menu-resize","menu-bin"}},
-        {"图像旋转与变换",{"menu-orient","menu-rotate","menu-translate","panel-perspective"}},
-        {"降噪与滤波",{"menu-median","menu-gaussian","menu-impulse","chroma","astro-noise","panel-spectrum","panel-notch","panel-kernel","banding"}},
-        {"小波锐化",{"wavelet","wavelet-layers","rwv-wavelets","registax-wavelets","registax-original","registax-filter","local-enhance"}},
-        {"反卷积与反锐化掩模",{"rl","wiener","menu-vancittert","astro-motion","imppg-rl","unsharp","imppg-fixed-usm","imppg-usm"}},
-        {"衍射与点扩散函数",{"panel-psf","panel-psf-apply"}},
-        {"色调与拉伸",{"stretch","autostf","panel-levels","menu-gamma","imppg-exposure","imppg-normal","imppg-curve","imppg-points",
+        {"叠加会话","分析与叠加",{"as3-stack","as4-original","as3"}},
+        {"裁切与画布","图像几何",{"crop","panel-canvas","center","pipp-aoi"}},
+        {"图像缩放与合像素","图像几何",{"panel-dimensions","panel-resample","menu-resize","menu-bin","pipp-resize","pipp-bin"}},
+        {"图像旋转与变换","图像几何",{"menu-orient","menu-rotate","menu-translate","panel-perspective","pipp-orient"}},
+        {"降噪与滤波","锐化与降噪",{"menu-median","menu-gaussian","menu-impulse","chroma","astro-noise","panel-notch","panel-kernel"}},
+        {"小波锐化","锐化与降噪",{"wavelet","wavelet-layers","rwv-wavelets","registax-wavelets","registax-original","registax-filter","local-enhance"}},
+        {"反卷积与反锐化掩模","锐化与降噪",{"rl","wiener","menu-vancittert","astro-motion","imppg-rl","unsharp","imppg-fixed-usm","imppg-usm"}},
+        {"衍射与点扩散函数","锐化与降噪",{"panel-psf","panel-psf-apply"}},
+        {"色调与拉伸","亮度与背景",{"stretch","autostf","panel-levels","menu-gamma","menu-invert","imppg-exposure","imppg-normal","imppg-curve","imppg-points",
             "astro-equalize","astro-local","astro-hdr"}},
-        {"序列亮度调整",{"pipp-exposure","pipp-histogram"}},
-        {"色彩与白平衡",{"astro-hsl","menu-saturation","imppg-awb","menu-rgb-gain"}},
-        {"颜色通道操作",{"extract-channel","rgb-combine","lrgb","panel-swap","imppg-channel-settings","pipp-mono"}},
-        {"RGB 通道配准",{"rgbalign","imppg-align-rgb","rgb-shift"}},
-        {"行星自转校正",{"derotate","derotate-rgb","derotate-stack"}},
-        {"序列几何变换",{"pipp-resize","pipp-orient","pipp-bin","pipp-anchor","pipp-aoi"}},
-        {"行星盘面与地图",{"diskgrid","diskmap","disk-atlas","saturn-rings"}},
-        {"经度漂移测量",{"drift-pair","drift-average","drift-chart","drift-track","longitude-rate"}},
-        {"行星坐标换算",{"latitude-convert","surface-distance"}},
-        {"星历与观测高度",{"wj-ephemeris","wj-table"}}
+        {"序列亮度调整","亮度与背景",{"pipp-exposure","pipp-histogram"}},
+        {"色彩与白平衡","颜色与通道",{"astro-hsl","menu-saturation","imppg-awb","menu-rgb-gain"}},
+        {"颜色通道操作","颜色与通道",{"extract-channel","rgb-combine","lrgb","panel-swap","imppg-channel-settings","pipp-mono"}},
+        {"RGB 通道配准","颜色与通道",{"rgbalign","imppg-align-rgb","rgb-shift"}},
+        {"行星自转校正",measurementGroup,{"derotate","derotate-rgb","derotate-stack"}},
+        {"行星地图与环投影",measurementGroup,{"diskmap","disk-atlas","saturn-rings"}},
+        {"经度漂移测量",measurementGroup,{"drift-pair","drift-average","drift-chart","drift-track","longitude-rate"}},
+        {"行星坐标换算",measurementGroup,{"latitude-convert","surface-distance"}},
+        {"星历与观测高度",observingGroup,{"wj-ephemeris","wj-table"}}
     };
     for(const auto& family:families)if(family.ids.contains(id))return &family;
     return nullptr;
@@ -564,6 +569,13 @@ const Tool* restoreTool(const QString& id,QVariantMap& params,const QString& inp
         const QMap<QString,QString> files{{"ics","wj-rgb-derotation"},{"icm","wj-image-derotation"},{"drs","wj-video-derotation"},{"wjm","wj-macro"}};
         actual=modules.value(module,files.value(suffix,input.endsWith(".ser",Qt::CaseInsensitive)?"wj-video-derotation":"wj-measure"));
     }
+    if(actual=="diskgrid"||actual=="wj-measure"){
+        actual="disk-calibration";params["geometry-mode"]="manual";
+        if(!params.contains("grid"))params["grid"]=30;
+    }else if(actual=="disk-calibration"&&!params.contains("grid")){
+        params["grid"]=0;
+        if(!params.contains("target"))params["target"]="Jupiter";
+    }
     if(actual.startsWith("wj-")&&params.contains("body")){
         const QMap<QString,QString> names{{"Jupiter","木星 III"},{"Saturn","土星近似"},{"Mars","火星"},{"Uranus","天王星"},{"Neptune","海王星"}};
         const auto body=params["body"].toString();if(names.contains(body)&&actual!="wj-ephemeris"&&actual!="wj-table")params["body"]=names[body];
@@ -574,7 +586,7 @@ bool hasMultipleChannelOutputs(const Tool& tool,const QVariantMap& params){
     return tool.id=="extract-channel"&&params.value("channel").toString().contains(',');
 }
 const Tool& ephemerisTool(){
-    static const Tool t{"wj-ephemeris","星历与观测高度","行星测量与自转","CM",Input::Image,Engine::Image,{},{}};
+    static const Tool t{"wj-ephemeris","星历与观测高度",observingGroup,"CM",Input::Image,Engine::Image,{},{}};
     return t;
 }
 const Tool& ephemerisTableTool(){
@@ -583,13 +595,15 @@ const Tool& ephemerisTableTool(){
 }
 const QVector<Tool>& observingTools(){
     static const QVector<Tool> tools{
-        {"observation-planner","观测计划与天象","观测与天体图鉴","历",Input::Image,Engine::Image,{},{}},
-        {"surface-atlas","日月行星与卫星表面图鉴","观测与天体图鉴","图",Input::Image,Engine::Image,{},{}},
-        {"satellite-view","行星卫星星历","观测与天体图鉴","卫",Input::Image,Engine::Image,{},{}},
-        {"disk-calibration","盘面定标与特征叠印",ephemerisTool().group,"⊕",Input::Image,Engine::Image,"disk-calibration",{
-            {"view","输出",QString("轮廓与定标"),0,0,0,{"轮廓与定标","叠印表面特征","叠印卫星与影点"}},
-            {"target","天体",QString("Jupiter"),0,0,0,{"Sun","Moon","Mercury","Venus","Mars","Jupiter","Saturn","Uranus","Neptune"},
-                false,{},false,false,{"太阳","月球","水星","金星","火星","木星","土星","天王星","海王星"}},
+        {"observation-planner","观测计划与天象",observingGroup,"历",Input::Image,Engine::Image,{},{}},
+        {"surface-atlas","日月行星与卫星表面图鉴",observingGroup,"图",Input::Image,Engine::Image,{},{}},
+        {"satellite-view","行星卫星星历",observingGroup,"卫",Input::Image,Engine::Image,{},{}},
+        {"disk-calibration","盘面测量与经纬网",measurementGroup,"⊕",Input::Image,Engine::Image,"disk-calibration",{
+            choice("geometry-mode","盘面几何",{"auto","manual"},{"自动定标","手动定向"}),
+            n("grid","经纬网间隔（°，0 关闭）",30,0,90),
+            {"view","附加叠印",QString("轮廓与定标"),0,0,0,{"轮廓与定标","叠印表面特征","叠印卫星与影点"},false,{},false,false,{"仅盘面","表面特征","卫星与影点"}},
+            {"target","天体",QString("auto"),0,0,0,{"auto","Sun","Moon","Mercury","Venus","Mars","Jupiter","Saturn","Uranus","Neptune"},
+                false,{},false,false,{"自动识别","太阳","月球","水星","金星","火星","木星","土星","天王星","海王星"}},
             {"utc","观测 UTC（留空读素材）",QString()},
             {"longitude","观测站东经",0.,-180,180,3},
             {"latitude-site","观测站北纬",0.,-90,90,3},
@@ -599,9 +613,13 @@ const QVector<Tool>& observingTools(){
             {"cx","圆心 X（−1 自动）",-1.,-1,64000,2},
             {"cy","圆心 Y（−1 自动）",-1.,-1,64000,2},
             {"radius","赤道半径 px（0 自动）",0.,0,64000,2},
+            n("ratio","视极径 / 赤道径",1,.5,1,4),n("pa","盘面北向角（从上顺时针 °）",0,-180,180,2),
+            n("latitude","盘心纬度（°）",0,-90,90,2),
+            Field{"preset","已有测量轮廓（可选）",QString(),0,0,0,{},true,"测量轮廓 (*.ims.xml *.xml *.ims)"},
             {"feature","筛选特征名称",QString()},
             {"labels","最多叠印标签",12,1,100},
-            {"solar-regions","NOAA 太阳活动区公报",QString(),0,0,0,{},true,"文本公报 (*.txt *.srs)"}}},
+            {"solar-regions","NOAA 太阳活动区公报",QString(),0,0,0,{},true,"文本公报 (*.txt *.srs)"},
+            choice("sequence-output","序列输出格式",{serOutput,floatingOutput})}},
         {"solar-transit-search","太阳录像凌日搜索","时间序列","凌",Input::Sequence,Engine::Image,"solar-transit-search",{
             {"first","起始帧（从 0 开始）",0,0,1000000000},
             {"last","末帧（−1 为结尾）",-1,-1,1000000000},
@@ -648,7 +666,6 @@ bool accepts(const Tool& t,const QString& path) {
     if(t.engine==Engine::Script)return accepts(*findTool("stack"),path);
     if(acceptsStillAndSequence(t)&&isImage(path))return true;
     if(t.id.startsWith("pipp-"))return isSequence(path);
-    if(t.id.startsWith("as4-"))return QFileInfo(path).isDir()||(QFileInfo(path).isFile()&&QStringList{"avi","ser","smslist"}.contains(QFileInfo(path).suffix().toLower()));
     if(t.id=="disk-atlas")return QFileInfo(path).isDir()||(QFileInfo(path).isFile()&&QFileInfo(path).suffix().compare("smslist",Qt::CaseInsensitive)==0);
     if(t.id=="segment-plan"||t.id=="segment-export")return QFileInfo(path).isFile()&&QFileInfo(path).suffix().compare("ser",Qt::CaseInsensitive)==0;
     if(t.input==Input::Image)return isImage(path)||(acceptsStillAndSequence(t)&&isSequence(path));

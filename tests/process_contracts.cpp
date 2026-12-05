@@ -14,6 +14,7 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <iostream>
+#include <memory>
 
 static void require(bool ok,const QString& msg){if(!ok)throw std::runtime_error(msg.toStdString());}
 static QByteArray run(const QString& directory,const QString& program,const QStringList& args) {
@@ -24,16 +25,21 @@ static QByteArray run(const QString& directory,const QString& program,const QStr
         program+" "+args.value(0)+" "+QString::fromUtf8(proc.readAllStandardError()).right(1200));
     return proc.readAllStandardOutput();
 }
+static QDir solarPair(const QDir& scratch,const QString& sun){
+    require(scratch.mkdir("solar"),"solar fixture directory");
+    QDir solar(scratch.filePath("solar"));auto disk=sms::readImage(sun.toStdWString());
+    const double scale=std::min(1.,512./std::max(disk.w,disk.h));disk=sms::resize(disk,int(disk.w*scale),int(disk.h*scale));
+    sms::writeFits(solar.filePath("0.fits").toStdWString(),disk);
+    sms::writeFits(solar.filePath("1.fits").toStdWString(),sms::warpRigid(disk,{3,-2},0));
+    return solar;
+}
 static int observedNative(const QStringList& args,const QDir& scratch){
     require(args.size()==5,"expected RGB image, planetary recording, and solar image");
     const auto rgb=args[2],recording=args[3],sun=args[4],bin=QCoreApplication::applicationDirPath();
     auto reader=sms::SerReader(recording.toStdWString());std::vector<uint32_t> indices;
     for(uint32_t i=0;i<std::min(16u,reader.info.frames);++i)indices.push_back(i);
     const auto sequence=scratch.filePath("capture.ser");reader.exportSer(sequence.toStdWString(),indices);
-    scratch.mkdir("solar");QDir solar(scratch.filePath("solar"));auto disk=sms::readImage(sun.toStdWString());
-    const double scale=std::min(1.,512./std::max(disk.w,disk.h));disk=sms::resize(disk,int(disk.w*scale),int(disk.h*scale));
-    sms::writeFits(solar.filePath("0.fits").toStdWString(),disk);
-    sms::writeFits(solar.filePath("1.fits").toStdWString(),sms::warpRigid(disk,{3,-2},0));
+    const auto solar=solarPair(scratch,sun);
     auto fixture=[&](const QString& name,const QByteArray& content){QFile file(scratch.filePath(name));require(file.open(QIODevice::WriteOnly)&&file.write(content)==content.size(),name);return file.fileName();};
     const auto curve=fixture("tone.xml","<imppg><tone_curve smooth='true'>0;0;.5;.6;1;1;</tone_curve></imppg>");
     const auto script=fixture("process.lua","local im=imppg.load_image(PP_INPUT); im:multiply(1.1);return im");
@@ -73,21 +79,42 @@ int main(int argc,char** argv){
     try{
         QTemporaryDir tmp;require(tmp.isValid(),"temporary directory");
         if(app.arguments().value(1)=="--observed-native")return observedNative(app.arguments(),QDir(tmp.path()));
-        QDir root(tmp.path());root.mkdir("序列");QDir seq(root.filePath("序列"));
+        QDir root(tmp.path());
+        const auto archiveBody=app.arguments().value(1)=="--recording"?observationBody(app.arguments().value(2)):QString();
+        const auto seqName=archiveBody+"序列";require(root.mkdir(seqName),"sequence fixture directory");QDir seq(root.filePath(seqName));
         const auto bayerFile=root.filePath("bayer.ser");
         QFile bayer(bayerFile);require(bayer.open(QIODevice::WriteOnly),"Bayer fixture");
         QDataStream ser(&bayer);ser.setByteOrder(QDataStream::LittleEndian);
         ser.writeRawData("LUCAM-RECORDER",14);ser<<quint32(0)<<quint32(8)<<quint32(0)<<quint32(72)<<quint32(72)<<quint32(16)<<quint32(8);
         ser.writeRawData(QByteArray(136,'\0').constData(),136);
+        std::unique_ptr<sms::SerReader> archive;
+        QString solarFrames;
+        if(app.arguments().value(1)=="--recording"){
+            require(app.arguments().size()==4,"expected a color planetary recording and a full solar disk image");
+            archive=std::make_unique<sms::SerReader>(app.arguments().value(2).toStdWString());
+            require(archive->info.frames>=8,"at least eight real frames required");
+            solarFrames=solarPair(root,app.arguments()[3]).path();
+        }
         sms::Image im(72,72,3);
         for(int k=0;k<8;++k){
             for(int y=0;y<im.h;++y)for(int x=0;x<im.w;++x){
                 const bool inside=std::hypot(x-36-(k%3),y-35)<24;
                 float v=inside?float(.45+.18*std::sin(.53*y)+.08*std::cos(.41*x)):.01f;
                 for(int c=0;c<3;++c)im.at(x,y,c)=v*(1-.2f*c);
-                ser<<quint16(std::round(im.at(x,y,sms::bayerChannel(8,x,y))*65535));
             }
-            sms::writeTiff(seq.filePath(QString("%1.tif").arg(k)).toStdWString(),im);
+            auto input=im;
+            if(archive){
+                const auto full=archive->frame(k);
+                const double scale=72./std::max(full.w,full.h);
+                const auto small=sms::resize(full,std::max(1,qRound(full.w*scale)),std::max(1,qRound(full.h*scale)));
+                input=sms::Image(72,72,small.c);
+                for(int y=0;y<small.h;++y)for(int x=0;x<small.w;++x)for(int c=0;c<small.c;++c)
+                    input.at((72-small.w)/2+x,(72-small.h)/2+y,c)=small.at(x,y,c);
+            }
+            require(input.c==3,"this test requires a color or Bayer recording");
+            for(int y=0;y<72;++y)for(int x=0;x<72;++x)
+                ser<<quint16(std::round(std::clamp(input.at(x,y,sms::bayerChannel(8,x,y)),0.f,1.f)*65535));
+            sms::writeTiff(seq.filePath(QString("%1.tif").arg(k)).toStdWString(),input);
         }
         const quint64 epoch=638886534561234567ULL;
         const std::array<int,8> delays{0,350000,230000,920000,1170000,3640000,4790000,5234567};
@@ -127,8 +154,10 @@ int main(int argc,char** argv){
             require(engineName(t.engine)!="pp_original"&&std::none_of(t.fields.begin(),t.fields.end(),[](const Field& f){return f.key=="exe";}),"unexpected external engine or executable selector");
             if(legacy&&(t.id.startsWith("as4-")||t.id.startsWith("imppg-")||t.id.startsWith("astro-")||t.id.startsWith("registax-")||t.id.startsWith("wj-")||t.id.startsWith("pipp-")))continue;
             if(legacy && (t.id=="cfa-drizzle"||t.id=="sigma-stack"||t.id=="multi-stack"||t.id=="as3-stack"))continue;
-            if(legacy&&(t.group==ephemerisTool().group||t.id=="extract-frame"||t.id=="extract-channel"||t.id=="autostf"||t.id=="ranked-export"||t.id=="rgb-shift"||t.id=="lrgb"||t.id=="wavelet-layers"||t.id=="register"||t.id=="rgb-combine"||t.id.startsWith("segment-")))continue;
+            if(legacy&&((t.group==findTool("diskgrid")->group||t.id=="wj-macro"||t.id=="panel-polarization")||t.id=="extract-frame"||t.id=="extract-channel"||t.id=="autostf"||t.id=="ranked-export"||t.id=="rgb-shift"||t.id=="lrgb"||t.id=="wavelet-layers"||t.id=="register"||t.id=="rgb-combine"||t.id.startsWith("segment-")))continue;
             QVariantMap p;auto input=t.input==Input::Image?rgbFile:seq.path();
+            if(archive&&(t.id=="limb-stabilize"||t.id=="imppg-limb"))input=solarFrames;
+            if(archiveBody=="Saturn"&&t.command.startsWith("derotate"))p["body"]="土星近似";
             if(legacy&&(t.id.startsWith("panel-")||t.id.startsWith("drift-")||t.id=="longitude-rate"||t.id=="intensity-profile"))continue;
             if(t.id=="panel-polarization"){
                 input=red;

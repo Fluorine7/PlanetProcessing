@@ -12,7 +12,7 @@ inline bool supportsFramewiseProcessing(const QString& operation){
         "astro-equalize","astro-hsl","astro-local","astro-hdr","astro-noise","astro-motion","imppg-awb","imppg-exposure",
         "imppg-channel","imppg-channel-settings","imppg-align-rgb","imppg-normal","imppg-rl","imppg-usm",
         "imppg-fixed-usm","imppg-curve","imppg-points","background-plane","banding","chroma","stretch","autostf",
-        "extract-channel","diskgrid","saturn-rings","diskmap"
+        "extract-channel","diskgrid","disk-calibration","saturn-rings","diskmap"
     };
     return operations.contains(operation);
 }

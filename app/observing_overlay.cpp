@@ -1,6 +1,8 @@
 #include "observing_overlay.h"
 #include "core.h"
 #include "observing.h"
+#include "observing_body.h"
+#include "display_font.h"
 #include "solar.hpp"
 #include <QFile>
 #include <QImage>
@@ -115,38 +117,69 @@ Geometry refine(const sms::Image& source,Geometry seed,double ratio,double pa,bo
 }
 }
 
+std::optional<SaturnOutline> fitSaturnOutline(const sms::Image& image,double ratio,double northRadians,bool useRingAxis){
+    const auto rings=saturnSeed(sms::gray(image),ratio,northRadians);
+    if(!rings)return {};
+    const double angle=useRingAxis?rings->angle:northRadians;
+    const auto fit=refine(image,rings->center,ratio,angle,true);
+    return SaturnOutline{fit.x,fit.y,fit.r,angle};
+}
+
 sms::Image observingOverlay(const sms::Image& src,const Params& p,const sms::Observation& observation,QJsonObject& record){
     using namespace pp::observing;
-    const auto id=p.value("target","Jupiter");
+    auto id=p.value("target","Jupiter");
+    if(id=="auto"){
+        id=observationBody(QString::fromStdString(observation.object));
+        if(id.isEmpty())id=observationBody(p.value("source-file"));
+    }
     auto configured=p.value("utc").trimmed();
     if(configured.isEmpty()&&observation.ticks)configured=QString::fromStdString(sms::utcString(observation.ticks));
     if(configured.size()>=19&&!configured.endsWith('Z')&&!configured.mid(19).contains('+')&&!configured.mid(19).contains('-'))configured+='Z';
     auto utc=QDateTime::fromString(configured,Qt::ISODateWithMs);
     if(!utc.isValid())utc=QDateTime::fromString(configured,Qt::ISODate);
-    if(!utc.isValid())throw std::runtime_error("请输入观测 UTC（例如 2026-11-29T00:15:00Z），或使用带 UTC 的素材");
-    const auto diskInfo=disk(id,utc,{number(p,"longitude",0,-180,180),number(p,"latitude-site",0,-90,90),0});
+    if(!configured.isEmpty()&&!utc.isValid())throw std::runtime_error("观测 UTC 格式无效");
+    const bool sky=utc.isValid()&&!id.isEmpty();
+    const auto view=p.value("view","轮廓与定标");
+    if(!sky&&view!="轮廓与定标")throw std::runtime_error("叠印特征或卫星需要天体名称和观测 UTC");
+    const bool manual=p.value("geometry-mode")=="manual"||!p.value("preset").isEmpty()||!sky;
+    const double spacing=number(p,"grid",0,0,90);
+    if(spacing>0&&spacing<1)throw std::runtime_error("经纬网间隔须为 0 或至少 1°");
+    if(!sky){
+        auto geometry=p;geometry["body"]=id;geometry["grid"]=QString::number(spacing);
+        auto metadata=observation;
+        auto out=planetImage(src,"diskgrid",geometry,metadata,&record);
+        record["format"]="planetprocessing-disk-calibration/1";record["source"]=p.value("source-file");
+        record["body"]=id;record["utc"]=utc.toUTC().toString(Qt::ISODateWithMs);
+        record["grid_spacing_deg"]=spacing;record["grid_reference"]="relative";
+        return out;
+    }
+    auto diskInfo=disk(id,utc,{number(p,"longitude",0,-180,180),number(p,"latitude-site",0,-90,90),0});
     const double sensor=number(p,"celestial-north",0,-180,180);
     const bool mirrored=p.value("mirrored","0")=="1";
     double angle=std::remainder(sensor+(mirrored?1:-1)*diskInfo.poleAngle,360.);
+    if(manual){
+        angle=number(p,"pa",0,-180,180);diskInfo.aspect=number(p,"ratio",1,.5,1);
+        diskInfo.latitude=number(p,"latitude",0,-90,90);
+    }
     double a=angle*rad;
     bool ringAxis=false;
     Geometry g{number(p,"cx",-1,-1,64000),number(p,"cy",-1,-1,64000),number(p,"radius",0,0,64000)};
     if(g.x<0||g.y<0||g.r<1){
-        auto mono=sms::gray(src);
-        const auto rings=id=="Saturn"?saturnSeed(mono,diskInfo.aspect,a):std::optional<RingSeed>{};
-        Geometry seed;
+        const bool useAxis=!manual&&p.value("fit-ring-axis","1")=="1";
+        const auto rings=id=="Saturn"?fitSaturnOutline(src,diskInfo.aspect,a,useAxis):std::optional<SaturnOutline>{};
+        Geometry fitted;
         if(rings){
-            seed=rings->center;
-            if(p.value("fit-ring-axis","1")=="1"){
-                a=rings->angle;angle=std::remainder(a/rad,360.);ringAxis=true;
+            fitted={rings->x,rings->y,rings->radius};
+            if(useAxis){
+                a=rings->northRadians;angle=std::remainder(a/rad,360.);ringAxis=true;
             }
         }else{
+            auto mono=sms::gray(src);
             solar::Image scalar;scalar.w=mono.w;scalar.h=mono.h;scalar.p=std::move(mono.p);
             const auto found=solar::detectDisk(scalar);
             if(!found.valid)throw std::runtime_error("找不到完整盘缘，请输入圆心及赤道半径");
-            seed={found.x,found.y,found.r/std::sqrt(diskInfo.aspect)};
+            fitted=refine(src,{found.x,found.y,found.r/std::sqrt(diskInfo.aspect)},diskInfo.aspect,a);
         }
-        const auto fitted=refine(src,seed,diskInfo.aspect,a,rings.has_value());
         if(g.x<0)g.x=fitted.x;
         if(g.y<0)g.y=fitted.y;
         if(g.r<1)g.r=fitted.r;
@@ -158,7 +191,7 @@ sms::Image observingOverlay(const sms::Image& src,const Params& p,const sms::Obs
         {"north_clockwise_deg",angle},{"disk_center_latitude_deg",diskInfo.latitude},{"width",src.w},{"height",src.h},
         {"utc",utc.toUTC().toString(Qt::ISODateWithMs)},{"body",id},{"pole_angle_deg",diskInfo.poleAngle},
         {"central_meridian_west_deg",diskInfo.west},{"arcsec_per_px",diskInfo.diameter/(2*g.r)},{"mirrored",mirrored},
-        {"ring_axis_fit",ringAxis}};
+        {"ring_axis_fit",ringAxis},{"grid_spacing_deg",spacing},{"grid_reference","planetographic"}};
     const auto direction=[&](QPointF v){
         const double x=v.x()*g.r*(mirrored?-1:1),y=v.y()*g.r;
         return QPointF(g.x+x*std::cos(a)+y*std::sin(a),g.y+x*std::sin(a)-y*std::cos(a));
@@ -167,6 +200,7 @@ sms::Image observingOverlay(const sms::Image& src,const Params& p,const sms::Obs
     if(diagram.isNull())throw std::runtime_error("图像过大，无法绘制盘面标记");
     diagram.fill(Qt::transparent);
     QPainter painter(&diagram);painter.setRenderHint(QPainter::Antialiasing);
+    if(view!="轮廓与定标")painter.setFont(displayFont(9));
     painter.setPen(QPen(QColor("#5ae1bc"),std::clamp(g.r/180,1.,3.)));
     QPainterPath outline;
     for(int i=0;i<=360;i+=2){
@@ -175,6 +209,26 @@ sms::Image observingOverlay(const sms::Image& src,const Params& p,const sms::Obs
     }
     painter.drawPath(outline);
     painter.drawLine(direction({0,.83*diskInfo.aspect}),direction({0,diskInfo.aspect}));
+    if(spacing>0){
+        painter.setPen(QPen(QColor(90,225,188,185),std::clamp(g.r/230,.8,2.5)));
+        const double sample=std::clamp(40./std::sqrt(g.r),.25,2.);
+        auto curve=[&](double fixed,bool meridian){
+            const double limit=meridian?90.:180.;
+            const int segments=int(std::ceil(2*limit/sample));
+            Feature point;point.planetographic=true;
+            QPainterPath path;bool previous=false;
+            for(int i=0;i<=segments;++i){
+                const double variable=-limit+2*limit*i/segments;
+                point.east=meridian?fixed:variable;point.latitude=meridian?variable:fixed;
+                bool visible=false;const auto xy=direction(project(point,diskInfo,&visible));
+                if(visible){if(previous)path.lineTo(xy);else path.moveTo(xy);}
+                previous=visible;
+            }
+            painter.drawPath(path);
+        };
+        for(double lon=0;lon<360;lon+=spacing)curve(lon,true);
+        for(double lat=0;lat<90;lat+=spacing){curve(lat,false);if(lat>0)curve(-lat,false);}
+    }
     if(p.value("view","轮廓与定标")=="叠印表面特征"){
         const auto query=p.value("feature").trimmed();
         auto entries=features(id,utc);

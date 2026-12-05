@@ -43,7 +43,7 @@ QString observationBody(const QString& text);
 const Tool* findTool(const QString&);
 const Tool* restoreTool(const QString& id,QVariantMap& params,const QString& input={});
 bool hasMultipleChannelOutputs(const Tool&,const QVariantMap&);
-struct ToolModes {QString title;QStringList ids;};
+struct ToolModes {QString title, group;QStringList ids;};
 const ToolModes* modesFor(const QString& id);
 QStringList stackModeArguments(const Tool&,const QString&,const QString&,QVariantMap);
 QStringList argumentsFor(const Tool&,const QString& input,const QString& output,const QVariantMap&);

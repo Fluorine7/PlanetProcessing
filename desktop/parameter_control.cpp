@@ -175,6 +175,16 @@ ParameterControl::ParameterControl(const Field& field,const QVariant& initial,QW
         };
         return;
     }
+    if(field.initial.metaType().id()==QMetaType::QString){
+        auto* edit=new QLineEdit(initial.toString(),this);
+        edit->setObjectName("value_"+field.key);edit->setAccessibleName(field.label);
+        if(field.key=="utc")edit->setPlaceholderText("YYYY-MM-DDThh:mm:ssZ");
+        layout->addWidget(edit);setFocusProxy(edit);
+        connect(edit,&QLineEdit::textChanged,this,&ParameterControl::valueChanged);
+        read=[edit]{return edit->text();};
+        write=[edit](const QVariant& value){edit->setText(value.toString());};
+        return;
+    }
     auto* slider=new ParameterSlider(Qt::Horizontal,this);
     slider->setObjectName("slider_"+field.key);slider->setAccessibleName(field.label);
     slider->setMinimumWidth(80);slider->setToolTip("双击滑条恢复默认值");layout->addWidget(slider,1);

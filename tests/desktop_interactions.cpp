@@ -2,6 +2,7 @@
 #include "image_view.h"
 #include "process_drag.h"
 #include "workspace.h"
+#include "workspace_state.h"
 #include "asset_input.h"
 #include "core.h"
 #include "segment_plan.h"
@@ -178,9 +179,14 @@ static void readable(QWidget* widget,QPalette::ColorRole fg,QPalette::ColorRole 
 }
 
 static void checkParameterControls(Workspace& host){
-    for(const auto& tool:catalog()){
+    QVector<const Tool*> forms;
+    for(const auto& tool:catalog())forms<<&tool;
+    forms<<findTool("disk-calibration");
+    for(const auto* entry:forms){
+        const auto& tool=*entry;
         auto* window=host.openTool(tool);
         require(window->findChild<QPushButton*>("previewButton"),"processing program has no preview");
+        if(request(window)->tool.id!=tool.id){window->close();continue;}
         auto defaults=request(window)->values;
         for(const auto& f:tool.fields){
             if(f.file)continue;
@@ -224,6 +230,14 @@ static void checkParameterControls(Workspace& host){
                                 request(window)->values[f.key]==f.choices[i],"dropdown lost option");
                     }
                 }
+                continue;
+            }
+            if(f.initial.metaType().id()==QMetaType::QString){
+                auto* edit=window->findChild<QLineEdit*>("value_"+f.key);
+                require(!slider&&edit&&edit->text()==f.initial.toString(),"wrong text parameter control");
+                const auto typed=f.key=="utc"?QString("2026-12-01T06:39:18Z"):QString("Tycho");
+                edit->setText(typed);
+                require(request(window)->values[f.key].toString()==typed,"text parameter lost on drag");
                 continue;
             }
             require(slider,"missing numeric slider");
@@ -1221,6 +1235,86 @@ static void runObservedScript(Workspace& host,const QString& presetPath){
     std::cout<<host.selectedAsset().toStdString()<<"\n";
 }
 
+static void checkLibrary(Workspace& host) {
+    host.show();
+    auto* library=host.findChild<QTreeWidget*>("processLibrary");
+    auto* search=host.findChild<QLineEdit*>("processSearch");
+    auto* desk=host.findChild<QMdiArea*>();
+    const QSet<QString> legacy{"wj-original","wj-measure","wj-image-derotation","wj-rgb-derotation","wj-video-derotation",
+                               "best","ranked-export","astro-original","imppg-channel","diskgrid"};
+    QSet<QString> opened;
+    for(int i=0;i<library->topLevelItemCount();++i){
+        auto* group=library->topLevelItem(i);
+        for(int j=0;j<group->childCount();++j){
+            auto* item=group->child(j);
+            const auto primary=item->data(0,Qt::UserRole+1).toString();
+            const auto* family=modesFor(primary);
+            for(const auto& id:family?family->ids:QStringList{primary}){
+                const auto* tool=findTool(id);
+                require(tool&&tool->group==group->text(0),"mode in wrong library category");
+                require(!opened.contains(id)&&!legacy.contains(id),"duplicate or obsolete library entry");
+                search->setText(id);
+                require(library->currentItem()==item&&!item->isHidden()&&item->data(0,Qt::UserRole)==id,
+                        qPrintable("wrong search result for "+id));
+                emit search->returnPressed();
+                auto* window=desk->activeSubWindow();
+                require(window,"library search did not open a window");
+                FormState* state=nullptr;
+                for(auto* child:window->children())if(auto* form=dynamic_cast<FormState*>(child))state=form;
+                require(state&&state->id==id,qPrintable("opened wrong form for "+id));
+                if(family){
+                    auto* modes=window->findChild<QComboBox*>("processMode");
+                    require(modes&&modes->count()==family->ids.size()&&modes->currentIndex()==family->ids.indexOf(id),
+                            qPrintable("wrong selected mode for "+id));
+                }
+                opened.insert(id);
+                std::cout<<"LIBRARY "<<QJsonDocument(QJsonObject{{"group",tool->group},{"entry",item->text(0)},
+                    {"id",id},{"mode",tool->name},{"framewise",acceptsStillAndSequence(*tool)}}).toJson(QJsonDocument::Compact).constData()<<"\n";
+                window->close();
+                QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);
+            }
+        }
+    }
+    for(const auto& t:catalog()+containerTools()+scriptTools()+observingTools()+QVector<Tool>{ephemerisTool(),ephemerisTableTool()})
+        require(opened.contains(t.id)||legacy.contains(t.id),qPrintable("missing library program "+t.id));
+    search->setText("盘面自动测量");
+    require(library->currentItem()&&library->currentItem()->data(0,Qt::UserRole)=="disk-calibration","disk measurement search");
+    search->clear();
+    for(QTreeWidgetItemIterator it(library);*it;++it)
+        require(!(*it)->isHidden()&&(*it)->data(0,Qt::UserRole)==(*it)->data(0,Qt::UserRole+1),"clearing search left a mode selected");
+}
+
+static int checkCompressedStack(Workspace& host,const QDir& dir,QString video) {
+    if(video.isEmpty()){
+        const auto ffmpeg=QStandardPaths::findExecutable("ffmpeg");
+        if(ffmpeg.isEmpty())return 77;
+        video=dir.filePath("stack.mp4");
+        require(QProcess::execute(ffmpeg,{"-loglevel","error","-f","lavfi","-i","testsrc2=size=96x96:rate=8",
+                "-frames:v","16","-c:v","mpeg4",video})==0,"encode fixture video");
+    }
+    video=QFileInfo(video).absoluteFilePath();
+    host.show();host.openAsset(video);auto* document=asset(host,video);
+    until([&]{return document&&document->property("loaded").toBool();});
+    for(const auto& tool:catalog()){
+        if(!tool.id.startsWith("as4-"))continue;
+        auto* panel=host.openTool(tool,{},video);
+        require(panel->findChild<AssetInput*>("input")->path()==video,"compressed recording missing from stack inputs");
+        require(drop(request(panel).get(),document),qPrintable("stack mode rejected recording "+tool.id));
+        until([&]{return panel->property("completed").toBool();});
+        const auto result=host.selectedAsset();
+        require(isImage(result)&&!sms::readImage(result.toStdWString()).empty(),"missing stacked recording");
+        auto job=QFileInfo(result).dir();
+        require(job.cdUp(),"missing stack job directory");
+        QFile record(job.filePath("process.json"));
+        require(record.open(QIODevice::ReadOnly),"missing stack job record");
+        const auto receipt=QJsonDocument::fromJson(record.readAll()).object();
+        require(receipt["tool"]==tool.id&&QFileInfo(receipt["input"].toString())==QFileInfo(video),"wrong video or stack mode");
+        std::cout<<"VIDEO "<<tool.id.toStdString()<<" "<<QFileInfo(result).fileName().toStdString()<<"\n";
+        panel->close();
+    }
+    return 0;
+}
+
 int main(int argc,char** argv) {
     QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     std::cout<<std::unitbuf;
@@ -1240,16 +1334,22 @@ int main(int argc,char** argv) {
         QImage fixture(56,40,QImage::Format_RGB32);fixture.fill(QColor(90,40,20));require(fixture.save(a),"write image A");
         fixture.fill(QColor(45,112,96));require(fixture.save(b),"write image B");
         Workspace host(dir.filePath("settings.ini"));host.resultsDir=dir.filePath("results");
+        if(app.arguments().value(1)=="--library"){checkLibrary(host);return 0;}
+        if(app.arguments().value(1)=="--compressed-stack")return checkCompressedStack(host,dir,app.arguments().value(2));
         if(app.arguments().value(1)=="--observing"){
             host.show();
             auto* library=host.findChild<QTreeWidget*>("processLibrary");
-            const auto entries=library->findItems("盘面定标与特征叠印",Qt::MatchExactly|Qt::MatchRecursive);
+            const auto entries=library->findItems("盘面测量与经纬网",Qt::MatchExactly|Qt::MatchRecursive);
             require(entries.size()==1&&entries.first()->parent()&&entries.first()->parent()->text(0)=="行星测量与自转",
                     "disk calibration library group");
             emit library->itemDoubleClicked(entries.first(),0);
             auto* calibration=host.findChild<QMdiArea*>()->activeSubWindow();
             require(calibration&&request(calibration)->tool.id=="disk-calibration","open disk calibration from the library");
-            require(!calibration->findChild<QPushButton*>("measureDisk"),"disk calibration has no manual ratio control");
+            require(calibration->findChild<QPushButton*>("measureDisk")&&calibration->findChild<QDoubleSpinBox*>("value_grid")&&
+                calibration->findChildren<QToolButton*>("processDrag").size()==1,"merged disk geometry, grid and single apply handle");
+            QVariantMap legacyGrid{{"grid",15},{"pa",18}};
+            require(restoreTool("diskgrid",legacyGrid)->id=="disk-calibration"&&legacyGrid["geometry-mode"]=="manual"&&legacyGrid["grid"]==15,
+                    "restore legacy grid with its measurement settings");
             calibration->findChild<QDoubleSpinBox*>("value_radius")->setValue(42);
             auto* atlas=host.openTool(*findTool("surface-atlas"),{{"body","Moon"},{"utc","2024-04-08T18:42:00Z"}});
             auto* catalog=atlas->findChild<QTableWidget*>("observingFeatures");
@@ -2088,6 +2188,10 @@ int main(int argc,char** argv) {
         if(app.arguments().contains("--containers")){checkContainers(host,a,b);std::cout<<"Preview and container workflows passed.\n";return 0;}
         if(app.arguments().contains("--planet-ui")){
             auto* grid=host.openTool(*findTool("diskgrid"),{{"cx",28},{"cy",20},{"radius",12},{"ratio",.86},{"pa",-7}},a);
+            auto* toggle=grid->findChild<QPushButton*>("previewButton");toggle->click();
+            auto* preview=host.findChild<QMdiSubWindow*>("sharedPreview");
+            until([&]{return preview&&preview->property("loaded").toBool()&&preview->property("source")==a;});
+            toggle->click();
             grid->findChild<QPushButton*>("run")->click();
             until([&]{return grid->property("completed").toBool();});
             const auto measurement=host.selectedAsset()+".geometry.json";require(QFileInfo::exists(measurement),"measurement file");
@@ -2096,7 +2200,7 @@ int main(int argc,char** argv) {
             rotate->findChild<QPushButton*>("loadDiskMeasurement")->click();
             require(rotate->findChild<QDoubleSpinBox*>("value_radius")->value()==12 && rotate->findChild<QDoubleSpinBox*>("value_pa")->value()==-7,"reused geometry");
             rotate->findChild<QPushButton*>("previewButton")->click();
-            auto* preview=host.findChild<QMdiSubWindow*>("sharedPreview");until([&]{return preview&&preview->property("loaded").toBool();});
+            until([&]{return preview&&preview->property("loaded").toBool();});
             require(drop(request(rotate).get(),originalA),"planetary process drop");
             until([&]{return rotate->property("completed").toBool();});
             require(recipe(host.selectedAsset())["parameters"].toObject()["ratio"].toDouble()==.86,"drag lost measured axis ratio");

@@ -172,6 +172,8 @@ void Workspace::measureDisk(QWidget* pane,AssetInput* input,QLabel* state,const 
         if(ratio<.5||ratio>1.005){points->removeLast();marks.removeLast();preview->setPointMarkers(pane,marks);state->setText("极径与赤道径比超出 0.5–1，请重选北极端点");return;}
         auto set=[pane,prefix](QString name,double v){pane->findChild<QDoubleSpinBox*>("value_"+prefix+name)->setValue(v);};
         pane->setProperty("measuringGeometry",true);
+          if(auto* mode=pane->findChild<QButtonGroup*>("value_geometry-mode"))
+              if(auto* control=dynamic_cast<ParameterControl*>(mode->parent()))control->setValue("manual");
         set("cx",center.x());set("cy",center.y());set("radius",radius);set("ratio",std::min(1.,ratio));
         set("pa",std::atan2(axis.x(),-axis.y())*180./std::numbers::pi);
         pane->setProperty("measuringGeometry",false);
