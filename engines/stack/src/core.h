@@ -256,6 +256,7 @@ public:
     void checkCancel() const;
 };
 std::vector<AP> makeAPs(const Image&,const Options&);
+std::vector<AP> readAPs(const fs::path&);
 Image speckleReconstruct(const std::vector<Image>&,const Options&,Progress={},std::atomic<bool>* cancel=nullptr);
 Image fourierReconstruct(const std::vector<Image>&,const Options&,Progress={},std::atomic<bool>* cancel=nullptr);
 Image readImage(const fs::path&);

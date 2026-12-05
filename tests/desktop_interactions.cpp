@@ -3,6 +3,7 @@
 #include "process_drag.h"
 #include "workspace.h"
 #include "asset_input.h"
+#include "core.h"
 #include "segment_plan.h"
 #include "job_progress.h"
 #include <QtWidgets>
@@ -1063,14 +1064,15 @@ static void checkDrizzleWorkflow(Workspace& host,const QDir& scratch,const QStri
         {"last",observed?95:7},{"stack-output","浮点 FITS（含可用 UTC）"}};
     auto standalone=common;standalone["drizzle"]="2.5";
     auto script=common;script["scale"]="2.5";script["selection"]="对齐点局部择优";
-    auto run=[&](const QString& id,const QVariantMap& settings,bool preview){
+    auto run=[&](const QString& id,const QVariantMap& settings,bool preview,bool edit=false){
+        const int jobTimeout=observed?180000:30000;
         auto* panel=host.openTool(*findTool(id),settings,source);
         auto* apButton=panel->findChild<QPushButton*>("previewAutomaticAp");
         require(apButton,"missing automatic AP preview");
         apButton->click();
         auto* shared=host.findChild<QMdiSubWindow*>("sharedPreview");
         until([&]{return shared&&shared->property("loaded").toBool()&&shared->property("apCount").isValid();},
-              std::source_location::current(),30000);
+              std::source_location::current(),jobTimeout);
         const int initialPoints=shared->property("apCount").toInt();
         const auto reference=shared->property("apReference").toString();
         require(initialPoints>0&&QFileInfo(reference).isFile(),"automatic AP preview has no reference or points");
@@ -1097,16 +1099,72 @@ static void checkDrizzleWorkflow(Workspace& host,const QDir& scratch,const QStri
                 "AP size did not update before release on the same reference");
         size->setSliderPosition(originalSize);size->setSliderDown(false);
         until([&]{return shared->property("apCount").toInt()==initialPoints;});
+        QJsonArray expectedPoints;
+        int expectedCount=initialPoints;
+        if(edit){
+            auto* asset=panel->findChild<AssetInput*>("input");
+            asset->setPath(source,true);
+            auto* pointsFile=panel->findChild<FileParameter*>("file_aps");
+            auto* imageView=dynamic_cast<ImageView*>(shared->findChild<QWidget*>("previewPicture"));
+            require(imageView,"AP preview image view missing");
+            auto image=sms::readImage(reference.toStdWString());
+            sms::Options options;options.apSize=24;options.apMinBrightness=.031f;options.apMinContrast=.0018f;
+            options.apMinCenterBrightness=.027f;options.apCloseToEdge=true;
+            const auto autos=sms::makeAPs(image,options);
+            const QPoint removed(autos.front().x,autos.front().y);
+            auto pos=[&](QPoint point){
+                const auto rect=imageView->imageRect();
+                return rect.topLeft()+QPointF((point.x()+.5)*rect.width()/image.w,(point.y()+.5)*rect.height()/image.h);
+            };
+            auto mouse=[&](QEvent::Type type,QPoint point,Qt::MouseButton button,Qt::MouseButtons held){
+                const auto screen=pos(point);
+                QMouseEvent event(type,screen,imageView->mapToGlobal(screen),button,held,Qt::NoModifier);
+                QApplication::sendEvent(imageView,&event);
+            };
+            auto blank=[&](QPoint near){
+                for(int y=4;y<image.h-4;++y)for(int x=4;x<image.w-4;++x){
+                    QPoint candidate(x,y);
+                    if((candidate-near).manhattanLength()<12)continue;
+                    if(std::none_of(autos.cbegin(),autos.cend(),[&](const sms::AP& ap){
+                        return QLineF(pos(candidate),pos({ap.x,ap.y})).length()<9.;
+                    }))return candidate;
+                }
+                throw std::runtime_error("could not find free AP location");
+            };
+            const auto added=blank(removed),moved=blank(added);
+            mouse(QEvent::MouseButtonPress,removed,Qt::RightButton,Qt::RightButton);
+            mouse(QEvent::MouseButtonRelease,removed,Qt::RightButton,Qt::NoButton);
+            auto reads=[&]{return sms::readAPs(pointsFile->path().toStdWString());};
+            auto has=[](const std::vector<sms::AP>& list,QPoint p){
+                return std::any_of(list.cbegin(),list.cend(),[p](const sms::AP& ap){return QPoint(ap.x,ap.y)==p;});
+            };
+            require(!pointsFile->path().isEmpty()&&!has(reads(),removed),"AP delete did not go into the process parameters");
+            mouse(QEvent::MouseButtonPress,added,Qt::LeftButton,Qt::LeftButton);
+            mouse(QEvent::MouseButtonRelease,added,Qt::LeftButton,Qt::NoButton);
+            require(has(reads(),added),"AP insertion did not go into the process parameters");
+            const auto afterClick=pointsFile->path();
+            mouse(QEvent::MouseButtonPress,added,Qt::LeftButton,Qt::LeftButton);
+            mouse(QEvent::MouseMove,moved,Qt::NoButton,Qt::LeftButton);
+            require(pointsFile->path()==afterClick&&has(reads(),added),"AP drag must commit on release");
+            mouse(QEvent::MouseButtonRelease,moved,Qt::LeftButton,Qt::NoButton);
+            const auto points=reads();
+            require(!has(points,added)&&has(points,moved)&&!has(points,removed),"AP drag did not save the new coordinates");
+            for(const auto& p:points)expectedPoints.append(QJsonArray{p.x,p.y,p.size});
+            expectedCount=int(points.size());
+            shared->close();apButton->click();
+            until([&]{return shared->property("loaded").toBool()&&shared->property("apCount").isValid();});
+            require(shared->property("apCount").toInt()==expectedCount,"edited AP list did not reload in the preview");
+        }
         if(observed)std::cout<<id.toStdString()<<" AP "<<initialPoints<<" · "<<shared->windowTitle().toStdString()<<"\n";
         shared->close();
         if(preview){
             auto* toggle=panel->findChild<QPushButton*>("previewButton");toggle->click();
             auto* view=host.findChild<QMdiSubWindow*>("sharedPreview");
-            until([&]{return view&&view->property("loaded").toBool();},std::source_location::current(),30000);
+            until([&]{return view&&view->property("loaded").toBool();},std::source_location::current(),jobTimeout);
             toggle->click();
         }
         panel->findChild<QPushButton*>("run")->click();
-        until([&]{return panel->property("completed").toBool();},std::source_location::current(),30000);
+        until([&]{return panel->property("completed").toBool();},std::source_location::current(),jobTimeout);
         const QFileInfo result(host.selectedAsset());
         require(result.suffix()=="fits","Drizzle output isn't FITS");
         QFile metadata(result.dir().filePath(result.completeBaseName()+".json"));
@@ -1116,7 +1174,9 @@ static void checkDrizzleWorkflow(Workspace& host,const QDir& scratch,const QStri
         require(analysis.open(QIODevice::ReadOnly),"missing AP analysis report");
         const auto record=QJsonDocument::fromJson(analysis.readAll()).object();
         const auto thresholds=record["processing"].toObject();
-        require(record["alignment_points"].toArray().size()==initialPoints,"full-range AP preview counts differ from the actual stack");
+        const auto actualPoints=record["alignment_points"].toArray();
+        require(actualPoints.size()==expectedCount,"full-range AP preview counts differ from the actual stack");
+        if(edit)require(actualPoints==expectedPoints,"stack discarded edited AP coordinates or AP sizes");
         require(std::abs(thresholds["ap_min_brightness"].toDouble()-.031)<1e-6&&
                 std::abs(thresholds["ap_min_contrast"].toDouble()-.0018)<1e-6&&
                 std::abs(thresholds["ap_min_center_brightness"].toDouble()-.027)<1e-6,
@@ -1129,12 +1189,36 @@ static void checkDrizzleWorkflow(Workspace& host,const QDir& scratch,const QStri
         QFile fits(result.absoluteFilePath());
         require(fits.open(QIODevice::ReadOnly),"cannot read Drizzle FITS");
         if(observed)std::cout<<id.toStdString()<<" "<<result.filePath().toStdString()<<" "<<metadata.fileName().toStdString()<<"\n";
+        if(edit){
+            apButton->click();
+            until([&]{return shared->property("loaded").toBool()&&shared->property("apCount").isValid();});
+            shared->findChild<QPushButton*>("resetAutomaticAp")->click();
+            until([&]{return panel->findChild<FileParameter*>("file_aps")->path().isEmpty()&&
+                shared->findChild<QLabel*>("automaticApCount")->text().startsWith("自动 AP");});
+            require(shared->property("apCount").toInt()==initialPoints,"reset did not restore automatic AP layout");
+            shared->close();
+        }
         return fits.readAll();
     };
     const auto individual=run("drizzle",standalone,true);
     require(run("script-as4",script,true)==individual,"standalone and AS4 selected different reconstruction pipelines");
     script["selection"]="全局排名选帧";
-    run("script-as4",script,false);
+    run("script-as4",script,false,true);
+}
+
+static void runObservedScript(Workspace& host,const QString& presetPath){
+    QFile preset(presetPath);
+    require(preset.open(QIODevice::ReadOnly),"open observed stack preset");
+    const auto record=QJsonDocument::fromJson(preset.readAll()).object();
+    const auto path=record["input"].toString();
+    host.resultsDir=record["results"].toString();
+    host.show();host.openAsset(path);
+    const auto params=record["parameters"].toObject().toVariantMap();
+    auto* window=host.openTool(*findTool("script-as4"),params,path);
+    window->findChild<AssetInput*>("input")->setPath(path,true);
+    window->findChild<QPushButton*>("run")->click();
+    until([&]{return window->property("completed").toBool();},std::source_location::current(),600000);
+    std::cout<<host.selectedAsset().toStdString()<<"\n";
 }
 
 int main(int argc,char** argv) {
@@ -1162,6 +1246,7 @@ int main(int argc,char** argv) {
         if(app.arguments().value(1)=="--observed-lrgb"){observedLrgb(host,app.arguments().value(2),app.arguments().value(3));return 0;}
         if(app.arguments().value(1)=="--stack-script"){checkStackScript(host,dir,app.arguments());return 0;}
         if(app.arguments().value(1)=="--drizzle-workflow"){checkDrizzleWorkflow(host,dir,app.arguments());return 0;}
+        if(app.arguments().value(1)=="--observed-script"){runObservedScript(host,app.arguments().value(2));return 0;}
         if(app.arguments().value(1)=="--observed-workflow"){checkObservedWorkflow(host,dir,app.arguments());return 0;}
         if(app.arguments().value(1)=="--job-progress"){checkProgressPanel();return 0;}
         if(app.arguments().value(1)=="--channel-handoff"){checkChannelHandoff(host,dir,app.arguments());return 0;}

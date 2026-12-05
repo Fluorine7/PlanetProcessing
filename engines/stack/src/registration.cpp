@@ -1,6 +1,9 @@
 #include "core.h"
 #include <limits>
 #include <array>
+#include <climits>
+#include <fstream>
+#include <sstream>
 #include <emmintrin.h>
 namespace sms {
 static float parabola(float a,float b,float c){
@@ -185,6 +188,30 @@ static std::vector<int> apCenters(int extent, int radius, int spacing, bool incl
     const int last = extent - 1 - inset;
     if (last - centers.back() >= spacing / 3) centers.push_back(last);
     return centers;
+}
+std::vector<AP> readAPs(const fs::path& path){
+    std::ifstream input(path);
+    if(!input)throw std::runtime_error("Cannot read AP list");
+    std::vector<AP> points;
+    std::string line;
+    while(std::getline(input,line)){
+        if(line.starts_with("\xef\xbb\xbf"))line.erase(0,3);
+        if(line.empty()||line[0]=='#')continue;
+        std::istringstream row(line);
+        std::array<int,3> fields{};
+        std::string token;
+        for(auto& field:fields){
+            if(!std::getline(row,token,','))throw std::runtime_error("AP CSV requires x,y,size");
+            size_t end=0;
+            const float value=std::stof(token,&end);
+            if(end!=token.size()||!std::isfinite(value)||double(value)<INT_MIN||double(value)>INT_MAX)
+                throw std::runtime_error("Invalid AP coordinate or size");
+            field=int(value);
+        }
+        if(std::getline(row,token,','))throw std::runtime_error("AP CSV requires x,y,size");
+        points.push_back({fields[0],fields[1],fields[2]});
+    }
+    return points;
 }
 std::vector<AP> makeAPs(const Image& im,const Options& opt){
     if(opt.manualAPMode||!opt.manualAPs.empty()){

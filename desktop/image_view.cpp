@@ -49,6 +49,9 @@ void ImageView::setComparison(QImage original,double fraction){
 }
 void ImageView::setInspectionRegion(QRect value){region=value;selecting=false;update();}
 void ImageView::setLandmarks(QVector<QRect> boxes,bool compact){landmarks=std::move(boxes);compactLandmarks=compact;update();}
+void ImageView::clearPointInteraction(){
+    pointPicked={};beginPointDrag={};movePointDrag={};pointArmed=draggingPoint=false;
+}
 QPoint ImageView::sourcePixel(QPointF position) const{
     const auto bounds=imageRect();
     return {std::clamp(int(std::floor((position.x()-bounds.x())*sourceSize.width()/bounds.width())),0,sourceSize.width()-1),
@@ -147,6 +150,9 @@ void ImageView::mousePressEvent(QMouseEvent* e){
             setCursor(Qt::CrossCursor);update();e->accept();return;
         }
         press=e->position();setFocus(Qt::MouseFocusReason);
+        if(beginPointDrag&&!image.isNull()&&imageRect().contains(press)&&beginPointDrag(sourcePixel(press))){
+            draggingPoint=true;setCursor(Qt::SizeAllCursor);e->accept();return;
+        }
         pointOrigin=press;pointArmed=bool(pointPicked)&&!image.isNull()&&imageRect().contains(press);
         if(cursor().shape()==Qt::OpenHandCursor)setCursor(Qt::ClosedHandCursor);
         e->accept();return;
@@ -155,6 +161,7 @@ void ImageView::mousePressEvent(QMouseEvent* e){
 }
 void ImageView::mouseMoveEvent(QMouseEvent* e){
     if(!(e->buttons()&Qt::LeftButton))return;
+    if(draggingPoint&&movePointDrag){movePointDrag(sourcePixel(e->position()),false);e->accept();return;}
     if(selecting){region=QRect(regionStart,sourcePixel(e->position())).normalized();update();e->accept();return;}
     if(pointArmed){
         if((e->position()-pointOrigin).manhattanLength()<QApplication::startDragDistance()){e->accept();return;}
@@ -164,7 +171,9 @@ void ImageView::mouseMoveEvent(QMouseEvent* e){
 }
 void ImageView::mouseReleaseEvent(QMouseEvent* e){
     if(e->button()==Qt::LeftButton){
-        if(selecting){
+        if(draggingPoint&&movePointDrag){
+            draggingPoint=false;movePointDrag(sourcePixel(e->position()),true);
+        }else if(selecting){
             const auto end=sourcePixel(e->position());
             region=QRect(QPoint(std::min(regionStart.x(),end.x()),std::min(regionStart.y(),end.y())),
                          QPoint(std::max(regionStart.x(),end.x()),std::max(regionStart.y(),end.y())));

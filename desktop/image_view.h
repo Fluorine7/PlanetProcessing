@@ -21,6 +21,9 @@ public:
     void restoreView(const QVariantMap& state);
     void setLandmarks(QVector<QRect> boxes,bool compact=false);
     std::function<void(QPoint,Qt::MouseButton)> pointPicked;
+    std::function<bool(QPoint)> beginPointDrag;
+    std::function<void(QPoint,bool)> movePointDrag;
+    void clearPointInteraction();
     bool fitting() const {return fitToWindow;}
     std::function<void()> viewChanged;
 protected:
@@ -49,6 +52,7 @@ private:
     bool compactLandmarks=false;
     QPointF pointOrigin;
     bool pointArmed=false;
+    bool draggingPoint=false;
     QPoint sourcePixel(QPointF position) const;
     void setZoom(double value,QPointF anchor);
     void constrainPan();

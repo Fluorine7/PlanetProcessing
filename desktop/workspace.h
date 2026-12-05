@@ -88,6 +88,7 @@ private:
     void locateByUtc(QMdiSubWindow* document);
     void editSamplePoints(const QString& source,int size,FileParameter* destination,bool background,
                           ParameterControl* edgePoints=nullptr);
+    QString storeAlignmentPoints(FileParameter* destination,const QVector<QRect>* boxes);
     void measureDisk(QWidget* pane,AssetInput* input,QLabel* state,const QString& prefix={});
     void note(const QString&);
     void loadPins();

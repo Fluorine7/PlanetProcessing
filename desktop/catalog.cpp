@@ -39,6 +39,11 @@ const QVector<Tool>& catalog() {
             n("ap-contrast","自动 AP 框最低纹理",.002,0,.5,4),
             n("ap-center-brightness","自动 AP 中心最低亮度",.04,0,1,3)};
         const auto previewRange=choice("preview-range","预览计算范围",{"自动抽样","完整帧范围"});
+        auto autoReference=choice("reference-auto","自动参考帧数",{"关闭","启用"});
+        autoReference.switchFlag=true;
+        const QVector<Field> referenceFields{n("reference","固定参考帧数",16,1,1000000),
+            autoReference,n("reference-center","参考取录像中央时段（%）",100,1,100,1),
+            n("normalize","输出亮度归一化（0 关闭）",0,0,1,2)};
         auto edgePoints = choice("edge-aps", "边缘对齐点", {"关闭", "启用"});
         edgePoints.initial = QString("启用");
         edgePoints.switchFlag = true;
@@ -164,7 +169,7 @@ const QVector<Tool>& catalog() {
         auto points=file("aps","手工对齐点（可选）");points.fileFilter="对齐点列表 (*.csv)";
         for(auto& item:items)if(item.engine==Engine::Stack&&item.command=="stack"){
             if(item.id!="as3-stack")item.fields<<apThresholds<<edgePoints<<expandCanvas<<points<<previewRange;
-            if(item.id=="stack"||item.id=="drizzle")item.fields<<quality<<n("noise","抗噪级别（0 自动）",4,0,8);
+            if(item.id=="stack"||item.id=="drizzle")item.fields<<quality<<n("noise","抗噪级别（0 自动）",4,0,8)<<referenceFields;
             item.fields<<choice("stack-output","结果格式",{"16 位 TIFF","浮点 FITS（含可用 UTC）"});
         }
         image("wavelet","小波锐化",detail,"W",{n("hfSize","高频尺寸（px）",1,.25,64,2),n("hfGain","高频强度（%）",80,0,400),n("lfSize","低频尺寸（px）",12,.25,64,2),n("lfGain","低频强度（%）",0,0,400),n("noise","自适应抑噪（%）",0,0,100)});
@@ -489,7 +494,8 @@ const QVector<Tool>& scriptTools(){
         auto ranking=findTool("ranked-export")->fields.front();ranking.required=false;ranking.label="已有质量记录（全局择优，可选）";fields<<ranking;
         fields<<findTool("ranked-export")->fields.back();
         for(const auto& field:findTool("stack")->fields)
-            if(QStringList{"percent","ap-size","ap-brightness","ap-contrast","ap-center-brightness","edge-aps","expand","aps","stack-output"}.contains(field.key))fields<<field;
+            if(QStringList{"percent","ap-size","ap-brightness","ap-contrast","ap-center-brightness","edge-aps","expand","aps","stack-output",
+                           "reference","reference-auto","reference-center","normalize"}.contains(field.key))fields<<field;
         const auto* drizzle=findTool("drizzle");
         for(const auto& field:drizzle->fields){
             if(field.key=="drizzle"){

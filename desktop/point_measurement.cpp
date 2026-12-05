@@ -13,6 +13,20 @@ bool fitsBox(QSize image,QPoint p,int size){
     const int half=size/2;
     return size>=8&&size<=1024&&p.x()>=half&&p.y()>=half&&p.x()+half<image.width()&&p.y()+half<image.height();
 }
+QString writePointList(const QDir& folder,const QVector<QRect>& boxes,QString& error){
+    if(!folder.mkpath(".")){error="无法创建取样文件目录";return {};}
+    const auto path=folder.filePath(QUuid::createUuid().toString(QUuid::Id128)+".csv");
+    QByteArray contents="# x,y,size (zero-based source pixels)\n";
+    for(auto box:boxes){
+        const auto p=centerOf(box);
+        contents+=QByteArray::number(p.x())+','+QByteArray::number(p.y())+','+QByteArray::number(box.width())+'\n';
+    }
+    QSaveFile file(path);
+    if(!file.open(QIODevice::WriteOnly)||file.write(contents)!=contents.size()||!file.commit()){
+        error=file.errorString();return {};
+    }
+    return path;
+}
 class SampleEditor final : public QWidget {
 public:
     std::function<void(const QString&,int)> showImage;
@@ -104,14 +118,20 @@ private:
         if(preview&&preview->follows(this))lastSize=preview->imageSize();
         if(!lastSize.isValid()){state->setText("请先显示参考图，等待图像读取完成");return;}
         for(auto box:boxes)if(!allowsBox(centerOf(box),box.width())){state->setText("列表中有超出有效范围的方框");return;}
-        const QDir folder(QDir(root).filePath(background?"background-samples":"alignment-points"));if(!folder.mkpath(".")){state->setText("无法创建取样文件目录");return;}
-        const auto path=folder.filePath(QUuid::createUuid().toString(QUuid::Id128)+".csv");
-        QByteArray contents="# x,y,size (zero-based source pixels)\n";
-        for(auto box:boxes){const auto p=centerOf(box);contents+=QByteArray::number(p.x())+','+QByteArray::number(p.y())+','+QByteArray::number(box.width())+'\n';}
-        QSaveFile file(path);if(!file.open(QIODevice::WriteOnly)||file.write(contents)!=contents.size()||!file.commit()){state->setText(file.errorString());return;}
+        QString error;
+        const auto path=writePointList(QDir(QDir(root).filePath(background?"background-samples":"alignment-points")),boxes,error);
+        if(path.isEmpty()){state->setText(error);return;}
         destination->setPath(path);state->setText(QString(background?"已应用 %1 个背景取样框":"已将 %1 个对齐点应用到叠加参数").arg(boxes.size()));
     }
 };
+}
+
+QString Workspace::storeAlignmentPoints(FileParameter* destination,const QVector<QRect>* boxes){
+    if(!boxes){destination->setPath({});return {};}
+    QString error;
+    const auto path=writePointList(QDir(QDir(resultsDir).filePath("alignment-points")),*boxes,error);
+    if(!path.isEmpty())destination->setPath(path);
+    return error;
 }
 
 void Workspace::editSamplePoints(const QString& source,int size,FileParameter* destination,bool background,ParameterControl* edgePoints){

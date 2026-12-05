@@ -260,7 +260,7 @@ int wmain(int argc,wchar_t** argv){
             else if(key=="--keep-empty-name-fields")o.naming.omitEmpty=false;
             else if(key=="--top"){top=integer(value());if(top<=0)throw std::runtime_error("Top frame count must be positive");}
             else if(key=="--stabilized")stabilized=true;
-            else if(key=="--aps"){o.manualAPMode=true;o.manualAPs.clear();std::ifstream f(fs::path(wide(value())));if(!f)throw std::runtime_error("Cannot read AP list");std::string line;while(std::getline(f,line)){if(line.empty()||line[0]=='#')continue;auto v=floats(line);if(v.size()!=3)throw std::runtime_error("AP CSV requires x,y,size");o.manualAPs.push_back({int(v[0]),int(v[1]),int(v[2])});}}
+            else if(key=="--aps"){o.manualAPMode=true;o.manualAPs=readAPs(fs::path(wide(value())));}
             else if(key=="--global-only")o.local=false;else if(key=="--global-quality")o.localQuality=false;else if(key=="--single-scale")o.multiScale=false;
             else if(key=="--rgb-align")o.rgbAlign=true;else if(key=="--crop-valid")o.cropValid=true;else if(key=="--invert-endian")o.invertEndian=true;
             else if(key=="--fits")o.outputFits=true;else if(key=="--no-png")o.outputPng=false;else if(key=="--png")o.outputPng=true;

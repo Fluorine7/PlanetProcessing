@@ -995,6 +995,13 @@ QMdiSubWindow* Workspace::openTool(const Tool& tool,const QVariantMap& preset,co
         auto updateFormat=[=](const QString& path){form->setRowVisible(format,isSequence(path.trimmed()));};
         updateFormat(input->path());connect(input,&AssetInput::pathChanged,pane,updateFormat);
     }
+    if(auto* automatic=fieldControls.value("reference-auto")){
+        auto* fixed=fieldControls.value("reference");
+        auto* section=scriptPanel?scriptPanel->section("reference"):form;
+        auto updateReference=[=]{section->setRowVisible(fixed,automatic->value()!="启用");};
+        connect(automatic,&ParameterControl::valueChanged,pane,updateReference);
+        updateReference();
+    }
     if(auto* kernel=fieldControls.value("drizzle-kernel")){
         auto* section=scriptPanel?scriptPanel->section("drizzle-kernel"):form;
         auto* scale=fieldControls.value("scale");
@@ -1218,8 +1225,10 @@ QMdiSubWindow* Workspace::openTool(const Tool& tool,const QVariantMap& preset,co
     }
     if(auto* threshold=fieldControls.value("ap-center-brightness");
        threshold&&(tool.command=="stack"||tool.engine==Engine::Script)){
+        auto* points=pane->findChild<FileParameter*>("file_aps");
+        Q_ASSERT(points);
         auto* section=scriptPanel?scriptPanel->section("ap-size"):form;
-        auto* button=new QPushButton("预览自动 AP 打点");
+        auto* button=new QPushButton("预览与编辑 AP");
         button->setObjectName("previewAutomaticAp");
         int row=0;QFormLayout::ItemRole role;
         section->getWidgetPosition(threshold,&row,&role);
@@ -1230,7 +1239,8 @@ QMdiSubWindow* Workspace::openTool(const Tool& tool,const QVariantMap& preset,co
                 if(preview&&preview->followsAlignment(pane))preview->close();
                 return;
             }
-            if(preparePreview(pane,!open))preview->requestAlignmentPoints(input->path(),{&tool,values()},pane);
+            if(preparePreview(pane,!open))preview->requestAlignmentPoints(input->path(),{&tool,values()},pane,
+                [this,points](const QVector<QRect>* boxes){return storeAlignmentPoints(points,boxes);});
         };
         connect(button,&QPushButton::clicked,pane,[update]{update(true);});
         auto refresh=[update]{update(false);};

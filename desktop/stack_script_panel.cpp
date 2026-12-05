@@ -33,6 +33,6 @@ StackScriptPanel::StackScriptPanel(QWidget* parent):QWidget(parent){
 }
 QFormLayout* StackScriptPanel::section(const QString& key) const{
     if(QStringList{"target","first","last","step","preview-range"}.contains(key))return source;
-    if(QStringList{"selection","quality","noise","ranking","percent","top"}.contains(key))return quality;
+    if(QStringList{"selection","quality","noise","ranking","percent","top","reference","reference-auto","reference-center"}.contains(key))return quality;
     return stack;
 }

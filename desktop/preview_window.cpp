@@ -10,6 +10,10 @@
 #include <QtConcurrentRun>
 #include <QtWidgets>
 
+namespace {
+QPoint apCenter(const QRect& box){return box.topLeft()+QPoint(box.width()/2,box.height()/2);}
+}
+
 PreviewWindow::PreviewWindow(){
     setObjectName("sharedPreview");
     auto* pane=new QWidget;auto* layout=new QVBoxLayout(pane);layout->setContentsMargins(5,5,5,5);
@@ -21,12 +25,20 @@ PreviewWindow::PreviewWindow(){
     layout->addWidget(jobProgress);
     caption=new QLabel;caption->setTextFormat(Qt::PlainText);caption->setWordWrap(true);layout->addWidget(caption);
     alignmentControls=new QWidget;
-    auto* alignmentRow=new QHBoxLayout(alignmentControls);alignmentRow->setContentsMargins(0,0,0,0);
+    auto* alignmentLayout=new QVBoxLayout(alignmentControls);alignmentLayout->setContentsMargins(0,0,0,0);
+    auto* alignmentRow=new QHBoxLayout;alignmentLayout->addLayout(alignmentRow);
     alignmentCount=new QLabel;alignmentCount->setObjectName("automaticApCount");
     alignmentOutlines=new QCheckBox("显示对齐框");alignmentOutlines->setObjectName("automaticApOutlines");
-    alignmentRow->addWidget(alignmentCount,1);alignmentRow->addWidget(alignmentOutlines);
+    alignmentReset=new QPushButton("恢复自动打点");alignmentReset->setObjectName("resetAutomaticAp");
+    alignmentRow->addWidget(alignmentCount,1);alignmentRow->addWidget(alignmentOutlines);alignmentRow->addWidget(alignmentReset);
+    alignmentHint=new QLabel;alignmentHint->setWordWrap(true);alignmentHint->setTextFormat(Qt::PlainText);
+    alignmentLayout->addWidget(alignmentHint);
     layout->addWidget(alignmentControls);alignmentControls->hide();
     connect(alignmentOutlines,&QCheckBox::toggled,this,&PreviewWindow::showAlignmentMarkers);
+    connect(alignmentReset,&QPushButton::clicked,this,[this]{
+        const auto save=saveAlignment;
+        if(save)save(nullptr);
+    });
     alignmentRefresh.setSingleShot(true);alignmentRefresh.setInterval(45);
     connect(&alignmentRefresh,&QTimer::timeout,this,&PreviewWindow::scanAlignmentPoints);
     connect(&alignmentScan,&QFutureWatcher<AlignmentScan>::finished,this,[this]{
@@ -34,21 +46,25 @@ PreviewWindow::PreviewWindow(){
         auto future=alignmentScan.future();
         const auto result=future.takeResult();
         if(alignmentPreview&&result.path==alignmentPath){
-            if(!result.error.isEmpty()){
-                message->setText("无法预览自动 AP · "+result.error);
-                alignmentCount->setText("参考图读取失败");
-                pages->setCurrentWidget(message);
-            }else{
-                alignmentReference=result.reference;
-                if(!result.raster.isNull()){
-                    const QSize size(alignmentReference->w,alignmentReference->h);
-                    view->setFrame(result.raster,size);
-                    setProperty("rasterSize",size);setProperty("loaded",true);
-                    pages->setCurrentWidget(view);
-                }
+            alignmentReference=result.reference;
+            if(!result.raster.isNull()){
+                const QSize size(alignmentReference->w,alignmentReference->h);
+                view->setFrame(result.raster,size);
+                setProperty("rasterSize",size);setProperty("loaded",true);
+                pages->setCurrentWidget(view);
+            }
+            if(!alignmentDragged.isEmpty())alignmentPending=true;
+            else if(result.pointsFile==alignmentParameters.value("aps").toString()){
                 alignmentBoxes=result.boxes;
-                setProperty("apCount",int(alignmentBoxes.size()));
                 showAlignmentMarkers();
+                if(!result.error.isEmpty()){
+                    if(alignmentReference)alignmentHint->setText("无法载入 AP · "+result.error);
+                    else{
+                        message->setText("无法读取参考图 · "+result.error);
+                        alignmentCount->setText("参考图读取失败");
+                        pages->setCurrentWidget(message);
+                    }
+                }
             }
         }
         scanAlignmentPoints();
@@ -245,7 +261,8 @@ void PreviewWindow::requestJob(const QString& path,const QVector<ProcessStep>& s
     message->setText(alignment?"正在准备 AP 参考图…":"正在试运行预览…");pending=true;
     if(debounce)delay.start(350);else startPending();
 }
-void PreviewWindow::requestAlignmentPoints(const QString& path,const ProcessStep& step,QWidget* source){
+void PreviewWindow::requestAlignmentPoints(const QString& path,const ProcessStep& step,QWidget* source,
+                                           std::function<QString(const QVector<QRect>*)> save){
     auto referenceStep=step;
     QVariantMap parameters;
     for(const auto* key:{"ap-size","ap-brightness","ap-contrast","ap-center-brightness","edge-aps","aps"})
@@ -262,13 +279,17 @@ void PreviewWindow::requestAlignmentPoints(const QString& path,const ProcessStep
         alignmentSettings=std::move(settings);
         alignmentControls->show();
         alignmentCount->setText("正在准备参考图…");
-        setWindowTitle("预览 · 自动 AP 打点");
+        alignmentHint->clear();
+        setWindowTitle("预览 · AP 打点");
+        bindAlignmentEditing();
         alignmentOwner=connect(source,&QObject::destroyed,this,[this]{
             if(alignmentPreview&&!owner)close();
         },Qt::QueuedConnection);
     }
+    saveAlignment=std::move(save);
     if(parameters!=alignmentParameters){
         alignmentParameters=std::move(parameters);
+        alignmentReset->setEnabled(!alignmentParameters.value("aps").toString().isEmpty());
         queueAlignmentScan();
     }
 }
@@ -278,6 +299,7 @@ void PreviewWindow::resetAlignment(){
     alignmentRefresh.stop();
     alignmentPath.clear();
     alignmentSettings.clear();alignmentParameters.clear();alignmentBoxes.clear();
+    alignmentBeforeDrag.clear();alignmentDragged.clear();saveAlignment={};
     alignmentReference.reset();
     alignmentControls->hide();
     setProperty("apCount",QVariant());setProperty("apReference",QVariant());
@@ -292,7 +314,7 @@ void PreviewWindow::presentAlignmentReference(const QString& path,const QJsonObj
     if(jobSampling.isEmpty())
         jobSampling=QString("估质 %1 帧").arg(metadata["evaluated_frames"].toInt());
     jobCaption=QString("%1 帧合成参考图").arg(metadata["reference_frames"].toInt());
-    if(metadata["initial_reference_only"].toBool())jobCaption+=" · 二次参考会重新布点";
+    if(metadata["initial_reference_only"].toBool())jobCaption+=" · 预览初次参考图";
     updateComparison();
     queueAlignmentScan();
 }
@@ -302,7 +324,7 @@ void PreviewWindow::queueAlignmentScan(){
     if(!alignmentRefresh.isActive())alignmentRefresh.start();
 }
 void PreviewWindow::scanAlignmentPoints(){
-    if(alignmentBusy||!alignmentPending||alignmentRefresh.isActive()||alignmentPath.isEmpty())return;
+    if(alignmentBusy||!alignmentPending||alignmentRefresh.isActive()||alignmentPath.isEmpty()||!alignmentDragged.isEmpty())return;
     alignmentBusy=true;alignmentPending=false;
     sms::Options options;
     options.apSize=alignmentParameters.value("ap-size",48).toInt();
@@ -310,15 +332,20 @@ void PreviewWindow::scanAlignmentPoints(){
     options.apMinContrast=alignmentParameters.value("ap-contrast",.002).toFloat();
     options.apMinCenterBrightness=alignmentParameters.value("ap-center-brightness",.04).toFloat();
     options.apCloseToEdge=alignmentParameters.value("edge-aps")=="启用";
-    alignmentScan.setFuture(QtConcurrent::run([path=alignmentPath,reference=alignmentReference,lease=jobDirectory,options]{
+    alignmentScan.setFuture(QtConcurrent::run([path=alignmentPath,reference=alignmentReference,lease=jobDirectory,options,
+                                               pointsFile=alignmentParameters.value("aps").toString()]() mutable {
         AlignmentScan result;
-        result.path=path;result.reference=reference;
+        result.path=path;result.reference=reference;result.pointsFile=pointsFile;
         try{
             if(!reference){
                 auto image=sms::readImage(path.toStdWString());
                 const auto size=sms::RasterSize{image.w,image.h}.fit({2400,1800});
                 result.raster=previewPixels(image,{size.w,size.h});
                 result.reference=std::make_shared<sms::Image>(sms::gray(std::move(image)));
+            }
+            if(!pointsFile.isEmpty()){
+                options.manualAPMode=true;
+                options.manualAPs=sms::readAPs(pointsFile.toStdWString());
             }
             const auto points=sms::makeAPs(*result.reference,options);
             result.boxes.reserve(qsizetype(points.size()));
@@ -329,8 +356,10 @@ void PreviewWindow::scanAlignmentPoints(){
 }
 void PreviewWindow::showAlignmentMarkers(){
     const auto count=alignmentBoxes.size();
-    alignmentCount->setText(QString("自动 AP %1 个%2").arg(count).arg(alignmentParameters.value("aps").toString().isEmpty()
-        ?QString():QString(" · 当前叠加使用手工点")));
+    const bool custom=!alignmentParameters.value("aps").toString().isEmpty();
+    alignmentCount->setText(QString(custom?"自定义 AP %1 个 · 叠加将使用":"自动 AP %1 个").arg(count));
+    alignmentHint->setText("左击空白处加点 · 右击中心删点 · 拖动中心移动");
+    setProperty("apCount",int(count));
     if(alignmentOutlines->isChecked())view->setLandmarks(alignmentBoxes,true);
     else{
         QVector<QRect> centers;
@@ -338,6 +367,79 @@ void PreviewWindow::showAlignmentMarkers(){
         for(const auto& box:alignmentBoxes)centers.push_back({box.x()+box.width()/2,box.y()+box.height()/2,1,1});
         view->setLandmarks(std::move(centers),true);
     }
+}
+int PreviewWindow::alignmentPointAt(QPoint position) const{
+    const auto width=view->imageRect().width();
+    if(width<=0)return -1;
+    double distance=6.*imageSize().width()/width;
+    int closest=-1;
+    for(int i=0;i<alignmentBoxes.size();++i){
+        const auto delta=apCenter(alignmentBoxes[i])-position;
+        const double length=std::hypot(delta.x(),delta.y());
+        if(length<distance){closest=i;distance=length;}
+    }
+    return closest;
+}
+void PreviewWindow::saveAlignmentEdit(const QVector<QRect>& before){
+    if(alignmentBoxes==before)return;
+    const auto save=saveAlignment;
+    const auto problem=save?save(&alignmentBoxes):QString("处理窗口已关闭");
+    if(!problem.isEmpty())alignmentBoxes=before;
+    showAlignmentMarkers();
+    if(!problem.isEmpty())alignmentHint->setText("无法保存 AP · "+problem);
+}
+void PreviewWindow::bindAlignmentEditing(){
+    view->pointPicked=[this](QPoint position,Qt::MouseButton button){
+        if(!property("loaded").toBool()||!saveAlignment)return;
+        const int hit=alignmentPointAt(position);
+        const auto before=alignmentBoxes;
+        if(button==Qt::RightButton){
+            if(hit<0)return;
+            const auto center=apCenter(alignmentBoxes[hit]);
+            alignmentBoxes.removeIf([center](const QRect& box){return apCenter(box)==center;});
+        }else{
+            if(hit>=0)return;
+            const int side=alignmentParameters.value("ap-size").toInt(),half=side/2;
+            const auto size=imageSize();
+            if(alignmentParameters.value("edge-aps")!="启用"&&
+               (position.x()<half||position.y()<half||position.x()+half>=size.width()||position.y()+half>=size.height())){
+                alignmentHint->setText("对齐框超出画面边缘。可缩小尺寸或启用边缘对齐点。");return;
+            }
+            alignmentBoxes.push_back({position-QPoint(half,half),QSize(side,side)});
+        }
+        saveAlignmentEdit(before);
+    };
+    view->beginPointDrag=[this](QPoint position){
+        if(!property("loaded").toBool()||!saveAlignment)return false;
+        const int hit=alignmentPointAt(position);
+        if(hit<0)return false;
+        alignmentDragStart=position;alignmentBeforeDrag=alignmentBoxes;alignmentDragged.clear();
+        const auto center=apCenter(alignmentBoxes[hit]);
+        for(int i=0;i<alignmentBoxes.size();++i)if(apCenter(alignmentBoxes[i])==center)alignmentDragged<<i;
+        return true;
+    };
+    view->movePointDrag=[this](QPoint position,bool finished){
+        if(alignmentDragged.isEmpty())return;
+        const auto center=apCenter(alignmentBeforeDrag[alignmentDragged.front()]);
+        auto destination=center+position-alignmentDragStart;
+        int margin=0;
+        if(alignmentParameters.value("edge-aps")!="启用")
+            for(int i:alignmentDragged)margin=qMax(margin,alignmentBeforeDrag[i].width()/2);
+        const auto size=imageSize();
+        if(size.width()>2*margin&&size.height()>2*margin){
+            destination.setX(std::clamp(destination.x(),margin,size.width()-1-margin));
+            destination.setY(std::clamp(destination.y(),margin,size.height()-1-margin));
+            if(destination==center||std::none_of(alignmentBeforeDrag.cbegin(),alignmentBeforeDrag.cend(),
+                                                [destination](const QRect& box){return apCenter(box)==destination;})){
+                for(int i:alignmentDragged)alignmentBoxes[i]=alignmentBeforeDrag[i].translated(destination-center);
+            }
+        }
+        if(!finished){showAlignmentMarkers();return;}
+        alignmentDragged.clear();
+        saveAlignmentEdit(alignmentBeforeDrag);
+        alignmentBeforeDrag.clear();
+        scanAlignmentPoints();
+    };
 }
 void PreviewWindow::startJob(){
     jobDirectory=std::make_shared<QTemporaryDir>(directory.filePath("job-XXXXXX"));
@@ -569,7 +671,7 @@ void PreviewWindow::closeEvent(QCloseEvent* event){
     if(event->isAccepted()&&dismissed)dismissed();
 }
 void PreviewWindow::clearPoints(){
-    disconnect(pointOwner);view->pointPicked={};view->setLandmarks({});
+    disconnect(pointOwner);view->clearPointInteraction();view->setLandmarks({});
 }
 QSize PreviewWindow::imageSize() const{return property("loaded").toBool()?property("rasterSize").toSize():QSize{};}
 void PreviewWindow::setPointMarkers(QWidget* source,const QVector<QRect>& boxes){if(owner==source)view->setLandmarks(boxes);}

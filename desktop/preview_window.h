@@ -28,7 +28,8 @@ public:
     ~PreviewWindow() override;
     void request(const QString& path,const Tool* tool,const QVariantMap& params,QWidget* source,bool debounce,int sequenceFrame=-1);
     void requestJob(const QString& path,const QVector<ProcessStep>& steps,QWidget* source,bool debounce,bool alignment=false);
-    void requestAlignmentPoints(const QString& path,const ProcessStep& step,QWidget* source);
+    void requestAlignmentPoints(const QString& path,const ProcessStep& step,QWidget* source,
+                                std::function<QString(const QVector<QRect>*)> save);
     bool followsAlignment(QWidget* source) const {return alignmentPreview&&follows(source);}
     bool follows(QWidget* source) const {return isVisible() && owner==source;}
     bool followsDocument() const {return isVisible() && documentPreview;}
@@ -59,6 +60,9 @@ private:
     void queueAlignmentScan();
     void scanAlignmentPoints();
     void showAlignmentMarkers();
+    void bindAlignmentEditing();
+    int alignmentPointAt(QPoint position) const;
+    void saveAlignmentEdit(const QVector<QRect>& before);
     void presentAlignmentReference(const QString& path,const QJsonObject& metadata);
     QTemporaryDir directory;
     std::shared_ptr<QTemporaryDir> jobDirectory;
@@ -101,7 +105,7 @@ private:
     void clearPoints();
 
     struct AlignmentScan {
-        QString path,error;
+        QString path,pointsFile,error;
         std::shared_ptr<const sms::Image> reference;
         QImage raster;
         QVector<QRect> boxes;
@@ -111,10 +115,16 @@ private:
     QVariantMap alignmentSettings,alignmentParameters;
     std::shared_ptr<const sms::Image> alignmentReference;
     QVector<QRect> alignmentBoxes;
+    QVector<QRect> alignmentBeforeDrag;
+    QVector<int> alignmentDragged;
+    QPoint alignmentDragStart;
+    std::function<QString(const QVector<QRect>*)> saveAlignment;
     QTimer alignmentRefresh;
     QFutureWatcher<AlignmentScan> alignmentScan;
     QMetaObject::Connection alignmentOwner;
     QWidget* alignmentControls;
     QLabel* alignmentCount;
+    QLabel* alignmentHint;
     QCheckBox* alignmentOutlines;
+    QPushButton* alignmentReset;
 };
