@@ -178,7 +178,7 @@ const QVector<Tool>& catalog() {
         image("rl","Richardson–Lucy 反卷积",detail,"RL",{n("psf","高斯 PSF σ（px）",2.5,.1,10,2),n("iterations","迭代次数",8,1,60),n("blend","处理结果混合比例",.65,0,1,2)});
         image("unsharp","反锐化掩模（USM）",detail,"U",{n("amount","增强强度",.5,0,5,2)});
         image("rgbalign","RGB 通道对齐",detail,"RGB",{
-            choice("registration","对齐方式",{"平移与微小倍率校正","仅平移"})});
+            choice("registration","对齐方式",{"仅平移","平移与微小倍率校正"})});
         image("rgb-shift","RGB 通道微调",detail,"⇄",{
             n("red-x","红通道 X（向右为正，px）",0,-64,64,2),n("red-y","红通道 Y（向下为正，px）",0,-64,64,2),
             n("blue-x","蓝通道 X（向右为正，px）",0,-64,64,2),n("blue-y","蓝通道 Y（向下为正，px）",0,-64,64,2),

@@ -503,7 +503,7 @@ static sms::Image process(sms::Image image,const QString& op,const Params& p,sms
     if (op == "rgbalign" || op == "chroma") {
         if (image.c != 3) throw std::runtime_error("This operation requires an RGB image");
         if(op=="rgbalign"){
-            const auto mode=p.value("registration","平移与微小倍率校正");
+            const auto mode=p.value("registration","仅平移");
             if(mode!="平移与微小倍率校正"&&mode!="仅平移")throw std::runtime_error("未知的通道配准方式");
             sms::alignRGB(image,sms::Resampling::Cubic,true,mode=="平移与微小倍率校正");
         }else sms::prefilterChroma(image,float(number(p,"sigma",1,0,3)));

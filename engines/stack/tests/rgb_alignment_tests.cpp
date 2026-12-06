@@ -63,6 +63,26 @@ int main(){try{
         anisotropic.at(x,y)=scene((x-cx)/1.009f,(y-cy)/1.001f);
     }
     expect(refineChannelAlignment(ref,anisotropic,{}).scale==1.f,"Independent axis scales must not fit as an isotropic change");
+    Image disk(264,272);
+    for(int y=0;y<disk.h;++y)for(int x=0;x<disk.w;++x){
+        const double u=x-(disk.w-1)*.5,v=y-(disk.h-1)*.5;
+        const double r2=(u/100)*(u/100)+(v/94)*(v/94);
+        disk.at(x,y)=float(.026+.57*std::exp(-1.85*r2)+
+            .035*(std::cos(.15*u+.25*v)+.7*std::sin(.21*u-.09*v))*std::exp(-.75*r2));
+    }
+    const auto defocused=blur(disk,3.5f);
+    const auto apparentShift=GlobalRegistration(disk,512,{},true).match(defocused);
+    const auto blurOnly=refineChannelAlignment(disk,defocused,apparentShift);
+    std::cout<<"Blur-only scale estimate: "<<blurOnly.scale<<'\n';
+    expect(blurOnly.scale==1.f,"Different Gaussian blur must not trigger a magnification change");
+    const auto reverseShift=GlobalRegistration(defocused,512,{},true).match(disk);
+    expect(refineChannelAlignment(defocused,disk,reverseShift).scale==1.f,
+           "A softer reference channel must not trigger a magnification change");
+    constexpr float zoom=1.006f;
+    const auto larger=blur(warpChannel(disk,{{},1/zoom},Resampling::Cubic),2.4f);
+    const auto largerShift=GlobalRegistration(disk,512,{},true).match(larger);
+    const auto withBlur=refineChannelAlignment(disk,larger,largerShift);
+    expect(std::abs(withBlur.scale-zoom)<.001f,"Different Gaussian blur hid a real magnification change");
     const Shift known{.6f,-.7f};
     const auto noTexture=refineChannelAlignment(flat,flat,known);
     expect(noTexture.scale==1.f&&noTexture.shift.x==known.x&&noTexture.shift.y==known.y,
