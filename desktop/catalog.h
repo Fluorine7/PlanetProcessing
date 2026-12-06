@@ -1,7 +1,10 @@
 #pragma once
 #include <QStringList>
+#include <QStringView>
 #include <QVector>
 #include <QVariantMap>
+
+inline constexpr QStringView experimentalProgramSuffix = u"（实验）";
 
 enum class Input { Image, Sequence, Folder };
 enum class Engine { Image, Stack, Solar, Script };

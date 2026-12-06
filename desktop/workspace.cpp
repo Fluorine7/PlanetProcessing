@@ -25,6 +25,9 @@ static const QString imageFilter="图像 (*.tif *.tiff *.fit *.fits *.fts *.png 
 static const QString sequenceFilter="录像与序列 (*.ser *.avi *.smslist *.mp4 *.mov *.mkv *.m4v *.mpg *.mpeg *.wmv *.webm)";
 static const QString mimePin="application/x-planetprocessing-shortcut";
 static QString executable(const QString& name) { return QDir(QCoreApplication::applicationDirPath()).filePath(name+".exe"); }
+static QStringView programBaseName(QStringView name) {
+    return name.endsWith(experimentalProgramSuffix) ? name.chopped(experimentalProgramSuffix.size()) : name;
+}
 namespace {
 QString drizzleSummary(const QString& result);
 QString stackFramesSummary(const QString& result,bool globallyRanked=false);
@@ -142,8 +145,15 @@ public:
     QString title,uid=QUuid::createUuid().toString();
     Shortcut(Workspace& host,const Tool& tool,QVariantMap preset,QString title)
       : QToolButton(host.area->viewport()),host(host),tool(tool),preset(std::move(preset)),title(std::move(title)) {
-        setText(this->title); setIcon(glyph(tool)); setIconSize({40,40}); setFixedSize(132,74);
-        setToolButtonStyle(Qt::ToolButtonTextUnderIcon); setAutoRaise(true); setToolTip(this->title);
+        setIcon(glyph(tool)); setIconSize({40,40}); setFixedSize(132,74);
+        auto label=this->title;
+        if(label.endsWith(experimentalProgramSuffix)){
+            const auto metrics=fontMetrics();
+            const int nameWidth=width()-8-metrics.horizontalAdvance(experimentalProgramSuffix.toString());
+            label=metrics.elidedText(programBaseName(this->title).toString(),Qt::ElideRight,nameWidth).append(experimentalProgramSuffix);
+        }
+        setText(label);
+        setToolButtonStyle(Qt::ToolButtonTextUnderIcon); setAutoRaise(true); setToolTip(this->title);setAccessibleName(this->title);
         setStyleSheet("QToolButton{background:transparent;color:#e2eaf4;border:1px solid transparent;border-radius:6px;} QToolButton:hover{background:#263447;border-color:#50627b;}");
         setContextMenuPolicy(Qt::CustomContextMenu);
         connect(this,&QWidget::customContextMenuRequested,this,[this](QPoint pt){
@@ -381,7 +391,8 @@ Workspace::Workspace(const QString& settingsPath) : settings(settingsPath,QSetti
         const auto* family=modesFor(tool.id);
         if(family&&family->ids.first()!=tool.id)continue;
         if(!groups.contains(tool.group))groups[tool.group]=new QTreeWidgetItem(QStringList{tool.group});
-        auto* item=new QTreeWidgetItem(groups[tool.group],{family?family->title:tool.name});item->setData(0,Qt::UserRole,tool.id);item->setData(0,Qt::UserRole+1,tool.id);item->setIcon(0,glyph(tool));
+        const auto name=family?QString(family->title).append(experimentalProgramSuffix):tool.name;
+        auto* item=new QTreeWidgetItem(groups[tool.group],{name});item->setData(0,Qt::UserRole,tool.id);item->setData(0,Qt::UserRole+1,tool.id);item->setIcon(0,glyph(tool));item->setToolTip(0,name);
     }
     const QStringList order{"素材与标定","图像几何","分析与叠加","锐化与降噪","亮度与背景","颜色与通道",
                             "图像分析与测量","行星测量与自转","时间序列","观测与天体图鉴","脚本","容器"};
@@ -403,15 +414,18 @@ Workspace::Workspace(const QString& settingsPath) : settings(settingsPath,QSetti
             for(int j=0;j<group->childCount();++j){
                 auto* item=group->child(j);const auto id=item->data(0,Qt::UserRole+1).toString();
                 const auto* family=modesFor(id);int bestMode=0;
+                const auto entryName=item->text(0);
+                const bool entryMatch=query==entryName||query==programBaseName(entryName);
                 for(const auto& mode:family?family->ids:QStringList{id}){
                     const auto* t=findTool(mode);if(!t)continue;
-                    auto names=item->text(0)+" "+t->name+" "+t->id+" "+t->command+" "+t->group;
+                    auto names=entryName+" "+t->name+" "+t->id+" "+t->command+" "+t->group;
                     if(t->id=="analyze")names+=" 帧质量分析 按已有质量排名导出 导出优质帧";
                     if(t->id=="disk-calibration")names+=" 盘面自动测量 自动定标 轮廓拟合 盘面定标与特征叠印 盘面轮廓与经纬网测量 盘面经纬度 diskgrid";
                     if(t->id=="derotate-windows")names+=" 木星滑窗自转叠加 赤道仪";
                     if(std::all_of(words.begin(),words.end(),[&](const auto& word){return names.contains(word,Qt::CaseInsensitive);})){
-                        const bool exact=query.compare(t->name,Qt::CaseInsensitive)==0||query.compare(t->id,Qt::CaseInsensitive)==0;
-                        const int score=exact?3:(query==item->text(0)?2:1);
+                        const bool exact=query.compare(programBaseName(t->name),Qt::CaseInsensitive)==0||
+                            query.compare(t->name,Qt::CaseInsensitive)==0||query.compare(t->id,Qt::CaseInsensitive)==0;
+                        const int score=exact?3:(entryMatch?2:1);
                         if(score>bestMode){item->setData(0,Qt::UserRole,mode);bestMode=score;}
                     }
                 }
@@ -641,9 +655,10 @@ static QString pinLabel(const Tool& tool,const QString& saved){
         {"astro-original",{"AstroSurface 局部处理与滤镜"}},{"wj-measurement-time",{"从 WinJUPOS 测量写入 FITS 时间"}}
     };
     const auto normalized=saved.simplified();
-    if(previous.value(tool.id).contains(normalized))return tool.name;
+    const auto baseName=programBaseName(tool.name).toString().simplified();
+    if(normalized==baseName||previous.value(tool.id).contains(normalized))return tool.name;
     for(const QString prefix:{"AS!4 ","AstroSurface ","PIPP ","ImPPG ","RegiStax ","WinJUPOS "}){
-        if(normalized==prefix+tool.name)return tool.name;
+        if(normalized==prefix+baseName||normalized==prefix+tool.name)return tool.name;
     }
     return saved;
 }

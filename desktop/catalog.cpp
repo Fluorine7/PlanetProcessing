@@ -22,6 +22,11 @@ static Field channelFile(QString key,QString name,bool required=false){auto f=fi
 static const QString measurementGroup="行星测量与自转", observingGroup="观测与天体图鉴";
 static const QString serOutput="16 位 SER", floatingOutput="浮点 FITS 序列";
 
+static QString experimentalName(QString name) {
+    name.append(experimentalProgramSuffix);
+    return name;
+}
+
 // This function constructs static UI metadata once. Optimizing its hundreds
 // of temporary QString/QVector initializers needlessly dominates MSVC builds.
 #ifdef _MSC_VER
@@ -160,8 +165,8 @@ const QVector<Tool>& catalog() {
         sequence("multi-stack","多比例择优叠加",stacking,"Σ%","stack",{target,n("percent","第一档（%）",10,.1,100,1),
             n("percent-2","第二档（%，0 跳过）",30,0,100,1),n("percent-3","第三档（%，0 跳过）",50,0,100,1),
             n("percent-4","第四档（%，0 跳过）",0,0,100,1),ap,transparency,first,last,stride,dark,flat,mask});
-        sequence("fourier","局部傅里叶叠加（实验）",stacking,"ƒ","stack",{target,percent,ap,n("fourier-strength","融合强度",.65,0,1,2)});
-        sequence("speckle","Knox–Thompson 散斑重建（实验）",stacking,"KT","stack",{target,percent,ap,
+        sequence("fourier","局部傅里叶叠加",stacking,"ƒ","stack",{target,percent,ap,n("fourier-strength","融合强度",.65,0,1,2)});
+        sequence("speckle","Knox–Thompson 散斑重建",stacking,"KT","stack",{target,percent,ap,
             n("speckle-strength","重建混合比例",.45,0,1,2),n("speckle-cutoff","频率截止比例",.7,.01,1,2),
             n("speckle-gain","最大增益",2,1,8,2),first,last,stride});
         sequence("as3","导出叠加会话",stacking,"⇥","save-as3",QVector<Field>{target,percent,ap}+apThresholds+QVector<Field>{edgePoints,expandCanvas});
@@ -482,7 +487,7 @@ const QVector<Tool>& catalog() {
             if(const auto* family=modesFor(t.id))t.group=family->group;
             else if(t.id=="astro-original")t.group="锐化与降噪";
             else if(t.id=="imppg-channel")t.group="颜色与通道";
-            t.name=t.name.trimmed();
+            t.name=experimentalName(t.name.trimmed());
             if(t.input==Input::Image&&supportsFramewiseProcessing(t.command)){
                 auto format=choice("sequence-output","序列输出格式",{serOutput,floatingOutput});
                 if(QStringList{"panel-arithmetic","panel-kernel","difference","menu-bin","menu-gamma","imppg-exposure"}.contains(t.id))
@@ -499,8 +504,8 @@ const QVector<Tool>& catalog() {
 #endif
 const QVector<Tool>& containerTools(){
     static const QVector<Tool> tools{
-        {"image-container","图像容器","容器","图",Input::Image,Engine::Image,{},{}},
-        {"process-container","程序容器","容器","序",Input::Image,Engine::Image,{},{}}};
+        {"image-container",experimentalName("图像容器"),"容器","图",Input::Image,Engine::Image,{},{}},
+        {"process-container",experimentalName("程序容器"),"容器","序",Input::Image,Engine::Image,{},{}}};
     return tools;
 }
 const QVector<Tool>& scriptTools(){
@@ -520,7 +525,7 @@ const QVector<Tool>& scriptTools(){
             }else if(field.key.startsWith("drizzle-")||field.key=="pixfrac")fields<<field;
         }
         fields<<choice("preview-range","预览计算范围",{"自动抽样","完整帧范围"});
-        return QVector<Tool>{{"script-as4","序列分析与叠加","脚本","Σ",Input::Sequence,Engine::Script,"script-as4",fields}};
+        return QVector<Tool>{{"script-as4",experimentalName("序列分析与叠加"),"脚本","Σ",Input::Sequence,Engine::Script,"script-as4",fields}};
     }();
     return scripts;
 }
@@ -597,19 +602,19 @@ bool hasMultipleChannelOutputs(const Tool& tool,const QVariantMap& params){
     return tool.id=="extract-channel"&&params.value("channel").toString().contains(',');
 }
 const Tool& ephemerisTool(){
-    static const Tool t{"wj-ephemeris","星历与观测高度",observingGroup,"CM",Input::Image,Engine::Image,{},{}};
+    static const Tool t{"wj-ephemeris",experimentalName("星历与观测高度"),observingGroup,"CM",Input::Image,Engine::Image,{},{}};
     return t;
 }
 const Tool& ephemerisTableTool(){
-    static const Tool t{"wj-table","星历时间表",ephemerisTool().group,"表",Input::Image,Engine::Image,{},{}};
+    static const Tool t{"wj-table",experimentalName("星历时间表"),ephemerisTool().group,"表",Input::Image,Engine::Image,{},{}};
     return t;
 }
 const QVector<Tool>& observingTools(){
     static const QVector<Tool> tools{
-        {"observation-planner","观测计划与天象",observingGroup,"历",Input::Image,Engine::Image,{},{}},
-        {"surface-atlas","日月行星与卫星表面图鉴",observingGroup,"图",Input::Image,Engine::Image,{},{}},
-        {"satellite-view","行星卫星星历",observingGroup,"卫",Input::Image,Engine::Image,{},{}},
-        {"disk-calibration","盘面测量与经纬网",measurementGroup,"⊕",Input::Image,Engine::Image,"disk-calibration",{
+        {"observation-planner",experimentalName("观测计划与天象"),observingGroup,"历",Input::Image,Engine::Image,{},{}},
+        {"surface-atlas",experimentalName("日月行星与卫星表面图鉴"),observingGroup,"图",Input::Image,Engine::Image,{},{}},
+        {"satellite-view",experimentalName("行星卫星星历"),observingGroup,"卫",Input::Image,Engine::Image,{},{}},
+        {"disk-calibration",experimentalName("盘面测量与经纬网"),measurementGroup,"⊕",Input::Image,Engine::Image,"disk-calibration",{
             choice("geometry-mode","盘面几何",{"auto","manual"},{"自动定标","手动定向"}),
             n("grid","经纬网间隔（°，0 关闭）",30,0,90),
             {"view","附加叠印",QString("轮廓与定标"),0,0,0,{"轮廓与定标","叠印表面特征","叠印卫星与影点"},false,{},false,false,{"仅盘面","表面特征","卫星与影点"}},
@@ -632,7 +637,7 @@ const QVector<Tool>& observingTools(){
             {"labels","最多叠印标签",12,1,100},
             {"solar-regions","NOAA 太阳活动区公报",QString(),0,0,0,{},true,"文本公报 (*.txt *.srs)"},
             choice("sequence-output","序列输出格式",{serOutput,floatingOutput})}},
-        {"solar-transit-search","太阳录像凌日搜索","时间序列","凌",Input::Sequence,Engine::Image,"solar-transit-search",{
+        {"solar-transit-search",experimentalName("太阳录像凌日搜索"),"时间序列","凌",Input::Sequence,Engine::Image,"solar-transit-search",{
             {"first","起始帧（从 0 开始）",0,0,1000000000},
             {"last","末帧（−1 为结尾）",-1,-1,1000000000},
             {"darkening","暗化阈值（%）",10.,1,80,1},

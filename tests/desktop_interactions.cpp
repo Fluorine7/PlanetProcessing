@@ -1242,6 +1242,7 @@ static void checkLibrary(Workspace& host) {
     auto* desk=host.findChild<QMdiArea*>();
     const QSet<QString> legacy{"wj-original","wj-measure","wj-image-derotation","wj-rgb-derotation","wj-video-derotation",
                                "best","ranked-export","astro-original","imppg-channel","diskgrid"};
+    const auto marked=[](const QString& name){return name.endsWith("（实验）")&&name.count("（实验）")==1;};
     QSet<QString> opened;
     for(int i=0;i<library->topLevelItemCount();++i){
         auto* group=library->topLevelItem(i);
@@ -1249,6 +1250,7 @@ static void checkLibrary(Workspace& host) {
             auto* item=group->child(j);
             const auto primary=item->data(0,Qt::UserRole+1).toString();
             const auto* family=modesFor(primary);
+            require(marked(item->text(0)),"library entry is missing a single experimental suffix");
             for(const auto& id:family?family->ids:QStringList{primary}){
                 const auto* tool=findTool(id);
                 require(tool&&tool->group==group->text(0),"mode in wrong library category");
@@ -1259,6 +1261,7 @@ static void checkLibrary(Workspace& host) {
                 emit search->returnPressed();
                 auto* window=desk->activeSubWindow();
                 require(window,"library search did not open a window");
+                require(marked(window->windowTitle()),"program window is missing a single experimental suffix");
                 FormState* state=nullptr;
                 for(auto* child:window->children())if(auto* form=dynamic_cast<FormState*>(child))state=form;
                 require(state&&state->id==id,qPrintable("opened wrong form for "+id));
@@ -1266,6 +1269,8 @@ static void checkLibrary(Workspace& host) {
                     auto* modes=window->findChild<QComboBox*>("processMode");
                     require(modes&&modes->count()==family->ids.size()&&modes->currentIndex()==family->ids.indexOf(id),
                             qPrintable("wrong selected mode for "+id));
+                    for(int index=0;index<modes->count();++index)
+                        require(marked(modes->itemText(index)),"mode is missing a single experimental suffix");
                 }
                 opened.insert(id);
                 std::cout<<"LIBRARY "<<QJsonDocument(QJsonObject{{"group",tool->group},{"entry",item->text(0)},
@@ -1275,13 +1280,33 @@ static void checkLibrary(Workspace& host) {
             }
         }
     }
-    for(const auto& t:catalog()+containerTools()+scriptTools()+observingTools()+QVector<Tool>{ephemerisTool(),ephemerisTableTool()})
+    for(const auto& t:catalog()+containerTools()+scriptTools()+observingTools()+QVector<Tool>{ephemerisTool(),ephemerisTableTool()}){
         require(opened.contains(t.id)||legacy.contains(t.id),qPrintable("missing library program "+t.id));
+        require(marked(t.name),qPrintable("program name is missing a single experimental suffix "+t.id));
+    }
+    search->setText("RGB 通道微调");
+    require(library->currentItem()&&library->currentItem()->data(0,Qt::UserRole)=="rgb-shift","search by unsuffixed mode name");
     search->setText("盘面自动测量");
     require(library->currentItem()&&library->currentItem()->data(0,Qt::UserRole)=="disk-calibration","disk measurement search");
     search->clear();
     for(QTreeWidgetItemIterator it(library);*it;++it)
         require(!(*it)->isHidden()&&(*it)->data(0,Qt::UserRole)==(*it)->data(0,Qt::UserRole+1),"clearing search left a mode selected");
+
+    QTemporaryDir temp;
+    require(temp.isValid(),"temporary shortcut settings directory");
+    const auto settingsPath=temp.filePath("legacy.ini");
+    QSettings settings(settingsPath,QSettings::IniFormat);
+    settings.setValue("pins",QVariantList{
+        QVariantMap{{"id","analyze"},{"label","帧质量与择优导出"}},
+        QVariantMap{{"id","stack"},{"label","月面流程"}}});
+    settings.sync();
+    Workspace restored(settingsPath);
+    const auto pins=restored.findChild<QMdiArea*>()->viewport()->findChildren<QToolButton*>(QString(),Qt::FindDirectChildrenOnly);
+    require(std::any_of(pins.cbegin(),pins.cend(),[&](auto* button){
+        return button->toolTip()=="帧质量与择优导出（实验）"&&marked(button->text());
+    }),"old default shortcut name did not gain a visible suffix");
+    require(std::any_of(pins.cbegin(),pins.cend(),[](auto* button){return button->text()=="月面流程";}),
+            "custom shortcut name was changed");
 }
 
 static int checkCompressedStack(Workspace& host,const QDir& dir,QString video) {
@@ -1339,7 +1364,7 @@ int main(int argc,char** argv) {
         if(app.arguments().value(1)=="--observing"){
             host.show();
             auto* library=host.findChild<QTreeWidget*>("processLibrary");
-            const auto entries=library->findItems("盘面测量与经纬网",Qt::MatchExactly|Qt::MatchRecursive);
+            const auto entries=library->findItems("盘面测量与经纬网（实验）",Qt::MatchExactly|Qt::MatchRecursive);
             require(entries.size()==1&&entries.first()->parent()&&entries.first()->parent()->text(0)=="行星测量与自转",
                     "disk calibration library group");
             emit library->itemDoubleClicked(entries.first(),0);
@@ -2159,7 +2184,7 @@ int main(int argc,char** argv) {
             search->setText("按已有质量排名导出");
             require(library->currentItem()&&library->currentItem()->data(0,Qt::UserRole)=="analyze","quality export search missed combined tool");
             search->setText("Sigma 异常值剔除叠加");
-            require(library->currentItem()&&library->currentItem()->text(0)=="序列叠加"&&
+            require(library->currentItem()&&library->currentItem()->text(0)=="序列叠加（实验）"&&
                     library->currentItem()->data(0,Qt::UserRole)=="sigma-stack","hidden stack mode could not be searched");
             const auto fresh=dir.filePath("new-frames");require(QDir().mkpath(fresh),"fresh analysis sequence");
             for(int index=0;index<6;++index){

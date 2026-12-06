@@ -74,7 +74,8 @@ QMdiSubWindow* Workspace::openEphemeris(const QVariantMap& preset,bool timeline)
     const auto& tool=timeline?ephemerisTableTool():ephemerisTool();
     auto* pane=new QWidget;auto* box=new QVBoxLayout(pane);auto* form=new QFormLayout;box->addLayout(form);
     auto* mode=new QComboBox;mode->setObjectName("processMode");
-    mode->addItems({"单时刻星历","星历时间表"});mode->setCurrentIndex(preset.value("timeline",timeline).toBool()?1:0);
+    mode->addItems({QString("单时刻星历").append(experimentalProgramSuffix),ephemerisTableTool().name});
+    mode->setCurrentIndex(preset.value("timeline",timeline).toBool()?1:0);
     form->addRow("计算模式",mode);
     auto* body=new QComboBox;body->setObjectName("wjBody");
     const QStringList names{"木星","土星","火星","天王星","海王星","金星","水星","月球","太阳"};
