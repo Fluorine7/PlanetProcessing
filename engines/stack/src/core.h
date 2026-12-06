@@ -56,7 +56,11 @@ struct SharpenKernel {
 };
 SharpenKernel readSharpenKernel(const fs::path&);
 void sharpen(Image&,const SharpenKernel&);
-void alignRGB(Image&,Resampling=Resampling::Linear,bool coupled=true);
+// Inverse transform from the reference grid into the source channel.
+struct ChannelAlignment { Shift shift; float scale=1.f; };
+ChannelAlignment refineChannelAlignment(const Image& reference,const Image& moving,Shift initial,bool coupled=true);
+Image warpChannel(const Image&,ChannelAlignment,Resampling);
+void alignRGB(Image&,Resampling=Resampling::Linear,bool coupled=true,bool correctScale=false);
 void prefilterChroma(Image&,float sigma);
 
 struct SerInfo {
