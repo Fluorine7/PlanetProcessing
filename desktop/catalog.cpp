@@ -423,7 +423,10 @@ const QVector<Tool>& catalog() {
             file("green","独立绿通道（可选）"),file("blue","独立蓝通道（可选）")});
         planet("derotate-stack","序列自转校正叠加","Σ",spin+QVector<Field>{
             first,last,n("step","帧步长",1,1,100000),n("interval","原始相邻帧间隔秒（0 读素材）",0,0,86400,6)},true);
-        items.push_back({"derotate-windows","木星滑窗自转叠加",rotation,"Σ",Input::Sequence,Engine::Image,"derotate-windows",{
+        items.push_back({"derotate-windows","行星滑窗自转叠加",rotation,"Σ",Input::Sequence,Engine::Image,"derotate-windows",{
+            choice("target","目标天体",{"auto","Jupiter","Mars","Saturn","Uranus","Neptune"},
+                {"自动识别","木星","火星","土星","天王星","海王星"}),
+            choice("calibration-mode","盘面定标方式",{"individual","equatorial"},{"逐张拟合","赤道仪（共用方向与尺度）"}),
             choice("window-size","每组图像数",{"5","3","7","9","11","13","15"}),
             n("max-span","窗口最大跨度（分钟）",12,1,60,1),
             n("celestial-north","相机天北角（顺时针 °）",0,-180,180,2),

@@ -142,7 +142,7 @@ Image resize(const Image& in,int w,int h);
 Image thumbnail(const Image& in,int maximum=640);
 float sample(const Image& in,double x,double y);
 Image blur(const Image& in,double sigma);
-Disk detectDisk(const Image& in);
+Disk detectDisk(const Image& in,bool smallDisk=false);
 Profile profile(const Image& in,double black=0.25,double white=99.75);
 Profile profile(const Image& in,double black,double white,const Disk* measuredDisk);
 Transform diskTransform(const Image& source,const Image& reference,Disk src,Disk ref);

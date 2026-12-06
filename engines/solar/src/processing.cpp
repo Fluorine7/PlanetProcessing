@@ -28,9 +28,9 @@ Image blur(const Image& in,double sigma){
 static double percentile(std::vector<float> values,double p){
     if(values.empty())return 0;size_t i=size_t(std::clamp(p/100.,0.,1.)*(values.size()-1));std::nth_element(values.begin(),values.begin()+i,values.end());return values[i];
 }
-Disk detectDisk(const Image& in){
+Disk detectDisk(const Image& in,bool smallDisk){
     if(in.empty())return {};Image work=blur(thumbnail(in,512),1.5);double sx=double(in.w)/work.w,sy=double(in.h)/work.h;
-    double lo=percentile(work.p,.5),hi=percentile(work.p,99.5);if(hi-lo<1e-8)return {};
+    double lo=percentile(work.p,.5),hi=percentile(work.p,smallDisk?99.95:99.5);if(hi-lo<1e-8)return {};
     std::array<int,256> hist{};for(float v:work.p)++hist[size_t(std::clamp(int((v-lo)/(hi-lo)*255),0,255))];
     double total=double(work.p.size()),weighted=0;for(int i=0;i<256;++i)weighted+=i*double(hist[i]);
     double weight=0,first=0,best=-1;int threshold=24;
@@ -43,19 +43,19 @@ Disk detectDisk(const Image& in){
             for(int next:{x>0?pos-1:-1,x<work.w-1?pos+1:-1,y>0?pos-work.w:-1,y<work.h-1?pos+work.w:-1})if(next>=0&&mask[next]==1){mask[next]=2;component.push_back(next);}}
         if(component.size()>largest.size())largest=component;
     }
-    if(largest.size()<work.p.size()*.03||largest.size()>work.p.size()*.90)return {};
+    if(largest.size()<std::max(24.,work.p.size()*(smallDisk?.00035:.03))||largest.size()>work.p.size()*.90)return {};
     std::fill(mask.begin(),mask.end(),uint8_t(0));for(int p:largest)mask[p]=1;
     std::vector<std::array<double,2>> edge;int border=0;
     for(int p:largest){int x=p%work.w,y=p/work.w;if(x==0||y==0||x==work.w-1||y==work.h-1){++border;continue;}
         if(!mask[p-1]||!mask[p+1]||!mask[p-work.w]||!mask[p+work.w])edge.push_back({double(x),double(y)});}
-    if(edge.size()<30||border>edge.size()*.12)return {};
+    if(edge.size()<(smallDisk?14:30)||border>edge.size()*.12)return {};
     // Algebraic least-squares circle fit in centred coordinates.
     double mx=0,my=0;for(auto p:edge){mx+=p[0];my+=p[1];}mx/=edge.size();my/=edge.size();
     double xx=0,xy=0,yy=0,xz=0,yz=0,zz=0;
     for(auto p:edge){double x=p[0]-mx,y=p[1]-my,z=x*x+y*y;xx+=x*x;xy+=x*y;yy+=y*y;xz+=x*z;yz+=y*z;zz+=z;}
     double det=xx*yy-xy*xy;if(det<1)return {};double a=(xz*yy-yz*xy)/(2*det),b=(yz*xx-xz*xy)/(2*det),r=std::sqrt(zz/edge.size()+a*a+b*b),cx=mx+a,cy=my+b;
     double error=0;for(auto p:edge)error+=std::abs(std::hypot(p[0]-cx,p[1]-cy)-r);error/=edge.size();
-    if(error/r>.10||r<10||std::min({cx,cy,work.w-1-cx,work.h-1-cy})<r*.90)return {};
+    if(error/r>.10||r<(smallDisk?4:10)||std::min({cx,cy,work.w-1-cx,work.h-1-cy})<r*.90)return {};
     return {cx*sx,cy*sy,r*(sx+sy)/2,true};
 }
 Profile profile(const Image& in,double black,double white){

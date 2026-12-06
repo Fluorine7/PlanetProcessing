@@ -205,22 +205,24 @@ void jupiterCalibration(const QString& exe,const QTemporaryDir& files){
     require(m["axis_source"]=="camera-fallback"&&m["north_clockwise_deg"]==17,"a smooth, unbanded disk reported a belt detection");
 }
 
-void jupiterWindows(const QString& exe,const QTemporaryDir& files){
-    QDir root(files.path());require(root.mkdir("Jupiter"),"timelapse fixture folder");
-    QDir inputs(root.filePath("Jupiter"));
+void planetWindows(const QString& exe,const QTemporaryDir& files,const QString& body){
+    QDir root(files.path());require(root.mkdir(body),"timelapse fixture folder");
+    QDir inputs(root.filePath(body));
     const auto start=at("2026-11-28T21:51:30Z");
-    const auto origin=disk("Jupiter",start);
-    const double equator=67;
+    const auto origin=disk(body,start);
+    const bool small=body=="Uranus"||body=="Neptune";
+    const double equator=small?8:67;
     std::vector<uint64_t> times;
     for(int i=0;i<7;++i){
         const auto t=start.addSecs(110*i+2*i*i);
-        const auto ephemeris=disk("Jupiter",t);
+        const auto ephemeris=disk(body,t);
         const auto featureX=equator*std::sin((ephemeris.west-origin.west)*sms::pi/180);
         const double cx=99+(i%3)*2,cy=89-i%2;
         sms::Image image(202,180);
         for(int y=0;y<image.h;++y)for(int x=0;x<image.w;++x){
             const double u=x-cx,v=y-cy;
-            const double rho=std::hypot(u,v/ephemeris.aspect)/equator;
+            const double radius=equator*(i==1&&!small?1.03:1.);
+            const double rho=std::hypot(u,v/ephemeris.aspect)/radius;
             const double spot=std::exp(-((u-featureX)*(u-featureX)+(v-6)*(v-6))/5);
             image.at(x,y)=float(.014+std::clamp((1-rho)*equator+.5,0.,1.)*
                 (.42+.12*std::sqrt(std::max(0.,1-rho*rho))-.12*std::exp(-std::pow((std::abs(v)-20)/4,2))+.31*spot));
@@ -229,21 +231,37 @@ void jupiterWindows(const QString& exe,const QTemporaryDir& files){
         auto observation=sms::referenceObservation({},times.back(),"test UTC");
         sms::writeFits(inputs.filePath(QString("%1.fits").arg(i+1)).toStdWString(),image,observation);
     }
-    const auto output=root.filePath("jupiter-window");
-    const auto result=worker(exe,{"derotate-windows",inputs.path(),output,"window-size","5","output-orientation","north"});
-    require(result["frames"]==3&&result["source_frames"]==7,"five-frame window count");
+    const auto output=root.filePath(body+"-window");
+    const auto result=worker(exe,{"derotate-windows",inputs.path(),output,"target","auto","calibration-mode","equatorial",
+        "celestial-north",QString::number(origin.poleAngle,'g',12),"window-size","5","output-orientation","north"});
+    require(result["frames"]==3&&result["source_frames"]==7&&result["body"]==body,"five-frame window count or detected planet");
     QFile report(QDir(output).filePath("derotation.json"));
     require(report.open(QIODevice::ReadOnly),"per-frame geometry report");
     const auto manifest=QJsonDocument::fromJson(report.readAll()).object();
     const auto emitted=manifest["frames"].toArray(),geometry=manifest["calibrations"].toArray();
     require(geometry.size()==7&&emitted.size()==3&&geometry[0].toObject()["cx"]!=geometry[1].toObject()["cx"],
             "every exposure should have its own disk fit");
+    const auto shared=manifest["shared_calibration"].toObject();
+    require(manifest["calibration_mode"]=="equatorial"&&shared["arcsec_per_px"].toDouble()>0,"missing shared plate scale");
+    require(shared["axis_source"]==(body=="Jupiter"?"sequence-median":"camera-hint"),"wrong source of the common camera angle");
+    for(const auto& item:geometry){
+        const auto frame=item.toObject();
+        require(frame["arcsec_per_px"]==shared["arcsec_per_px"]&&frame["axis_source"]=="shared-camera",
+                "one frame deviated from the common plate scale or camera");
+        require(std::abs(frame["north_clockwise_deg"].toDouble()+frame["pole_angle_deg"].toDouble()-
+                    shared["celestial_north_deg"].toDouble())<1e-10,"camera angle changed between frames");
+    }
     for(int i=0;i<3;++i){
         const auto row=emitted[i].toObject();
         require(row["first_frame"]==i+1&&row["reference_frame"]==i+3&&row["last_frame"]==i+5,"window order or center changed");
+        const auto expectedMeridian=disk(body,at(sms::utcString(times[i+2]).append("Z").c_str())).west;
+        require(std::abs(std::remainder(row["central_meridian_west_deg"].toDouble()-expectedMeridian,360.))<1e-7,
+                "window used another planet's ephemeris");
         sms::Observation observation;
         const auto pixels=sms::readImage(QDir(output).filePath(row["file"].toString()).toStdWString(),&observation);
-        require(observation.ticks==times[i+2],"window output must keep the center exposure timestamp");
+        require(observation.ticks==times[i+2]&&observation.object==body.toStdString(),
+                "window output must keep the center exposure timestamp and planet identity");
+        if(small)continue;
         const auto diskCenter=geometry[2].toObject();
         const int cx=qRound(diskCenter["cx"].toDouble()),cy=qRound(diskCenter["cy"].toDouble());
         auto peakX=cx;float peak=0;
@@ -256,7 +274,7 @@ void jupiterWindows(const QString& exe,const QTemporaryDir& files){
 void calibration(const QString& exe){
     QTemporaryDir files;require(files.isValid(),"temporary disk fixture");
     jupiterCalibration(exe,files);
-    jupiterWindows(exe,files);
+    for(const auto* body:{"Jupiter","Mars","Uranus","Neptune"})planetWindows(exe,files,body);
     const auto input=files.filePath("Moon.fits"),output=files.filePath("overlay.fits");
     sms::Image image(320,260);
     for(int y=0;y<image.h;++y)for(int x=0;x<image.w;++x){

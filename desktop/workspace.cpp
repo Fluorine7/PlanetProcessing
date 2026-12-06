@@ -408,6 +408,7 @@ Workspace::Workspace(const QString& settingsPath) : settings(settingsPath,QSetti
                     auto names=item->text(0)+" "+t->name+" "+t->id+" "+t->command+" "+t->group;
                     if(t->id=="analyze")names+=" 帧质量分析 按已有质量排名导出 导出优质帧";
                     if(t->id=="disk-calibration")names+=" 盘面自动测量 自动定标 轮廓拟合 盘面定标与特征叠印 盘面轮廓与经纬网测量 盘面经纬度 diskgrid";
+                    if(t->id=="derotate-windows")names+=" 木星滑窗自转叠加 赤道仪";
                     if(std::all_of(words.begin(),words.end(),[&](const auto& word){return names.contains(word,Qt::CaseInsensitive);})){
                         const bool exact=query.compare(t->name,Qt::CaseInsensitive)==0||query.compare(t->id,Qt::CaseInsensitive)==0;
                         const int score=exact?3:(query==item->text(0)?2:1);

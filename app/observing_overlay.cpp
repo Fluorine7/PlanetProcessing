@@ -123,7 +123,7 @@ std::optional<RingSeed> saturnSeed(const sms::Image& mono,double ratio,double no
 }
 
 enum class Limb { General, RingedSaturn, Jupiter };
-Geometry refine(const sms::Image& source,Geometry seed,double ratio,double pa,Limb limb=Limb::General){
+Geometry refine(const sms::Image& source,Geometry seed,double ratio,double pa,Limb limb,bool fixedRadius=false){
     const auto scale=std::min(1.,900./std::max(source.w,source.h));
     auto image=scale<1?sms::resize(sms::gray(source),qRound(source.w*scale),qRound(source.h*scale)):sms::gray(source);
     if(limb==Limb::Jupiter)image=sms::blur(image,1.3f);
@@ -167,22 +167,26 @@ Geometry refine(const sms::Image& source,Geometry seed,double ratio,double pa,Li
         }
         if(total<4)break;
         const double east=1.5*dx/total,north=1.5*dy*ratio/total;
-        fit.x+=c*east+s*north;fit.y+=s*east-c*north;fit.r+=dr/total;
+        fit.x+=c*east+s*north;fit.y+=s*east-c*north;
+        if(!fixedRadius)fit.r+=dr/total;
     }
     if(std::hypot(fit.x-seed.x*scale,fit.y-seed.y*scale)>band||std::abs(fit.r-seed.r*scale)>band)return seed;
     return {fit.x/scale,fit.y/scale,fit.r/scale};
 }
 }
 
-std::optional<SaturnOutline> fitSaturnOutline(const sms::Image& image,double ratio,double northRadians,bool useRingAxis){
+std::optional<SaturnOutline> fitSaturnOutline(const sms::Image& image,double ratio,double northRadians,bool useRingAxis,double fixedRadius){
     const auto rings=saturnSeed(sms::gray(image),ratio,northRadians);
     if(!rings)return {};
     const double angle=useRingAxis?rings->angle:northRadians;
-    const auto fit=refine(image,rings->center,ratio,angle,Limb::RingedSaturn);
+    auto seed=rings->center;
+    if(fixedRadius>0)seed.r=fixedRadius;
+    const auto fit=refine(image,seed,ratio,angle,Limb::RingedSaturn,fixedRadius>0);
     return SaturnOutline{fit.x,fit.y,fit.r,angle};
 }
 
-sms::Image observingOverlay(const sms::Image& src,const Params& p,const sms::Observation& observation,QJsonObject& record,bool render){
+sms::Image observingOverlay(const sms::Image& src,const Params& p,const sms::Observation& observation,QJsonObject& record,bool render,
+                            const SharedDiskCalibration* shared){
     using namespace pp::observing;
     auto id=p.value("target","Jupiter");
     if(id=="auto"){
@@ -213,7 +217,7 @@ sms::Image observingOverlay(const sms::Image& src,const Params& p,const sms::Obs
     Disk diskInfo;
     if(sky)diskInfo=disk(id,utc,{number(p,"longitude",0,-180,180),number(p,"latitude-site",0,-90,90),0});
     else diskInfo.aspect=diskInfo.polarRatio=bodyPolarRatio(id);
-    const double sensor=number(p,"celestial-north",0,-180,180);
+    const double sensor=shared?shared->celestialNorth:number(p,"celestial-north",0,-180,180);
     const bool mirrored=p.value("mirrored","0")=="1";
     double angle=std::remainder(sensor+(mirrored?1:-1)*diskInfo.poleAngle,360.);
     if(manual){
@@ -222,16 +226,17 @@ sms::Image observingOverlay(const sms::Image& src,const Params& p,const sms::Obs
     }
     double a=angle*rad;
     bool ringAxis=false;
-    const bool useBelts=id=="Jupiter"&&!manual&&p.value("fit-jupiter-axis","1")=="1";
+    const bool useBelts=id=="Jupiter"&&!manual&&!shared&&p.value("fit-jupiter-axis","1")=="1";
     std::optional<double> beltAxis;
     Geometry g{number(p,"cx",-1,-1,64000),number(p,"cy",-1,-1,64000),number(p,"radius",0,0,64000)};
+    if(shared)g.r=diskInfo.diameter/(2*shared->arcsecPerPixel);
     auto fitBelts=[&](const sms::Image& mono,Geometry seed){
         beltAxis=jupiterBeltAxis(mono,seed,a);
         if(beltAxis){a=*beltAxis;angle=std::remainder(a/rad,360.);}
     };
     if(g.x<0||g.y<0||g.r<1){
-        const bool useAxis=!manual&&p.value("fit-ring-axis","1")=="1";
-        const auto rings=id=="Saturn"?fitSaturnOutline(src,diskInfo.aspect,a,useAxis):std::optional<SaturnOutline>{};
+        const bool useAxis=!manual&&!shared&&p.value("fit-ring-axis","1")=="1";
+        const auto rings=id=="Saturn"?fitSaturnOutline(src,diskInfo.aspect,a,useAxis,shared?g.r:0):std::optional<SaturnOutline>{};
         Geometry fitted;
         if(rings){
             fitted={rings->x,rings->y,rings->radius};
@@ -241,12 +246,13 @@ sms::Image observingOverlay(const sms::Image& src,const Params& p,const sms::Obs
         }else{
             auto mono=sms::gray(src);
             solar::Image scalar;scalar.w=mono.w;scalar.h=mono.h;scalar.p.swap(mono.p);
-            const auto found=solar::detectDisk(scalar);
+            const bool smallDisk=id=="Mars"||id=="Uranus"||id=="Neptune";
+            const auto found=solar::detectDisk(scalar,smallDisk);
             if(!found.valid)throw std::runtime_error("找不到完整盘缘，请输入圆心及赤道半径");
             scalar.p.swap(mono.p);
             Geometry seed{g.x<0?found.x:g.x,g.y<0?found.y:g.y,g.r<1?found.r/std::sqrt(diskInfo.aspect):g.r};
             if(useBelts)fitBelts(mono,seed);
-            fitted=refine(mono,seed,diskInfo.aspect,a,id=="Jupiter"?Limb::Jupiter:Limb::General);
+            fitted=refine(mono,seed,diskInfo.aspect,a,id=="Jupiter"?Limb::Jupiter:Limb::General,shared!=nullptr);
         }
         if(g.x<0)g.x=fitted.x;
         if(g.y<0)g.y=fitted.y;
@@ -262,9 +268,10 @@ sms::Image observingOverlay(const sms::Image& src,const Params& p,const sms::Obs
     if(sky){
         record["pole_angle_deg"]=diskInfo.poleAngle;
         record["central_meridian_west_deg"]=diskInfo.west;
-        record["arcsec_per_px"]=diskInfo.diameter/(2*g.r);
+        record["arcsec_per_px"]=shared?shared->arcsecPerPixel:diskInfo.diameter/(2*g.r);
     }
     if(id=="Jupiter")record["axis_source"]=manual?"manual":beltAxis?"cloud-belts":useBelts?"camera-fallback":"camera";
+    if(shared)record["axis_source"]="shared-camera";
     if(!render)return {};
     const auto direction=[&](QPointF v){
         const double x=v.x()*g.r*(mirrored?-1:1),y=v.y()*g.r;
