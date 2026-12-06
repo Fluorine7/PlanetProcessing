@@ -12,11 +12,13 @@ sms::Resampling interpolation(const Params& p){
 }
 // Pearson correlation over corresponding samples, with both strips outside
 // the output overlap excluded. Running central moments avoid DC cancellation.
-double overlapCorrelation(const sms::Image& reference,const sms::Image& moving,sms::Shift shift){
+double overlapCorrelation(const sms::Image& reference,const sms::Image& moving,sms::ChannelAlignment alignment){
     const int step=std::max(1,(std::max(reference.w,reference.h)+511)/512);
+    const float cx=(reference.w-1)*.5f,cy=(reference.h-1)*.5f;
     double ma=0,mb=0,va=0,vb=0,cov=0;int n=0;
     for(int y=0;y<reference.h;y+=step)for(int x=0;x<reference.w;x+=step){
-        const float sx=x+shift.x,sy=y+shift.y;
+        const float sx=cx+alignment.scale*(x-cx)+alignment.shift.x;
+        const float sy=cy+alignment.scale*(y-cy)+alignment.shift.y;
         if(sx<0||sy<0||sx>moving.w-1||sy>moving.h-1)continue;
         const double a=reference.at(x,y),b=moving.sample(sx,sy,0),da=a-ma,db=b-mb;
         ++n;ma+=da/n;mb+=db/n;va+=da*(a-ma);vb+=db*(b-mb);cov+=da*(b-mb);
@@ -28,22 +30,29 @@ void sameSize(const sms::Image& a,const sms::Image& b){
     if(a.w!=b.w||a.h!=b.h)throw std::runtime_error("图像尺寸不一致，请先裁切到相同画幅");
 }
 }
-sms::Image registerImage(sms::Image moving,const sms::Image& reference,const Params& p,QJsonObject* record){
+sms::Image registerImage(sms::Image moving,const sms::Image& reference,const Params& p,QJsonObject* record,bool correctScale){
     sameSize(moving,reference);
     const auto maximum=number(p,"max-shift",32,0,1024),minimum=number(p,"min-correlation",.25,0,1);
     const auto method=interpolation(p);
     sms::Image grayMoving,grayReference;
     const auto& a=reference.c==1?reference:(grayReference=sms::gray(reference));
     const auto& b=moving.c==1?moving:(grayMoving=sms::gray(moving));
-    const auto shift=a.p==b.p?sms::Shift{}:sms::GlobalRegistration(a,512,{},true).match(b);
-    const auto length=std::hypot(shift.x,shift.y);
+    const bool identical=a.p==b.p;
+    const auto shift=identical?sms::Shift{}:sms::GlobalRegistration(a,512,{},true).match(b);
+    const auto alignment=correctScale&&!identical?sms::refineChannelAlignment(a,b,shift):sms::ChannelAlignment{shift};
+    const double scale=1./alignment.scale;
+    const double dx=-alignment.shift.x*scale,dy=-alignment.shift.y*scale;
+    const auto length=std::hypot(dx,dy);
     if(!(length<=maximum))throw std::runtime_error(QString("测得位移 %1 px，超过设置的上限").arg(length,0,'f',2).toStdString());
-    const auto correlation=overlapCorrelation(a,b,shift);
-    if(correlation<minimum)throw std::runtime_error(QString("交叠区域相关系数 %1 低于阈值 %2").arg(correlation,0,'f',3).arg(minimum).toStdString());
-    if(record)*record={{"translation_x",-double(shift.x)},{"translation_y",-double(shift.y)},
-        {"correlation",correlation},{"units","display pixels, right/down positive"},{"border","zero"}};
-    if(shift.x==0&&shift.y==0)return moving;
-    return sms::warpRigid(moving,shift,0,method);
+    const auto correlation=overlapCorrelation(a,b,alignment);
+    if(correlation<minimum)throw std::runtime_error(QString("交叠区域相关系数 %1 低于阈值 %2").arg(correlation,0,'f',3).toStdString());
+    if(record){
+        *record={{"translation_x",dx},{"translation_y",dy},{"correlation",correlation},
+            {"units","display pixels, right/down positive"},{"border","zero"}};
+        if(correctScale)record->insert("scale_factor",scale);
+    }
+    if(dx==0&&dy==0&&alignment.scale==1.f)return moving;
+    return sms::warpChannel(moving,alignment,method);
 }
 ChannelFrame readChannelFrame(const Params& p,const QString& key,const ChannelFrames* frames){
     if(frames)if(const auto frame=frames->constFind(key);frame!=frames->cend())return frame.value();
@@ -57,8 +66,10 @@ sms::Image combineRgb(sms::Image red,const Params& p,sms::Observation& observati
     sameSize(red,green);sameSize(blue,green);
     if(red.c!=1||green.c!=1||blue.c!=1)throw std::runtime_error("RGB 合成需要三幅单色图，红色图像作为主输入");
     const auto mode=p.value("registration","已对齐");QJsonObject r,b;
-    if(mode=="平移到绿色"){
-        red=registerImage(std::move(red),green,p,&r);blue=registerImage(std::move(blue),green,p,&b);
+    const bool correctScale=mode=="平移与微小倍率校正";
+    if(mode=="平移到绿色"||correctScale){
+        red=registerImage(std::move(red),green,p,&r,correctScale);
+        blue=registerImage(std::move(blue),green,p,&b,correctScale);
     }else if(mode!="已对齐")throw std::runtime_error("未知的通道配准方式");
     if(record)*record={{"reference","green"},{"green",p.value("green")},{"blue",p.value("blue")},{"red_alignment",r},{"blue_alignment",b},
         {"red_utc",QString::fromStdString(sms::utcString(observation.ticks))},{"green_utc",QString::fromStdString(sms::utcString(gt.ticks))},{"blue_utc",QString::fromStdString(sms::utcString(bt.ticks))}};

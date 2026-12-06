@@ -3,13 +3,19 @@
 #include <numeric>
 #include <omp.h>
 namespace sms {
-Image warpRigid(const Image& image,Shift shift,float angle,Resampling resampling){
-    if(std::abs(angle)<1e-8f){if(shift.x==0&&shift.y==0)return image;if(resampling==Resampling::Linear)return translate(image,shift);}
-    Image out(image.w,image.h,image.c);float cs=float(std::cos(angle*pi/180)),sn=float(std::sin(angle*pi/180)),cx=(image.w-1)*.5f,cy=(image.h-1)*.5f;
+static Image warpSimilarity(const Image& image,Shift shift,float angle,float scale,Resampling resampling){
+    if(std::abs(angle)<1e-8f&&scale==1.f){if(shift.x==0&&shift.y==0)return image;if(resampling==Resampling::Linear)return translate(image,shift);}
+    Image out(image.w,image.h,image.c);float cs=scale*float(std::cos(angle*pi/180)),sn=scale*float(std::sin(angle*pi/180)),cx=(image.w-1)*.5f,cy=(image.h-1)*.5f;
     #pragma omp parallel for if(image.w*image.h>200000)
     for(int y=0;y<image.h;++y)for(int x=0;x<image.w;++x){float sx=cx+cs*(x-cx)-sn*(y-cy)+shift.x,sy=cy+sn*(x-cx)+cs*(y-cy)+shift.y;
         if(sx>=0&&sy>=0&&sx<=image.w-1&&sy<=image.h-1){if(image.c==1)out.at(x,y)=image.sample(sx,sy,0,resampling);else image.samplePixel(sx,sy,out.p.data()+(size_t(y)*image.w+x)*image.c,resampling);}}
     return out;
+}
+Image warpRigid(const Image& image,Shift shift,float angle,Resampling resampling){
+    return warpSimilarity(image,shift,angle,1.f,resampling);
+}
+Image warpChannel(const Image& image,ChannelAlignment alignment,Resampling resampling){
+    return warpSimilarity(image,alignment.shift,0,alignment.scale,resampling);
 }
 Image gray(Image&& a){if(a.c==1)return std::move(a);return gray(static_cast<const Image&>(a));}
 Image::Image(int width,int height,int channels,float value):w(width),h(height),c(channels) {
@@ -156,10 +162,21 @@ void prefilterChroma(Image& a,float sigma){
     chroma=blur(chroma,sigma);
     for(size_t i=0;i<luminance.p.size();++i){float y=luminance.p[i],r=chroma.p[2*i],b=chroma.p[2*i+1];a.p[3*i]=y+r;a.p[3*i+2]=y+b;a.p[3*i+1]=y-(.2126f*r+.0722f*b)/.7152f;}
 }
-void alignRGB(Image& a,Resampling resampling,bool coupled) {
+void alignRGB(Image& a,Resampling resampling,bool coupled,bool correctScale){
     if(a.c!=3)return;
-    Image green(a.w,a.h);for(int i=0;i<a.w*a.h;++i)green.p[i]=a.p[i*3+1];
+    Image green(a.w,a.h);
+    for(size_t i=0;i<green.p.size();++i)green.p[i]=a.p[i*3+1];
     GlobalRegistration matcher(green,512,{},coupled);
-    for(int c:{0,2}){Image channel(a.w,a.h);for(int i=0;i<a.w*a.h;++i)channel.p[i]=a.p[i*3+c];Shift s=matcher.match(channel);if(std::hypot(s.x,s.y)<12){channel=warpRigid(channel,s,0,resampling);for(int i=0;i<a.w*a.h;++i)a.p[i*3+c]=channel.p[i];}}
+    for(int c:{0,2}){
+        Image channel(a.w,a.h);
+        for(size_t i=0;i<channel.p.size();++i)channel.p[i]=a.p[i*3+c];
+        if(correctScale&&channel.p==green.p)continue;
+        const Shift shift=matcher.match(channel);
+        if(!(std::hypot(shift.x,shift.y)<12))continue;
+        auto alignment=correctScale?refineChannelAlignment(green,channel,shift,coupled):ChannelAlignment{shift};
+        if(!(std::hypot(alignment.shift.x,alignment.shift.y)<12))alignment={shift};
+        channel=warpChannel(channel,alignment,resampling);
+        for(size_t i=0;i<channel.p.size();++i)a.p[i*3+c]=channel.p[i];
+    }
 }
 }

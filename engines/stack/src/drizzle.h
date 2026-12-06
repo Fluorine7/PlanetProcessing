@@ -19,5 +19,5 @@ struct DrizzleProfile {
 
 DrizzleProfile drizzleProfile(DrizzleKernel kernel, double sigma, double pixfrac,
                               double scale, bool bayer, std::span<const Shift> shifts,
-                              const std::atomic<bool>* cancelled);
+                              const std::atomic<bool>* cancelled, bool rotated = false);
 }

@@ -735,7 +735,8 @@ StackResult Pipeline::stack(const Analysis& a,int count,const std::string& progr
         phases.reserve(work.size());
         for(int i:work)phases.push_back(a.frames[i].shift);
         if(report)report("Drizzle phase coverage",0,0);
-        result.drizzleProfile=drizzleProfile(opt.drizzleKernel,opt.drizzleSigma,opt.pixfrac,opt.drizzle,mosaic!=0,phases,cancel);
+        result.drizzleProfile=drizzleProfile(opt.drizzleKernel,opt.drizzleSigma,opt.pixfrac,opt.drizzle,
+                                             mosaic!=0,phases,cancel,rotateKernel);
         result.drizzleBayer=mosaic!=0;
         if(opt.drizzleQualityWeights){
             std::vector<double> qualities,deviations;

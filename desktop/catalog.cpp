@@ -178,7 +178,8 @@ const QVector<Tool>& catalog() {
         image("wiener","Wiener 反卷积",detail,"Ψ",{n("strength","反卷积强度",1,0,6,2),n("psf","高斯 PSF 尺寸（px）",1,.1,6,2)});
         image("rl","Richardson–Lucy 反卷积",detail,"RL",{n("psf","高斯 PSF σ（px）",2.5,.1,10,2),n("iterations","迭代次数",8,1,60),n("blend","处理结果混合比例",.65,0,1,2)});
         image("unsharp","反锐化掩模（USM）",detail,"U",{n("amount","增强强度",.5,0,5,2)});
-        image("rgbalign","RGB 通道对齐",detail,"RGB",{});
+        image("rgbalign","RGB 通道对齐",detail,"RGB",{
+            choice("registration","对齐方式",{"仅平移","平移与微小倍率校正"})});
         image("rgb-shift","RGB 通道微调",detail,"⇄",{
             n("red-x","红通道 X（向右为正，px）",0,-64,64,2),n("red-y","红通道 Y（向下为正，px）",0,-64,64,2),
             n("blue-x","蓝通道 X（向右为正，px）",0,-64,64,2),n("blue-y","蓝通道 Y（向下为正，px）",0,-64,64,2),
@@ -192,7 +193,7 @@ const QVector<Tool>& catalog() {
         image("rgb-combine","R/G/B 合成（可加 L）",detail,"三色",{channelFile("green","G · 绿色",true),
             channelFile("blue","B · 蓝色",true),channelFile("luma","L · 亮度（可选）"),
             n("red-gain","R 增益",1,0,4,3),n("green-gain","G 增益",1,0,4,3),n("blue-gain","B 增益",1,0,4,3),
-            choice("registration","R、B 对齐到 G",{"已对齐","平移到绿色"}),maximumShift,correlation,interpolation,
+            choice("registration","R、B 对齐到 G",{"已对齐","平移到绿色","平移与微小倍率校正"}),maximumShift,correlation,interpolation,
             n("blend","L 混合比例",1,0,1,2),n("luma-gain","L 亮度倍率",1,.01,8,3),
             choice("luma-registration","L 对齐到 RGB",{"已对齐","平移到 RGB"})});
         image("lrgb","RGB + L 亮度合成",detail,"LR",{
