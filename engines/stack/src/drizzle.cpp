@@ -28,7 +28,7 @@ bool gaussianDrizzle(DrizzleKernel kernel){
 // periodic unit cell, with period two for the sparsest Bayer channels.
 // See THIRD_PARTY.md and licenses/AstroDrizzle-Studio-MIT.txt.
 DrizzleProfile drizzleProfile(DrizzleKernel kernel,double sigma,double pixfrac,double scale,bool bayer,
-                              std::span<const Shift> shifts,const std::atomic<bool>* cancelled){
+                              std::span<const Shift> shifts,const std::atomic<bool>* cancelled,bool rotated){
     const bool gaussian=gaussianDrizzle(kernel);
     const bool automatic=kernel==DrizzleKernel::AutoGaussian||kernel==DrizzleKernel::AutoSquare;
     DrizzleProfile profile{gaussian,gaussian?sigma:pixfrac,0,0};
@@ -54,16 +54,21 @@ DrizzleProfile drizzleProfile(DrizzleKernel kernel,double sigma,double pixfrac,d
         const double radius=gaussian?2.5*parameter:halfDrop+halfOutput;
         const int wraps=int(std::ceil((radius+.5*period)/period));
         const double invVariance=.5/(parameter*parameter);
-        auto square=[&](double distance){
+        auto axisWeight=[&](double distance){
             double weight=0;
             for(int offset=-wraps;offset<=wraps;++offset){
                 const double d=distance+offset*period;
-                weight+=std::max(0.,std::min(halfDrop,d+halfOutput)-std::max(-halfDrop,d-halfOutput));
+                if(gaussian){
+                    if(std::abs(d)<=radius)weight+=std::exp(-d*d*invVariance);
+                }else{
+                    weight+=std::max(0.,std::min(halfDrop,d+halfOutput)-std::max(-halfDrop,d-halfOutput));
+                }
             }
             return weight;
         };
         for(size_t i=0;i<n;++i){
-            if(gaussian){
+            // Match astroDrops: only the rotated Gaussian uses a radial cutoff.
+            if(gaussian&&rotated){
                 for(int y=0;y<size;++y)for(int oy=-wraps;oy<=wraps;++oy){
                     const double vy=dy[i*size+y]+oy*period;
                     if(std::abs(vy)>radius)continue;
@@ -75,7 +80,10 @@ DrizzleProfile drizzleProfile(DrizzleKernel kernel,double sigma,double pixfrac,d
                 }
             }else{
                 std::array<double,16> wx{},wy{};
-                for(int j=0;j<size;++j){wx[j]=square(dx[i*size+j]);wy[j]=square(dy[i*size+j]);}
+                for(int j=0;j<size;++j){
+                    wx[j]=axisWeight(dx[i*size+j]);
+                    wy[j]=axisWeight(dy[i*size+j]);
+                }
                 for(int y=0;y<size;++y)for(int x=0;x<size;++x)coverage[y*size+x]+=wy[y]*wx[x];
             }
         }
