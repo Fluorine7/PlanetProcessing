@@ -261,6 +261,37 @@ void planetWindows(const QString& exe,const QTemporaryDir& files,const QString& 
         const auto pixels=sms::readImage(QDir(output).filePath(row["file"].toString()).toStdWString(),&observation);
         require(observation.ticks==times[i+2]&&observation.object==body.toStdString(),
                 "window output must keep the center exposure timestamp and planet identity");
+        if(body=="Jupiter"&&i==1){
+            const auto frame=QDir(output).filePath(row["file"].toString());
+            const auto masked=root.filePath("masked-sharp.fits"),unmasked=root.filePath("unmasked-sharp.fits");
+            const auto args=QStringList{"hfSize","2.4","hfGain","200","lfSize","9","lfGain","48","noise","14"};
+            worker(exe,QStringList{"wavelet",frame,masked}+args);
+            worker(exe,QStringList{"wavelet",frame,unmasked,"limb-protection","0"}+args);
+            const auto withMask=sms::readImage(masked.toStdWString()),withoutMask=sms::readImage(unmasked.toStdWString());
+            const auto canvas=geometry[2].toObject();
+            int marks=0,interior=0;
+            for(int y=0;y<pixels.h;++y)for(int x=0;x<pixels.w;++x){
+                const double r=std::hypot((x-canvas["cx"].toDouble())/canvas["equatorial_radius_px"].toDouble(),
+                    (y-canvas["cy"].toDouble())/canvas["apparent_polar_radius_px"].toDouble());
+                if(r>=1){
+                    require(withMask.at(x,y)==pixels.at(x,y),"masked sharpening changed a sky pixel");
+                    if(withoutMask.at(x,y)!=pixels.at(x,y))++marks;
+                }
+                if(r<.7&&withMask.at(x,y)!=pixels.at(x,y)){
+                    require(withMask.at(x,y)==withoutMask.at(x,y),"mask suppressed sharpening in the center");
+                    ++interior;
+                }
+            }
+            require(marks>100&&interior>100,"fixture did not exercise both sharpening and limb protection");
+            const auto batch=root.filePath("limb-sharpened.smslist"),preview=root.filePath("limb-preview.png");
+            const auto expectedPreview=root.filePath("limb-expected.png");
+            worker(exe,QStringList{"apply-frames",output,batch,"frame-operation","wavelet"}+args);
+            sms::SerReader sharpened(batch.toStdWString());
+            require(sharpened.frame(1).p==withMask.p,"sequence sharpening did not protect the limb");
+            worker(exe,QStringList{"preview",output,preview,"frame","1","effect","wavelet"}+args);
+            worker(exe,{"preview",masked,expectedPreview});
+            require(QImage(preview)==QImage(expectedPreview),"per-frame preview missed the limb mask");
+        }
         if(small)continue;
         const auto diskCenter=geometry[2].toObject();
         const int cx=qRound(diskCenter["cx"].toDouble()),cy=qRound(diskCenter["cy"].toDouble());

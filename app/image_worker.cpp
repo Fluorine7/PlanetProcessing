@@ -180,6 +180,7 @@ static sms::Image previewPipeline(sms::Image image,const QString& path,sms::Obse
 static void preview(const QString& source, const QString& output, const Params& p) {
     if(p.contains("effect")||p.contains("pipeline")){
         sms::Observation obs;
+        auto params=p;
         const auto path=source.toStdWString();
         sms::Image input;
         if(!p.contains("frame")||sms::isImagePath(path))input=sms::readImage(path,&obs);
@@ -187,6 +188,8 @@ static void preview(const QString& source, const QString& output, const Params& 
             sms::SerReader reader(path,nullptr,sms::SequenceMetadata::Preview);
             const auto index=static_cast<uint32_t>(number(p,"frame",0,0,reader.info.frames-1));
             obs=frameObservation(reader,index);input=reader.frame(index);
+            const auto framePath=reader.imagePath(index);
+            if(!framePath.empty())params["source-file"]=QString::fromStdWString(framePath.wstring());
         }
         if(p.contains("before")){
             const auto path=p.value("before");
@@ -194,7 +197,8 @@ static void preview(const QString& source, const QString& output, const Params& 
                 throw std::runtime_error("请选择独立的原图预览文件");
             auto beforeParams=p;beforeParams.remove("stats");renderPreview(input,1,path,beforeParams,obs);
         }
-        auto result=p.contains("pipeline")?previewPipeline(std::move(input),p.value("pipeline"),obs,source):process(std::move(input),p.value("effect"),p,obs);
+        auto result=p.contains("pipeline")?previewPipeline(std::move(input),p.value("pipeline"),obs,params.value("source-file",source)):
+            process(std::move(input),p.value("effect"),params,obs);
         report(renderPreview(result,1,output,p,obs));
         return;
     }
@@ -299,6 +303,7 @@ static sms::Image luminanceFilter(sms::Image image, const QString& op, const Par
     } else if (op == "wavelet") {
         filtered = solar::waveletSharpen(luminance, number(p,"hfSize",1,.25,64), number(p,"hfGain",80,0,400),
             number(p,"lfSize",12,.25,64), number(p,"lfGain",0,0,400), number(p,"noise",0,0,100));
+        protectDerotatedLimb(p.value("source-file"),image.w,image.h,number(p,"limb-protection",8,0,64),luminance.p,filtered.p);
     } else if (op == "rl") {
         std::function<void(int,int)> progress;
         if(p.value("report-iterations")=="1")

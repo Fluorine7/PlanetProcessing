@@ -173,7 +173,8 @@ const QVector<Tool>& catalog() {
             if(item.id=="stack"||item.id=="drizzle")item.fields<<quality<<n("noise","抗噪级别（0 自动）",4,0,8)<<referenceFields;
             item.fields<<choice("stack-output","结果格式",{"16 位 TIFF","浮点 FITS（含可用 UTC）"});
         }
-        image("wavelet","小波锐化",detail,"W",{n("hfSize","高频尺寸（px）",1,.25,64,2),n("hfGain","高频强度（%）",80,0,400),n("lfSize","低频尺寸（px）",12,.25,64,2),n("lfGain","低频强度（%）",0,0,400),n("noise","自适应抑噪（%）",0,0,100)});
+        image("wavelet","小波锐化",detail,"W",{n("hfSize","高频尺寸（px）",1,.25,64,2),n("hfGain","高频强度（%）",80,0,400),n("lfSize","低频尺寸（px）",12,.25,64,2),n("lfGain","低频强度（%）",0,0,400),n("noise","自适应抑噪（%）",0,0,100),
+            n("limb-protection","滑窗盘缘保护（px，0 关闭）",8,0,64)});
         image("wiener","Wiener 反卷积",detail,"Ψ",{n("strength","反卷积强度",1,0,6,2),n("psf","高斯 PSF 尺寸（px）",1,.1,6,2)});
         image("rl","Richardson–Lucy 反卷积",detail,"RL",{n("psf","高斯 PSF σ（px）",2.5,.1,10,2),n("iterations","迭代次数",8,1,60),n("blend","处理结果混合比例",.65,0,1,2)});
         image("unsharp","反锐化掩模（USM）",detail,"U",{n("amount","增强强度",.5,0,5,2)});
