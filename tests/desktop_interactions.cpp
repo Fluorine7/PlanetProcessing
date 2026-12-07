@@ -11,6 +11,7 @@
 #include "segment_plan.h"
 #include "job_progress.h"
 #include <QtWidgets>
+#include <QtTest/QTest>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonArray>
@@ -1745,11 +1746,27 @@ int main(int argc,char** argv) {
             auto* pv=host.findChild<QMdiSubWindow*>("sharedPreview");
             until([&]{return pv&&pv->property("loaded").toBool();});
             auto* pvView=static_cast<ImageView*>(pv->findChild<QWidget*>("previewPicture"));
-            const int pvBefore=pvView->currentFrame().pixelColor(40,30).red();
-            pv->findChild<QCheckBox*>("previewStf")->click();
-            until([&]{return pv->property("loaded").toBool()&&pvView->currentFrame().pixelColor(40,30).red()>pvBefore+20;});
+            const QImage previewLinear=pvView->currentFrame();
+            const int pvBefore=previewLinear.pixelColor(40,30).red();
+            auto* previewStf=pv->findChild<QCheckBox*>("previewStf");
             auto* previewMid=pv->findChild<QSlider*>("previewStfMidtones");
             const int manualMid=previewMid->value();
+            host.activateWindow();
+            host.findChild<QMdiArea*>()->setActiveSubWindow(pv);
+            pvView->setFocus();
+            QApplication::processEvents();
+            QTest::keyClick(pvView,Qt::Key_A,Qt::ControlModifier);
+            require(previewStf->isChecked(),"Ctrl+A did not enable preview STF");
+            until([&]{return pv->property("loaded").toBool()&&previewMid->value()!=manualMid&&
+                pvView->currentFrame().pixelColor(40,30).red()>pvBefore+20;});
+            QTest::keyClick(pvView,Qt::Key_A,Qt::ControlModifier);
+            require(!previewStf->isChecked()&&docFits->findChild<QToolButton*>("assetStf")->isChecked(),
+                "second Ctrl+A did not switch only the preview back to linear display");
+            until([&]{return pv->property("loaded").toBool()&&pvView->currentFrame()==previewLinear;});
+            previewStf->click();
+            pv->findChild<QPushButton*>("previewStfReset")->click();
+            previewMid->setValue(manualMid);
+            until([&]{return pv->property("loaded").toBool()&&pvView->currentFrame().pixelColor(40,30).red()>pvBefore+20;});
             pv->findChild<QPushButton*>("previewStfAuto")->click();
             until([&]{return pv->property("loaded").toBool()&&previewMid->value()!=manualMid;});
             // Select an ROI via Shift-drag and enable ROI-only preview.

@@ -21,6 +21,7 @@ PreviewWindow::PreviewWindow(PreviewClient* client):service(client){
     setObjectName("sharedPreview");
     auto* pane=new QWidget;auto* layout=new QVBoxLayout(pane);layout->setContentsMargins(5,5,5,5);
     pages=new QStackedWidget;view=new ImageView;view->setObjectName("previewPicture");
+    pane->setFocusProxy(view);
     message=new QLabel("等待预览…");message->setAlignment(Qt::AlignCenter);message->setTextFormat(Qt::PlainText);message->setWordWrap(true);
     message->setObjectName("previewMessage");
     pages->addWidget(view);pages->addWidget(message);pages->setCurrentWidget(message);layout->addWidget(pages,1);
@@ -101,7 +102,7 @@ PreviewWindow::PreviewWindow(PreviewClient* client):service(client){
     roiOnly->setToolTip("按住 Shift 在画面拖选局部区域后勾选，仅实时计算选区预览（大幅加速大图反卷积与小波）");
     roiOnly->setEnabled(false);compareRow->addWidget(roiOnly);
     stfToggle=new QCheckBox("STF 拉伸");stfToggle->setObjectName("previewStf");
-    stfToggle->setToolTip("非破坏性屏幕显示拉伸，仅影响显示亮度，不修改浮点像素");
+    stfToggle->setToolTip("非破坏性屏幕显示拉伸（Ctrl+A），仅影响显示亮度，不修改浮点像素");
     compareRow->addWidget(stfToggle);
     compareRow->addStretch();
     cropSelection=new QPushButton("用选区裁切…");cropSelection->setObjectName("cropSelection");compareRow->addWidget(cropSelection);cropSelection->hide();
@@ -138,12 +139,26 @@ PreviewWindow::PreviewWindow(PreviewClient* client):service(client){
         stfReadout->setText("M 0.50");
         if(stfToggle->isChecked()){original={};originalRenderKey.clear();rerender();}
     });
-    connect(stfAuto,&QPushButton::clicked,this,[this]{
-        stfAutomatic=true;original={};originalRenderKey.clear();rerender();
-    });
+    auto automaticStf=[this]{
+        stfAutomatic=true;
+        if(!stfToggle->isChecked()){
+            stfToggle->setChecked(true);
+            return;
+        }
+        original={};originalRenderKey.clear();rerender();
+    };
+    connect(stfAuto,&QPushButton::clicked,this,automaticStf);
     connect(stfToggle,&QCheckBox::toggled,this,[this](bool on){
         if(!on)stfAutomatic=false;
         stfBar->setVisible(on);original={};originalRenderKey.clear();rerender();
+    });
+    auto* stfShortcut=new QShortcut(QKeySequence(Qt::CTRL|Qt::Key_A),pane);
+    stfShortcut->setContext(Qt::WidgetWithChildrenShortcut);
+    stfShortcut->setAutoRepeat(false);
+    connect(stfShortcut,&QShortcut::activated,this,[this,automaticStf]{
+        if(!stfToggle->isVisible()||arguments.isEmpty())return;
+        if(stfToggle->isChecked())stfToggle->setChecked(false);
+        else automaticStf();
     });
     connect(roiOnly,&QCheckBox::toggled,this,[this](bool on){
         original={};originalRenderKey.clear();

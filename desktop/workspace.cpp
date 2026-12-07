@@ -35,7 +35,7 @@ void showShortcutGuide(QWidget* parent){
 <b>Ctrl+Z / Ctrl+Y</b>　撤销 / 重做图像处理<br>
 <b>Ctrl+拖拽桌面图标</b>　将图标拖到图像上并直接执行已保存的参数</p>
 <h3>图像与预览</h3>
-<p><b>Ctrl+A</b>　打开或关闭主图像的显示 STF，打开时自动拉伸<br>
+<p><b>Ctrl+A</b>　打开或关闭主图像与静态预览的显示 STF，打开时自动拉伸<br>
 <b>1 / 0</b>　按原始像素查看 / 适应窗口<br>
 <b>+ / -</b>　放大 / 缩小<br>
 <b>Space（空格）</b>　在对照预览中按住查看原图，或在录像预览中播放 / 暂停<br>
