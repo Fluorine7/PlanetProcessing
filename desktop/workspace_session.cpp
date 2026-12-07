@@ -2,6 +2,7 @@
 #include "workspace_state.h"
 #include "image_view.h"
 #include "asset_input.h"
+#include "preview_window.h"
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -63,6 +64,16 @@ QVariantMap captureWindow(QMdiSubWindow* w,const QDir& base){
         return {{"kind",key},{"path",storedPath(base,w->property(key).toString(),false)}};
     return {};
 }
+void collectOpenPaths(const QVariant& value,const QDir& base,QStringList& paths){
+    if(value.typeId()==QMetaType::QVariantMap){
+        for(const auto& member:value.toMap())collectOpenPaths(member,base,paths);
+    }else if(value.typeId()==QMetaType::QVariantList){
+        for(const auto& member:value.toList())collectOpenPaths(member,base,paths);
+    }else if(value.typeId()==QMetaType::QString&&!value.toString().isEmpty()){
+        const QFileInfo file(base,value.toString());
+        if(file.exists())paths<<file.absoluteFilePath();
+    }
+}
 void placeWindow(QMdiSubWindow* w,const QVariantMap& entry,QSize available){
     const auto geo=entry.value("rect").toList();
     if(geo.size()==4){
@@ -73,6 +84,34 @@ void placeWindow(QMdiSubWindow* w,const QVariantMap& entry,QSize available){
     if(entry.value("display")=="minimized")w->showShaded();
     else if(entry.value("display")=="maximized")w->showMaximized();
 }
+}
+
+void Workspace::rememberWorkspace(const QString& path){
+    currentWorkspacePath=QFileInfo(path).absoluteFilePath();
+    rememberRecent("recentWorkspaceFiles",currentWorkspacePath);
+}
+
+ResultCacheReferences Workspace::resultCacheReferences() const{
+    ResultCacheReferences references;
+    const QDir base=QDir::current();
+    for(auto* w:area->subWindowList()){
+        collectOpenPaths(captureWindow(w,base),base,references.openAssets);
+        for(const char* key:{"asset","source","rankingFile"}){
+            const auto path=w->property(key).toString();
+            if(!path.isEmpty()&&QFileInfo::exists(path))references.openAssets<<QFileInfo(path).absoluteFilePath();
+        }
+    }
+    if(preview){
+        const auto path=preview->property("source").toString();
+        if(!path.isEmpty())references.openAssets<<path;
+    }
+    collectOpenPaths(mapPins(pinStates(),base,false),base,references.openAssets);
+    references.openAssets.removeDuplicates();
+    references.openAssets.sort();
+    references.recentWorkspaces=recentItems("recentWorkspaceFiles");
+    if(!currentWorkspacePath.isEmpty())references.recentWorkspaces<<currentWorkspacePath;
+    references.recentWorkspaces.removeDuplicates();
+    return references;
 }
 
 bool Workspace::saveWorkspace(const QString& path,QString& error){
@@ -94,6 +133,7 @@ bool Workspace::saveWorkspace(const QString& path,QString& error){
         {"lastAsset",storedPath(base,selectedAsset(),false)},{"pins",mapPins(pinStates(),base,false)}}).toJson(QJsonDocument::Indented);
     QSaveFile f(path);
     if(!f.open(QIODevice::WriteOnly)||f.write(bytes)!=bytes.size()||!f.commit()){error=f.errorString();return false;}
+    rememberWorkspace(path);
     return true;
 }
 
@@ -120,7 +160,7 @@ bool Workspace::loadWorkspace(const QString& path,QString& message){
             if(valid.isEmpty())continue;
             const auto& rev=valid[current];w=assetWindow(rev.path);
             if(!w){
-                openAsset(rev.path);auto* doc=dynamic_cast<AssetWindow*>(assetWindow(rev.path));if(!doc)continue;
+                openAsset(rev.path,false);auto* doc=dynamic_cast<AssetWindow*>(assetWindow(rev.path));if(!doc)continue;
                 const auto alias=entry.value("alias").toString();
                 doc->history=valid;doc->revision=current;doc->setWindowTitle(alias.isEmpty()?rev.title:alias);doc->setProperty("originalName",entry.value("original"));
                 if(!alias.isEmpty())doc->setProperty("assetAlias",alias);
@@ -146,5 +186,6 @@ bool Workspace::loadWorkspace(const QString& path,QString& message){
     importPins(mapPins(data["pins"].toArray().toVariantList(),base,true));
     message=QString("已打开工作区 · %1 个窗口").arg(opened);
     if(!missing.isEmpty())message+=QString("\n有 %1 个素材路径无法读取\n").arg(missing.size())+missing.join('\n');
+    rememberWorkspace(path);
     return true;
 }

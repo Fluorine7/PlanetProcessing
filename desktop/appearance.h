@@ -1,3 +1,5 @@
 #pragma once
 class QApplication;
-void applyWorkspaceTheme(QApplication& app);
+enum class WorkspaceTheme { Dark, Light };
+void applyWorkspaceTheme(QApplication& app, WorkspaceTheme theme = WorkspaceTheme::Dark);
+WorkspaceTheme currentWorkspaceTheme();

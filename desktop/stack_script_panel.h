@@ -9,5 +9,5 @@ public:
     std::function<void(const QVariantMap&)> loadPreset;
     QPushButton* analyze;
 private:
-    QFormLayout *source,*quality,*stack;
+    QFormLayout *source,*quality,*stack,*corrections;
 };

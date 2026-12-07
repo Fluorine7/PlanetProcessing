@@ -60,7 +60,8 @@ void sharpen(Image&,const SharpenKernel&);
 struct ChannelAlignment { Shift shift; float scale=1.f; };
 ChannelAlignment refineChannelAlignment(const Image& reference,const Image& moving,Shift initial,bool coupled=true);
 Image warpChannel(const Image&,ChannelAlignment,Resampling);
-void alignRGB(Image&,Resampling=Resampling::Linear,bool coupled=true,bool correctScale=false);
+void alignRGB(Image&,Resampling=Resampling::Linear,bool coupled=true,bool correctScale=false,
+              std::array<std::optional<ChannelAlignment>,2>* measured=nullptr);
 void prefilterChroma(Image&,float sigma);
 
 struct SerInfo {

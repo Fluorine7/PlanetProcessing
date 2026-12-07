@@ -53,10 +53,10 @@ std::vector<std::vector<Tap>> taps(int src,int dst,Kernel k){
     }
     return result;
 }
-sms::Image resample(const sms::Image& im,const Params& p,bool dimensions){
+sms::Image resample(const sms::Image& im,const Params& p,bool dimensions,bool unified=false){
     const QMap<QString,Kernel> modes{{"Mitchell",Kernel::Mitchell},{"Lanczos 3",Kernel::Lanczos},{"B-Spline",Kernel::Spline},{"Bell",Kernel::Bell}};
     const QString name=p.value("kernel","Mitchell");
-    const double factor=number(p,"scale",100,1,400)/100.;
+    const double factor=number(p,"scale",100,1,unified?800:400)/100.;
     int w=std::max(1,int(std::lround(im.w*factor))),h=std::max(1,int(std::lround(im.h*factor)));
     if(dimensions){
         w=int(number(p,"width",0,0,32768));if(!w)w=im.w;
@@ -67,7 +67,8 @@ sms::Image resample(const sms::Image& im,const Params& p,bool dimensions){
             h=std::max(1,int(std::lround(scaled)));
         }
     }
-    if(dimensions&&name=="最近邻（复制像素）"){
+    if(unified&&name=="双线性")return sms::resize(im,w,h);
+    if((dimensions||unified)&&name=="最近邻（复制像素）"){
         sms::Image out(w,h,im.c);
         for(int y=0;y<h;++y)for(int x=0;x<w;++x){
             const int sx=int((2LL*x+1)*im.w/(2LL*w)),sy=int((2LL*y+1)*im.h/(2LL*h));
@@ -284,6 +285,11 @@ sms::Image convolve(const sms::Image& src,const QString& path){
 }
 }
 sms::Image panelFilter(sms::Image image,const QString& op,const Params& p){
+    if(op=="resize"){
+        const auto mode=p.value("resize-mode","scale");
+        if(mode!="scale"&&mode!="dimensions")throw std::runtime_error("未知缩放尺寸方式");
+        return resample(image,p,mode=="dimensions",true);
+    }
     if(op=="panel-perspective")return perspective(image,p);
     if(op=="panel-resample"||op=="panel-dimensions")return resample(image,p,op=="panel-dimensions");
     if(op=="panel-levels")return levels(std::move(image),p);

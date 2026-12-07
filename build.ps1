@@ -7,11 +7,18 @@ if (!(Test-Path "$vs\VC\Auxiliary\Build\vcvars64.bat")) {
     $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 }
 if (!$QtRoot) {
-    $qmake = Get-Command qmake -ErrorAction SilentlyContinue
-    if ($qmake) { $QtRoot = (& $qmake.Source -query QT_INSTALL_PREFIX) }
-    else { $QtRoot = Join-Path (Split-Path $PSScriptRoot) 'PlanetCapture\PlanetCapture-0.3.9-device-handoff-20260905\source\.tools\Qt\6.8.3\msvc2022_64' }
+    $qtCandidates = @()
+    $qmake = Get-Command qmake -CommandType Application -ErrorAction SilentlyContinue
+    if ($qmake) {
+        $qmakeRoot = & $qmake.Source -query QT_INSTALL_PREFIX
+        if ($LASTEXITCODE -eq 0) { $qtCandidates += $qmakeRoot }
+    }
+    $planetCapture = Join-Path (Split-Path $PSScriptRoot) 'PlanetCapture'
+    $qtCandidates += (Join-Path $planetCapture '.tools\Qt\6.8.3\msvc2022_64')
+    $qtCandidates += (Join-Path $planetCapture 'PlanetCapture-0.3.9-device-handoff-20260905\source\.tools\Qt\6.8.3\msvc2022_64')
+    $QtRoot = $qtCandidates | Where-Object { $_ -and (Test-Path -LiteralPath (Join-Path $_ 'bin\Qt6Widgets.dll') -PathType Leaf) } | Select-Object -First 1
 }
-if (!(Test-Path "$QtRoot\bin\Qt6Widgets.dll")) { throw 'Specify -QtRoot <Qt 6 MSVC x64 SDK directory>.' }
+if (!$QtRoot -or !(Test-Path -LiteralPath (Join-Path $QtRoot 'bin\Qt6Widgets.dll') -PathType Leaf)) { throw 'Specify -QtRoot <Qt 6 MSVC x64 SDK directory>.' }
 & cmd.exe /d /s /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
     if ($_ -match '^([^=]+)=(.*)$') { [Environment]::SetEnvironmentVariable($matches[1],$matches[2],'Process') }
 }
@@ -38,10 +45,27 @@ Copy-Item -LiteralPath "$QtRoot\plugins\imageformats\qgif.dll" -Destination $ima
 $redist = Join-Path $env:VCToolsRedistDir 'x64'
 Copy-Item -Path "$redist\Microsoft.VC143.CRT\*.dll","$redist\Microsoft.VC143.OpenMP\vcomp140.dll" -Destination $dist -Force
 Copy-Item -LiteralPath 'README.md','LICENSE','THIRD_PARTY.md' -Destination $dist -Force
-foreach ($dir in 'licenses','docs') {
-    $target = Join-Path $dist $dir
-    New-Item -ItemType Directory -Path $target -Force | Out-Null
-    Get-ChildItem -LiteralPath $dir -File | Copy-Item -Destination $target -Force
+$licenseTarget = Join-Path $dist 'licenses'
+New-Item -ItemType Directory -Path $licenseTarget -Force | Out-Null
+Get-ChildItem -LiteralPath 'licenses' -File | Copy-Item -Destination $licenseTarget -Force
+$releaseDocs = @(
+    'menu-audit-0.15.0.html', 'p2-workflows.md', 'preview-service.md',
+    'workspace.png', 'containers.png', 'processing-0.10.0.png', 'planet-map-0.10.0.png', 'sharpcap-stretch-0.6.0.png'
+)
+$docSources = foreach ($name in $releaseDocs) {
+    $source = Join-Path (Join-Path $PSScriptRoot 'docs') $name
+    if (!(Test-Path -LiteralPath $source -PathType Leaf)) { throw "Missing release document: $source" }
+    $source
+}
+$docsTarget = Join-Path $dist 'docs'
+New-Item -ItemType Directory -Path $docsTarget -Force | Out-Null
+$docsFolder = Get-Item -LiteralPath $docsTarget -Force
+if ($docsFolder.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+    throw "Release docs directory must not be a symbolic link or junction: $docsTarget"
+}
+Copy-Item -LiteralPath $docSources -Destination $docsTarget -Force
+Get-ChildItem -LiteralPath $docsTarget -File -Force | Where-Object { $_.Name -notin $releaseDocs } | ForEach-Object {
+    Remove-Item -LiteralPath $_.FullName -Force
 }
 $example = 'examples\木星实拍'
 $exampleTarget = Join-Path $dist $example

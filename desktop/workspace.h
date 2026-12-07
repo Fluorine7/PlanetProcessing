@@ -1,5 +1,7 @@
 #pragma once
 #include "catalog.h"
+#include "appearance.h"
+#include "result_cache.h"
 #include <QMainWindow>
 #include <QPointer>
 #include <QSettings>
@@ -10,7 +12,9 @@ class QMdiSubWindow;
 class QTreeWidget;
 class QPlainTextEdit;
 class QProcess;
+class QCloseEvent;
 class Shortcut;
+class PreviewClient;
 class PreviewWindow;
 class QMimeData;
 class QAction;
@@ -26,7 +30,7 @@ class Workspace final : public QMainWindow {
     Q_OBJECT
 public:
     explicit Workspace(const QString& settingsPath);
-    void openAsset(const QString& path);
+    void openAsset(const QString& path,bool recordRecent=true);
     QMdiSubWindow* openTool(const Tool&,const QVariantMap& preset={},const QString& target={},
                             std::function<void(QVariantMap)> edited={});
     void smoke(const QString& directory);
@@ -40,6 +44,9 @@ public:
     QString resultsDir;
 signals:
     void assetSelectionChanged(const QStringList& openPaths,const QString& current);
+    void programHistoryChanged();
+protected:
+    void closeEvent(QCloseEvent*) override;
 private:
     QMdiArea* area;
     QMdiSubWindow* addWorkspaceWindow(QWidget*,Qt::WindowFlags extraFlags={});
@@ -57,7 +64,11 @@ private:
     void showRevision(QMdiSubWindow*,int index);
     void renameAsset(QMdiSubWindow*);
     QTemporaryDir previews;
+    PreviewClient* previewClient=nullptr;
     QPointer<PreviewWindow> preview;
+    bool syncingLinkedViews=false;
+    void syncLinkedViews(QMdiSubWindow* source,const QVariantMap& state);
+    void showFitsHeader(const QString& path,int frame=0);
     struct PreviewStep {QPointer<QPushButton> toggle;QPointer<AssetInput> input;const Tool* tool;QVariantMap params;};
     QVector<PreviewStep> previewSteps;
     void refreshJointPreview(bool open=false,int row=-1);
@@ -94,9 +105,21 @@ private:
     void measureDisk(QWidget* pane,AssetInput* input,QLabel* state,const QString& prefix={});
     void note(const QString&);
     void loadPins();
+    void applyShortcut(const QString& id,QMdiSubWindow* target,bool execute);
+    void arrangeDesktopIcons();
+    QStringList recentItems(const QString& key) const;
+    void rememberRecent(const QString& key,const QString& value);
+    void addRecentMenu(QMenu* parent,const QString& title,const QString& key);
+    void setupProgramLibrary();
     QVariantList pinStates() const;
     void importPins(const QVariantList& pins);
     void exportImage();
+    void saveWorkspaceDialog(bool saveAs);
+    void rememberWorkspace(const QString& path);
+    ResultCacheReferences resultCacheReferences() const;
+    void setTheme(WorkspaceTheme theme);
+    QString currentWorkspacePath;
+    QAction *darkThemeAction=nullptr,*lightThemeAction=nullptr;
     friend class Shortcut;
     friend class ContainerPanel;
     friend class ImageContainer;

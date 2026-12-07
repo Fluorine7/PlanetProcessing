@@ -25,7 +25,13 @@ public:
     std::function<void(QPoint,bool)> movePointDrag;
     void clearPointInteraction();
     bool fitting() const {return fitToWindow;}
+    const QImage& currentFrame() const {return image;}
     std::function<void()> viewChanged;
+    std::function<void(double)> splitChanged;
+    std::function<void(int)> stepFrame;
+    std::function<void()> togglePlay;
+    std::function<void(QPoint)> pointerMoved;
+    std::function<void()> pointerLeft;
 protected:
     void paintEvent(QPaintEvent*) override;
     void resizeEvent(QResizeEvent*) override;
@@ -34,6 +40,7 @@ protected:
     void mouseMoveEvent(QMouseEvent*) override;
     void mouseReleaseEvent(QMouseEvent*) override;
     void mouseDoubleClickEvent(QMouseEvent*) override;
+    void leaveEvent(QEvent*) override;
     void keyPressEvent(QKeyEvent*) override;
     void keyReleaseEvent(QKeyEvent*) override;
     void focusOutEvent(QFocusEvent*) override;
@@ -53,6 +60,8 @@ private:
     QPointF pointOrigin;
     bool pointArmed=false;
     bool draggingPoint=false;
+    bool draggingSplit=false;
+    bool nearSplitDivider(QPointF position) const;
     QPoint sourcePixel(QPointF position) const;
     void setZoom(double value,QPointF anchor);
     void constrainPan();

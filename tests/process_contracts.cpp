@@ -152,7 +152,7 @@ int main(int argc,char** argv){
         }
         for(auto& t:catalog()){
             require(engineName(t.engine)!="pp_original"&&std::none_of(t.fields.begin(),t.fields.end(),[](const Field& f){return f.key=="exe";}),"unexpected external engine or executable selector");
-            if(t.id=="derotate-windows")continue; // Timed stills and window membership are covered by observing_disk_calibration.
+            if(t.id=="derotate-windows"||t.id=="derotation-calibrate"||t.id=="derotate-combine")continue; // Timed stills are covered by the planetary tests.
             if(legacy&&(t.id.startsWith("as4-")||t.id.startsWith("imppg-")||t.id.startsWith("astro-")||t.id.startsWith("registax-")||t.id.startsWith("wj-")||t.id.startsWith("pipp-")))continue;
             if(legacy && (t.id=="cfa-drizzle"||t.id=="sigma-stack"||t.id=="multi-stack"||t.id=="as3-stack"))continue;
             if(legacy&&((t.group==findTool("diskgrid")->group||t.id=="wj-macro"||t.id=="panel-polarization")||t.id=="extract-frame"||t.id=="extract-channel"||t.id=="autostf"||t.id=="ranked-export"||t.id=="rgb-shift"||t.id=="lrgb"||t.id=="wavelet-layers"||t.id=="register"||t.id=="rgb-combine"||t.id.startsWith("segment-")))continue;
@@ -231,6 +231,11 @@ int main(int argc,char** argv){
             if(t.id=="segment-plan"){input=rawSer;p["seconds"]=1.5;p["fps"]=2;}
             if(t.id=="segment-export"){input=rawSer;p["plan"]=segmentPlan;p["segment-first"]=2;}
             if(t.id=="rgb-shift"){p["red-x"]=1;p["red-y"]=-2;p["blue-x"]=.5;p["resampling"]="双线性";}
+            if(t.id=="color-calibrate"){
+                if(legacy)continue;
+                p["white-x"]=35;p["white-y"]=35;p["white-width"]=2;p["white-height"]=2;
+                p["background-width"]=2;p["background-height"]=2;
+            }
             if(t.command=="derotate-stack")p["interval"]=60;
             if(t.id=="pipp-anchor"||t.id=="pipp-aoi"){p["x"]=5;p["y"]=5;p["width"]=64;p["height"]=64;p["aoi-width"]=30;p["aoi-height"]=30;}
             if(t.id=="imppg-original"){
@@ -317,6 +322,20 @@ int main(int argc,char** argv){
                 }else if(t.id=="register"||t.id=="rgb-combine"){
                     require(result.p==sms::readImage(rgbFile.toStdWString()).p,"identity alignment or RGB reconstruction changed pixels");
                     require(QFileInfo::exists(output+".alignment.json"),"missing registration information");
+                }
+                else if(t.id=="rgbalign"){
+                    const auto alignment=data["alignment"].toObject();
+                    require(alignment["format"]=="planetprocessing-rgb-alignment/1"&&QFileInfo::exists(output+".alignment.json"),
+                            "RGB alignment is missing its measurements");
+                }
+                else if(t.id=="color-calibrate"){
+                    auto neutral=[&](int x,int y){
+                        std::array<double,3> sum{};
+                        for(int dy=0;dy<2;++dy)for(int dx=0;dx<2;++dx)for(int c=0;c<3;++c)sum[c]+=result.at(x+dx,y+dy,c);
+                        return std::abs(sum[0]-sum[1])<1e-6&&std::abs(sum[1]-sum[2])<1e-6;
+                    };
+                    require(neutral(0,0)&&neutral(35,35)&&QFileInfo::exists(output+".color-calibration.json"),
+                            "Sampling did not neutralize the tested background and white point");
                 }
                 else if(t.id=="rgb-shift"){
                     const auto src=sms::readImage(input.toStdWString());

@@ -1,4 +1,6 @@
 #include "process_job.h"
+#include "processing_queue.h"
+#include "result_cache.h"
 #include "channel_names.h"
 #include "core.h"
 #include "framewise_operations.h"
@@ -30,7 +32,7 @@ QString digest(const QByteArray& bytes){
     return QString::fromLatin1(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex());
 }
 bool preservesChannel(const Tool& tool){
-    return tool.id=="ranked-export"||tool.id=="derotate-stack"||tool.id=="extract-frame"||
+    return tool.id=="ranked-export"||tool.id=="derotate-stack"||tool.id=="derotate-combine"||tool.id=="extract-frame"||
         (tool.engine==Engine::Stack&&tool.command=="stack")||
         (tool.engine==Engine::Image&&supportsFramewiseProcessing(tool.command)&&
          tool.id!="extract-channel"&&tool.id!="rgb-combine"&&tool.id!="lrgb");
@@ -145,6 +147,8 @@ AnalysisCache& analysisCache(){static AnalysisCache cache;return cache;}
 }
 
 QString parameterProblem(const Tool& tool,const QVariantMap& params){
+    if(tool.id=="script-derotation"&&(params.value("green").toString().isEmpty()!=params.value("blue").toString().isEmpty()))
+        return "可选 RGB 合成需要同时指定 G、B 通道主图";
     const bool local=tool.engine==Engine::Script&&params.value("selection")=="对齐点局部择优";
     const bool reuse=tool.engine==Engine::Script&&!local&&!params.value("ranking").toString().isEmpty();
     if(!reuse&&params.contains("last") && params["last"].toInt()!=-1 && params["last"].toInt()<params["first"].toInt())
@@ -168,11 +172,11 @@ QString prepareJob(const Tool& tool,const QString& input,const QVariantMap& para
     const auto name=QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss-zzz")+"-"+tool.id+"-"+QUuid::createUuid().toString(QUuid::Id128).left(8);
     job=QDir(root).absoluteFilePath(name);
     if(!QDir().mkpath(job))return "无法创建结果目录";
-    output=outputPath(tool,job,input,params);
+    output=outputPath(tool,job,input,params,copy);
     if(tool.engine==Engine::Image&&preservesChannel(tool)){
         const auto identity=channelIdentity(input);
         if(identity.letter.size()==1){
-            const QFileInfo generated(output);
+            const QFileInfo generated(outputPath(tool,job,input,params,false));
             output=QDir(job).filePath(identity.label.left(43)+"_"+generated.completeBaseName()+"_"+identity.letter+"."+generated.suffix());
         }
     }
@@ -185,7 +189,7 @@ QString prepareJob(const Tool& tool,const QString& input,const QVariantMap& para
 QStringList productPaths(const Tool& tool,const QString& output,const QByteArray& reply){
     if(tool.id=="analyze")return {QDir(output).filePath("reference.tif")};
     const auto data=QJsonDocument::fromJson(reply).object();
-    if(tool.id=="segment-plan"||tool.id=="solar-transit-search")return {};
+    if(tool.id=="segment-plan"||tool.id=="solar-transit-search"||tool.id=="derotation-calibrate")return {};
     if(tool.id=="disk-atlas")return {data["file"].toString()};
     if(tool.id=="segment-export")return data["segments"].toInt()==1?QStringList{data["first_file"].toString()}:QStringList{};
     if((tool.engine==Engine::Stack&&tool.command=="stack")||(tool.id=="extract-channel"&&data.contains("outputs"))){
@@ -215,21 +219,21 @@ ContainerRun::ContainerRun(QWidget* parent):QObject(parent){
     connect(&process,&QProcess::readyReadStandardError,this,[this]{readProgress();});
     connect(&process,&QProcess::started,this,[this]{if(cancelled)process.kill();});
     connect(&process,&QProcess::errorOccurred,this,[this](QProcess::ProcessError e){
-        if(e==QProcess::FailedToStart)nextTarget(process.errorString());
+        if(e==QProcess::FailedToStart){markDiscardedResult(jobDirectory);nextTarget(process.errorString());}
     });
     connect(&process,&QProcess::finished,this,[this](int code,QProcess::ExitStatus status){
         const auto reply=process.readAllStandardOutput();
         readProgress(true);
         const auto error=progressStream.lastMessage();
-        if(cancelled){finish(true);return;}
-        if(code||status!=QProcess::NormalExit){nextTarget(error.isEmpty()?QString("处理引擎异常退出"):error);return;}
+        if(cancelled){markDiscardedResult(jobDirectory);finish(true);return;}
+        if(code||status!=QProcess::NormalExit){markDiscardedResult(jobDirectory);nextTarget(error.isEmpty()?QString("处理引擎异常退出"):error);return;}
         const auto& stage=steps[stepIndex];
         const auto& tool=*stage.process.tool;
-        if(stage.forwardRanking){
-            const auto ranking=QDir(output).filePath("analysis.json");
-            if(!QFileInfo(ranking).isFile()){nextTarget("分析程序未生成帧质量排名");return;}
-            analysisCache().remember(analysisKey,ranking);
-            pending.push_back({input,stepIndex+1,ranking,channelSource});continueBranches();return;
+        if(!stage.forwardReport.isEmpty()){
+            const auto report=stage.forwardReport=="ranking"?QDir(output).filePath("analysis.json"):output;
+            if(!QFileInfo(report).isFile()){nextTarget("处理程序未生成所需的中间记录");return;}
+            if(stage.forwardReport=="ranking")analysisCache().remember(analysisKey,report);
+            pending.push_back({input,stepIndex+1,{{stage.forwardReport,report}},channelSource});continueBranches();return;
         }
         auto paths=productPaths(tool,output,reply);
         const bool last=stepIndex+1==steps.size();
@@ -262,19 +266,19 @@ void ContainerRun::start(QVector<JobTarget> inputs,QVector<ProcessStep> recipe,b
     if(display)display->start();
     nextStep();
 }
-void ContainerRun::nextStep(const QString& ranking){
+void ContainerRun::nextStep(const QVariantMap& forwarded){
     if(cancelled){finish(true);return;}
-    auto step=steps[stepIndex].process;QString job;
-    if(!ranking.isEmpty())step.values["ranking"]=ranking;
+    auto step=steps[stepIndex].process;jobDirectory.clear();
+    for(auto it=forwarded.begin();it!=forwarded.end();++it)step.values[it.key()]=it.value();
     if(step.tool->command=="stack")step.values["channel-source"]=channelSource;
     progressStream.clear();
     if(display)display->nextStep(QString("%1/%2 · %3").arg(stepIndex+1).arg(steps.size()).arg(step.tool->name));
     progress(QString("%1 / %2  ·  %3  ·  第 %4 / %5 步  %6").arg(targetIndex+1).arg(targets.size())
         .arg(QFileInfo(input).fileName()).arg(stepIndex+1).arg(steps.size()).arg(step.tool->name));
-    const auto error=prepareJob(*step.tool,input,step.values,copy,directory,job,output);
+    const auto error=prepareJob(*step.tool,input,step.values,copy,directory,jobDirectory,output);
     if(!error.isEmpty()){nextTarget(error);return;}
     analysisKey.clear();
-    if(steps[stepIndex].forwardRanking){
+    if(steps[stepIndex].forwardReport=="ranking"){
         analysisKey=analysisCache().key(input,step);
         const auto cached=analysisCache().paths.value(analysisKey);
         if(!cached.isEmpty()){
@@ -282,24 +286,28 @@ void ContainerRun::nextStep(const QString& ranking){
             if(!materialized.isEmpty()){
                 progress("复用同一素材、帧范围和分析参数的质量排名");
                 if(display)display->updateProgress({"复用帧质量排名",1,1});
-                pending.push_back({input,stepIndex+1,materialized,channelSource});continueBranches();return;
+                pending.push_back({input,stepIndex+1,{{"ranking",materialized}},channelSource});continueBranches();return;
             }
         }
     }
-    process.setWorkingDirectory(job);
+    process.setWorkingDirectory(jobDirectory);
     auto args=argumentsFor(*step.tool,input,output,step.values);
     if(referenceSamples>=0&&stepIndex+1==steps.size()){
         args[0]="reference-preview";
         if(referenceSamples>0)args<<"--reference-samples"<<QString::number(referenceSamples);
     }
-    process.start(QDir(QCoreApplication::applicationDirPath()).filePath(engineName(step.tool->engine)+".exe"),
-                  args);
+    const auto stop=[this]{cancel();};
+    if(queueProcessing(process,QDir(QCoreApplication::applicationDirPath()).filePath(engineName(step.tool->engine)+".exe"),
+                       args,{step.tool->name,input,stop,stop})){
+        progress("正在排队 · "+step.tool->name);
+        if(display)display->updateProgress({"等待处理任务"});
+    }
 }
 void ContainerRun::continueBranches(){
     if(display)display->finishStep();
     if(!pending.isEmpty()){
         const auto branch=pending.takeFirst();input=branch.path;channelSource=branch.channelSource;
-        stepIndex=branch.step;nextStep(branch.ranking);return;
+        stepIndex=branch.step;nextStep(branch.forwarded);return;
     }
     // Publish together after every branch succeeds. In-place mode gives the
     // first result to the target document and exposes the others as copies.
@@ -324,5 +332,7 @@ void ContainerRun::finish(bool stopped){
 }
 void ContainerRun::cancel(){
     if(!busy())return;
-    cancelled=true;if(process.state()!=QProcess::NotRunning)process.kill();
+    cancelled=true;
+    if(cancelQueuedProcessing(process)){markDiscardedResult(jobDirectory);finish(true);return;}
+    if(process.state()!=QProcess::NotRunning)process.kill();
 }

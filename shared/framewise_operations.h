@@ -7,7 +7,7 @@ inline bool supportsFramewiseProcessing(const QString& operation){
         "panel-dimensions","panel-levels","panel-resample","panel-spectrum","panel-notch","panel-kernel","panel-psf-apply",
         "menu-orient","menu-bin","menu-resize","menu-translate","menu-rotate","menu-gaussian","menu-median",
         "menu-impulse","menu-vancittert","menu-invert","menu-gamma","menu-rgb-gain","menu-saturation","menu-threshold",
-        "wavelet","wiener","rl","unsharp","rgbalign","rgb-shift","register","difference","lrgb","rgb-combine",
+        "wavelet","wiener","rl","unsharp","rgbalign","rgb-shift","register","difference","lrgb","rgb-combine","resize",
         "wavelet-layers","rwv-wavelets","local-enhance","registax-original","registax-filter",
         "astro-equalize","astro-hsl","astro-local","astro-hdr","astro-noise","astro-motion","imppg-awb","imppg-exposure",
         "imppg-channel","imppg-channel-settings","imppg-align-rgb","imppg-normal","imppg-rl","imppg-usm",

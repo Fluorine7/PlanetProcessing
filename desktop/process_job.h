@@ -38,17 +38,17 @@ public:
     std::function<void(const JobTarget&,const Tool&,const QString&,const QByteArray&,bool)> publish;
     std::function<void(int,int,bool)> finished;
 private:
-    void nextStep(const QString& ranking={});
+    void nextStep(const QVariantMap& forwarded={});
     void continueBranches();
     void nextTarget(const QString& failure);
     void finish(bool stopped);
     QVector<JobTarget> targets;
     QVector<WorkflowStage> steps;
-    struct Branch {QString path;int step;QString ranking,channelSource;};
+    struct Branch {QString path;int step;QVariantMap forwarded;QString channelSource;};
     struct Product {QString output;QByteArray reply;};
     QList<Branch> pending;
     QVector<Product> products;
-    QString directory,input,output,channelSource,analysisKey;
+    QString directory,input,output,jobDirectory,channelSource,analysisKey;
     int targetIndex=0,stepIndex=0,errors=0;
     int referenceSamples=-1;
     bool copy=true,cancelled=false;

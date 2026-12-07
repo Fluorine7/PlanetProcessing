@@ -3,6 +3,7 @@
 #include <QMdiSubWindow>
 #include <QFutureWatcher>
 #include <QImage>
+#include <QJsonArray>
 #include <QPointer>
 #include <QProcess>
 #include <QTemporaryDir>
@@ -11,6 +12,7 @@
 #include <memory>
 class ImageView;
 class ContainerRun;
+class PreviewClient;
 class PreviewPlayback;
 class QLabel;
 class QStackedWidget;
@@ -24,7 +26,7 @@ namespace sms { struct Image; }
 
 class PreviewWindow final : public QMdiSubWindow {
 public:
-    PreviewWindow();
+    explicit PreviewWindow(PreviewClient* service=nullptr);
     ~PreviewWindow() override;
     void request(const QString& path,const Tool* tool,const QVariantMap& params,QWidget* source,bool debounce,int sequenceFrame=-1);
     void requestJob(const QString& path,const QVector<ProcessStep>& steps,QWidget* source,bool debounce,bool alignment=false);
@@ -65,6 +67,24 @@ private:
     void saveAlignmentEdit(const QVector<QRect>& before);
     void presentAlignmentReference(const QString& path,const QJsonObject& metadata);
     QTemporaryDir directory;
+    PreviewClient* service=nullptr;
+    QString serviceRequestId,serviceBeforeId;
+    QString servicePath;
+    int serviceFrame=0;
+    quint64 serviceStamp=0;
+    QJsonArray serviceSteps;
+    QString originalRenderKey;
+    QCheckBox* roiOnly=nullptr;
+    QCheckBox* stfToggle=nullptr;
+    QWidget* stfBar=nullptr;
+    QSlider *stfShadows=nullptr,*stfMidtones=nullptr,*stfHighlights=nullptr;
+    QLabel* stfReadout=nullptr;
+    bool stfAutomatic=false;
+    void cancelService();
+    QString currentRenderKey() const;
+    void applyStfToRequest(QJsonObject& req) const;
+    void acceptAutoStf(const QJsonObject&);
+    void updateRoiControls();
     std::shared_ptr<QTemporaryDir> jobDirectory;
     std::unique_ptr<ContainerRun> jobRunner;
     ProgressPanel* jobProgress;

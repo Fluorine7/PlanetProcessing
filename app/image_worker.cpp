@@ -7,6 +7,7 @@
 #include "framewise_operations.h"
 #include "channel_names.h"
 #include "preview_pixels.h"
+#include "preview_service.h"
 #include "segment_recording.h"
 #include "solar_transit.h"
 #include "observing_overlay.h"
@@ -51,6 +52,8 @@ static void report(QJsonObject result) {
 
 static sms::Image process(sms::Image image,const QString& op,const Params& p,sms::Observation& observation,
                           QJsonObject* measurement=nullptr,const ChannelFrames* frames=nullptr);
+static sms::Image processPixels(sms::Image image,const QString& op,const Params& p,sms::Observation& observation,
+                                QJsonObject* measurement,const ChannelFrames* frames);
 static sms::Observation frameObservation(const sms::SerReader& reader,uint32_t index){
     if(reader.info.hasTimestamps)return sms::referenceObservation({},reader.timestamp(index),"SER UTC");
     return sms::readObservation(reader.imagePath(index));
@@ -127,16 +130,18 @@ static void exportRanking(const QString& input,const QString& output,const Param
     report({{"file",output},{"frames",keep},{"valid",int(ranking.ranked.size())}});
 }
 static QSize previewSize(QSize input,const Params& p){
-    const auto size=sms::RasterSize{input.width(),input.height()}.fit(p.value("native")=="1"?sms::RasterSize{}:sms::RasterSize{1400,1000});
-    return {size.w,size.h};
+    return previewDimensions(input,p.value("native")=="1");
 }
 static QJsonObject renderPreview(const sms::Image& im, uint32_t frames, const QString& output, const Params& p,const sms::Observation& observation={},QSize original={}) {
     if(original.isEmpty())original={im.w,im.h};
     const QSize size=previewSize(original,p);
-    const auto bitmap=previewPixels(im,size);
+    const auto stf=p.value("stf_auto")=="1"?automaticPreviewStf(im):PreviewStf{
+        number(p,"stf_shadows",0,0,1),number(p,"stf_midtones",.5,.001,.999),number(p,"stf_highlights",1,0,1)};
+    const auto bitmap=previewPixels(im,size,stf);
     const bool bmp=QFileInfo(output).suffix().compare("bmp",Qt::CaseInsensitive)==0;
     QJsonObject metadata{{"width", original.width()}, {"height", original.height()}, {"channels", im.c}, {"frames", qint64(frames)},
         {"utc",QString::fromStdString(sms::utcString(observation.ticks))},{"time_basis",QString::fromStdString(observation.basis)},{"object",QString::fromStdString(observation.object)}};
+    putPreviewStf(metadata,stf);
     if(p.value("stats")=="1"){
         auto coordinate=[&](const char* key){
             const double v=number(p,key,0,0,2000000000);
@@ -148,34 +153,38 @@ static QJsonObject renderPreview(const sms::Image& im, uint32_t frames, const QS
     if (!bitmap.save(output, bmp?"BMP":"PNG")) throw std::runtime_error("Cannot write preview");
     return metadata;
 }
+static PreviewState runPreviewStep(PreviewState state,const PreviewStep& step,qsizetype index,const QString& source){
+    checkPreviewCancellation();
+    auto args=step.values;
+    args["source-file"]=index==0?source:QString{};
+    if(!state.drift.isEmpty())args["preview-drift"]=QString::fromUtf8(QJsonDocument(state.drift).toJson(QJsonDocument::Compact));
+    try{
+        if(index>0&&step.id=="disk-calibration"&&args.value("target")=="auto"&&
+            observationBody(QString::fromStdString(state.observation.object)).isEmpty()){
+            const auto body=observationBody(source);
+            if(!body.isEmpty())args["target"]=body;
+        }
+        QJsonObject measurement;
+        state.image=process(std::move(state.image),step.id,args,state.observation,&measurement);
+        state.drift=step.id.startsWith("drift-")?measurement:QJsonObject{};
+    }catch(const std::exception& e){
+        checkPreviewCancellation();
+        throw std::runtime_error(QString("第 %1 步（%2）失败：%3").arg(index+1).arg(step.name,QString::fromUtf8(e.what())).toStdString());
+    }
+    return state;
+}
+
 static sms::Image previewPipeline(sms::Image image,const QString& path,sms::Observation& observation,const QString& source){
     QFile recipe(path);
     if(!recipe.open(QIODevice::ReadOnly)||recipe.size()>16*1024*1024)throw std::runtime_error("无法读取流程文件");
     QJsonParseError error;const auto doc=QJsonDocument::fromJson(recipe.readAll(),&error);
     if(error.error!=QJsonParseError::NoError||!doc.isArray())throw std::runtime_error("请选择从程序容器导出的 JSON 流程文件");
     if(doc.array().isEmpty())throw std::runtime_error("程序容器中没有可预览的步骤");
-    const auto steps=doc.array();QJsonObject previousDrift;
-    for(qsizetype i=0;i<steps.size();++i){
-        const auto step=steps[i].toObject(),values=step["values"].toObject();
-        Params args;
-        for(auto it=values.begin();it!=values.end();++it)args[it.key()]=it.value().toVariant().toString();
-        args["source-file"]=i==0?source:QString{};
-        try{
-            if(!previousDrift.isEmpty())args["preview-drift"]=QString::fromUtf8(QJsonDocument(previousDrift).toJson(QJsonDocument::Compact));
-            QJsonObject measurement;const QString id=step["id"].toString();
-            if(i>0&&id=="disk-calibration"&&args.value("target")=="auto"&&
-                observationBody(QString::fromStdString(observation.object)).isEmpty()){
-                const auto body=observationBody(source);
-                if(!body.isEmpty())args["target"]=body;
-            }
-            image=process(std::move(image),id,args,observation,&measurement);
-            previousDrift=id.startsWith("drift-")?measurement:QJsonObject{};
-        }
-        catch(const std::exception& e){
-            throw std::runtime_error(QString("第 %1 步（%2）失败：%3").arg(i+1).arg(step["name"].toString(step["id"].toString()),QString::fromUtf8(e.what())).toStdString());
-        }
-    }
-    return image;
+    const auto steps=parsePreviewSteps(doc.array());
+    PreviewState state{std::move(image),observation,{}};
+    for(qsizetype i=0;i<qsizetype(steps.size());++i)state=runPreviewStep(std::move(state),steps[i],i,source);
+    observation=std::move(state.observation);
+    return std::move(state.image);
 }
 static void preview(const QString& source, const QString& output, const Params& p) {
     if(p.contains("effect")||p.contains("pipeline")){
@@ -191,15 +200,28 @@ static void preview(const QString& source, const QString& output, const Params& 
             const auto framePath=reader.imagePath(index);
             if(!framePath.empty())params["source-file"]=QString::fromStdWString(framePath.wstring());
         }
+        const auto beforePath=p.value("before");
+        auto beforeParams=p;
+        beforeParams.remove("stats");
+        sms::Image before;
+        const auto beforeObs=obs;
         if(p.contains("before")){
-            const auto path=p.value("before");
-            if(path.isEmpty()||QFileInfo::exists(path)||QFileInfo(path).absoluteFilePath().compare(QFileInfo(output).absoluteFilePath(),Qt::CaseInsensitive)==0)
+            if(beforePath.isEmpty()||QFileInfo::exists(beforePath)||
+               QFileInfo(beforePath).absoluteFilePath().compare(QFileInfo(output).absoluteFilePath(),Qt::CaseInsensitive)==0)
                 throw std::runtime_error("请选择独立的原图预览文件");
-            auto beforeParams=p;beforeParams.remove("stats");renderPreview(input,1,path,beforeParams,obs);
+            if(p.value("stf_auto")=="1")before=input;
+            else renderPreview(input,1,beforePath,beforeParams,obs);
         }
         auto result=p.contains("pipeline")?previewPipeline(std::move(input),p.value("pipeline"),obs,params.value("source-file",source)):
             process(std::move(input),p.value("effect"),params,obs);
-        report(renderPreview(result,1,output,p,obs));
+        const auto metadata=renderPreview(result,1,output,p,obs);
+        if(!before.empty()){
+            beforeParams.remove("stf_auto");
+            for(const char* key:{"stf_shadows","stf_midtones","stf_highlights"})
+                beforeParams[key]=QString::number(metadata[key].toDouble(),'g',12);
+            renderPreview(before,1,beforePath,beforeParams,beforeObs);
+        }
+        report(metadata);
         return;
     }
     if(QFileInfo(source).isFile() && sms::isImagePath(source.toStdWString())){
@@ -294,7 +316,7 @@ static sms::Image luminanceFilter(sms::Image image, const QString& op, const Par
     if(image.c==1)luminance.p=std::move(image.p);
     else luminance.p=sms::gray(image).p;
     solar::Image filtered;
-    if(op=="rwv-wavelets"){
+    if(op=="rwv-wavelets"||(op=="wavelet-layers"&&p.value("wavelet-mode")=="rwv")){
         filtered=presetWavelets(luminance,p);
     }else if(op=="wavelet-layers"){
         std::array<double,6> gains{};
@@ -303,12 +325,20 @@ static sms::Image luminanceFilter(sms::Image image, const QString& op, const Par
     } else if (op == "wavelet") {
         filtered = solar::waveletSharpen(luminance, number(p,"hfSize",1,.25,64), number(p,"hfGain",80,0,400),
             number(p,"lfSize",12,.25,64), number(p,"lfGain",0,0,400), number(p,"noise",0,0,100));
-        protectDerotatedLimb(p.value("source-file"),image.w,image.h,number(p,"limb-protection",8,0,64),luminance.p,filtered.p);
+        if(p.value("edge-rind")!="1")
+            protectDerotatedLimb(p.value("source-file"),image.w,image.h,number(p,"limb-protection",8,0,64),luminance.p,filtered.p);
     } else if (op == "rl") {
         std::function<void(int,int)> progress;
-        if(p.value("report-iterations")=="1")
-            progress=[](int done,int total){pp::workProgress("Richardson–Lucy 反卷积迭代",done,total);};
-        filtered = pp::richardsonLucy(luminance,number(p,"psf",2.5,.1,10),int(number(p,"iterations",8,1,60)),number(p,"blend",.65,0,1),progress);
+        const bool reportIterations=p.value("report-iterations")=="1";
+        if(reportIterations||previewCancelFlag)
+            progress=[reportIterations](int done,int total){
+                checkPreviewCancellation();
+                if(reportIterations)pp::workProgress("Richardson–Lucy 反卷积迭代",done,total);
+            };
+        const auto path=p.value("psf-file");
+        const auto psf=path.isEmpty()?pp::PsfOperator{}:pp::customPsf(sms::readImage(path.toStdWString()));
+        filtered = pp::richardsonLucy(luminance,number(p,"psf",2.5,.1,10),int(number(p,"iterations",8,1,60)),
+            number(p,"blend",.65,0,1),progress,psf,p.value("dark-mask","启用")=="启用",p.value("deringing")=="启用");
     } else if (op == "wiener") {
         filtered = solar::wienerDeconvolve(luminance, number(p,"strength",1,0,6), number(p,"psf",1,.1,6));
     } else if(automatic) {
@@ -357,12 +387,13 @@ static sms::Image shiftRgb(sms::Image image,const Params& params){
     for(int c:{0,2}){
         const QString color=c==0?"red":"blue";
         const auto dx=float(number(params,color+"-x",0,-64,64)),dy=float(number(params,color+"-y",0,-64,64));
-        if(dx==0&&dy==0)continue;
+        const auto scale=float(number(params,color+"-scale",1,.9,1.1));
+        if(dx==0&&dy==0&&scale==1)continue;
         sms::Image plane(image.w,image.h);
         for(size_t i=0;i<plane.p.size();++i)plane.p[i]=image.p[i*3+c];
         // The registration engine describes inverse sampling offsets. The
         // controls describe movement of the feature on the displayed image.
-        plane=sms::warpRigid(plane,{-dx,-dy},0,resampling);
+        plane=sms::warpChannel(plane,{{-dx,-dy},scale},resampling);
         for(size_t i=0;i<plane.p.size();++i)image.p[i*3+c]=plane.p[i];
     }
     return image;
@@ -394,8 +425,72 @@ static sms::Image composeLrgb(sms::Image image,const Params& params,QJsonObject*
     }
     return image;
 }
-static sms::Image process(sms::Image image,const QString& op,const Params& p,sms::Observation& observation,QJsonObject* measurement,
-                          const ChannelFrames* frames) {
+static sms::Image colorCalibration(sms::Image image,const Params& p,QJsonObject* report){
+    if(image.c!=3)throw std::runtime_error("白平衡与背景中和需要 RGB 图像");
+    auto region=[&](const QString& kind){
+        auto coordinate=[&](const QString& key,int maximum){
+            const auto value=number(p,kind+"-"+key,0,0,maximum);
+            if(value!=std::floor(value))throw std::runtime_error("采样坐标须为整数像素");
+            return int(value);
+        };
+        const int x=coordinate("x",image.w-1),y=coordinate("y",image.h-1);
+        const int w=coordinate("width",image.w-x),h=coordinate("height",image.h-y);
+        if((w==0)!=(h==0))throw std::runtime_error("采样框宽高必须同时大于 0");
+        return sms::Rect{x,y,w,h};
+    };
+    auto means=[&](sms::Rect area){
+        std::array<double,3> values{};
+        if(area.w==0)return values;
+        const double count=double(area.w)*area.h;
+        for(int y=area.y;y<area.y+area.h;++y){
+            checkPreviewCancellation();
+            for(int x=area.x;x<area.x+area.w;++x)
+                for(int c=0;c<3;++c)values[c]+=image.at(x,y,c);
+        }
+        for(auto& value:values)value/=count;
+        return values;
+    };
+    const auto white=region("white"),background=region("background");
+    if(!white.w&&!background.w)throw std::runtime_error("请先选择白点或背景采样框");
+    const auto whiteMean=means(white),blackMean=means(background);
+    auto luminance=[](const auto& values){return .2126*values[0]+.7152*values[1]+.0722*values[2];};
+    std::array<double,3> gain{1,1,1},offset{};
+    const auto commonBackground=luminance(blackMean),whiteSignal=luminance(whiteMean)-commonBackground;
+    for(int c=0;c<3;++c){
+        if(white.w){
+            const double signal=whiteMean[c]-blackMean[c];
+            if(signal<=1e-8)throw std::runtime_error("白点采样在每个通道都应亮于背景，请重新选择");
+            gain[c]=whiteSignal/signal;
+        }
+        offset[c]=commonBackground-gain[c]*blackMean[c];
+    }
+    #pragma omp parallel for if(image.p.size()>200000)
+    for(int y=0;y<image.h;++y)for(int x=0;x<image.w;++x)
+        for(int c=0;c<3;++c)image.at(x,y,c)=float(gain[c]*image.at(x,y,c)+offset[c]);
+    if(report){
+        auto box=[](sms::Rect area){return QJsonArray{area.x,area.y,area.w,area.h};};
+        auto channels=[](const auto& values){return QJsonArray{values[0],values[1],values[2]};};
+        *report={{"format","planetprocessing-color-calibration/1"},{"white_region",box(white)},
+                  {"background_region",box(background)},{"white_rgb",channels(whiteMean)},
+                  {"background_rgb",channels(blackMean)},{"gain_rgb",channels(gain)},{"offset_rgb",channels(offset)}};
+    }
+    return image;
+}
+
+static sms::Image process(sms::Image image,const QString& op,const Params& p,sms::Observation& observation,
+                          QJsonObject* measurement,const ChannelFrames* frames) {
+    static const QStringList protectable{"wavelet","wavelet-layers","rwv-wavelets","rl","wiener","unsharp",
+        "imppg-rl","imppg-usm","imppg-fixed-usm"};
+    if(p.value("edge-rind")=="1"&&protectable.contains(op)){
+        auto result=processPixels(image,op,p,observation,measurement,frames);
+        protectPlanetLimb(image,result,p,observation);
+        return result;
+    }
+    return processPixels(std::move(image),op,p,observation,measurement,frames);
+}
+
+static sms::Image processPixels(sms::Image image,const QString& op,const Params& p,sms::Observation& observation,
+                                QJsonObject* measurement,const ChannelFrames* frames) {
     if(op=="disk-calibration"){
         QJsonObject scratch;
         return observingOverlay(image,measurementGeometry(p.value("source-file"),p),observation,measurement?*measurement:scratch);
@@ -413,6 +508,15 @@ static sms::Image process(sms::Image image,const QString& op,const Params& p,sms
     if(op=="imppg-original"||op=="imppg-channel-settings")return imppgRecipe(std::move(image),op,p);
     if(op.startsWith("astro-")||op.startsWith("imppg-")||op=="registax-filter")return nativeFilter(std::move(image),op,p);
     if(op.startsWith("menu-"))return menuImage(std::move(image),op,p);
+    if(op=="resize")return panelFilter(std::move(image),op,p);
+    if(op=="stretch"){
+        const auto mode=p.value("stretch-mode","midtones");
+        if(mode=="auto")return luminanceFilter(std::move(image),"autostf",p);
+        if(mode=="levels")return panelFilter(std::move(image),"panel-levels",p);
+        if(mode=="gamma")return menuImage(std::move(image),"menu-gamma",p);
+        if(mode=="normalize")return nativeFilter(std::move(image),"imppg-normal",p);
+        if(mode!="midtones")throw std::runtime_error("未知直方图拉伸方式");
+    }
     if(op.startsWith("drift-")){
         auto result=driftMeasurement(std::move(image),op,p,observation,measurement);
         if(op=="drift-chart"||op=="drift-track")observation={};return result;
@@ -476,6 +580,7 @@ static sms::Image process(sms::Image image,const QString& op,const Params& p,sms
         return planetImage(std::move(image),op,measurementGeometry(p.value("source-file"),p),observation,measurement);
     if (op == "wavelet" || op=="wavelet-layers" || op == "wiener" || op == "rl" || op == "stretch" || op=="autostf") return luminanceFilter(std::move(image), op, p);
     if(op=="rgb-shift")return shiftRgb(std::move(image),p);
+    if(op=="color-calibrate")return colorCalibration(std::move(image),p,measurement);
     if(op=="lrgb")return composeLrgb(std::move(image),p,measurement,frames);
     if(op=="rgb-combine"){
         auto rgb=combineRgb(std::move(image),p,observation,measurement,frames);
@@ -510,9 +615,29 @@ static sms::Image process(sms::Image image,const QString& op,const Params& p,sms
         if(op=="rgbalign"){
             const auto mode=p.value("registration","仅平移");
             if(mode!="平移与微小倍率校正"&&mode!="仅平移")throw std::runtime_error("未知的通道配准方式");
-            sms::alignRGB(image,sms::Resampling::Cubic,true,mode=="平移与微小倍率校正");
+            std::array<std::optional<sms::ChannelAlignment>,2> measured;
+            sms::alignRGB(image,sms::Resampling::Cubic,true,mode=="平移与微小倍率校正",measurement?&measured:nullptr);
+            if(measurement){
+                auto channel=[](const auto& transform)->QJsonObject{
+                    if(!transform)return {{"valid",false}};
+                    return {{"valid",true},{"dx",-transform->shift.x},{"dy",-transform->shift.y},
+                        {"sampling_scale",transform->scale},{"scale_delta_percent",100.*(transform->scale-1)},
+                        {"confidence",transform->shift.confidence}};
+                };
+                *measurement={{"format","planetprocessing-rgb-alignment/1"},{"source",p.value("source-file")},
+                              {"mode",mode},{"red",channel(measured[0])},{"blue",channel(measured[1])}};
+            }
         }else sms::prefilterChroma(image,float(number(p,"sigma",1,0,3)));
-    } else if (op == "unsharp") sms::sharpen(image, float(number(p,"amount",.5,0,5)));
+    } else if (op == "unsharp"){
+        const auto mode=p.value("usm-mode","classic");
+        if(mode=="fixed"||mode=="adaptive"){
+            auto params=p;
+            if(mode=="fixed")params["amount"]=p.value("fixed-gain","1.5");
+            return nativeFilter(std::move(image),mode=="fixed"?"imppg-fixed-usm":"imppg-usm",params);
+        }
+        if(mode!="classic")throw std::runtime_error("未知反锐化增益方式");
+        sms::sharpen(image,float(number(p,"amount",.5,0,5)));
+    }
     else if (op != "convert") throw std::runtime_error("Unknown image operation");
     return image;
 }
@@ -601,8 +726,9 @@ static QJsonObject applyFrames(const QString& input,const QString& output,Params
 
 int main(int argc, char** argv) {
     const bool previewRequest=argc>1&&QByteArrayView(argv[1])=="preview";
+    const bool server=argc>1&&QByteArrayView(argv[1])=="--serve";
     const auto chart=[](QByteArrayView id){return id=="drift-chart"||id=="drift-track"||id=="disk-calibration"||id=="wj-macro";};
-    bool needsFonts=argc>1&&chart(argv[1]);
+    bool needsFonts=server||(argc>1&&chart(argv[1]));
     for(int i=4;i+1<argc;i+=2)if((previewRequest&&QByteArrayView(argv[i])=="pipeline")||
         ((QByteArrayView(argv[i])=="effect"||QByteArrayView(argv[i])=="frame-operation")&&chart(argv[i+1])))needsFonts=true;
     std::unique_ptr<QCoreApplication> app;
@@ -610,6 +736,12 @@ int main(int argc, char** argv) {
     else app=std::make_unique<QCoreApplication>(argc,argv);
     try {
         const auto args = app->arguments();
+        if(server){
+            if(args.size()!=2)throw std::runtime_error("Use: pp_image --serve");
+            servePreviews(runPreviewStep);
+            return 0;
+        }
+        if(args.value(1)=="inspect"){report(inspectImage(args));return 0;}
         if (args.size() < 4 || args.size()%2 != 0) throw std::runtime_error("Use: pp_image operation input output [key value ...]");
         const auto op = args[1], input = args[2], output = args[3];
         if (QFileInfo::exists(output)) throw std::runtime_error("Output already exists");
@@ -630,6 +762,8 @@ int main(int argc, char** argv) {
         if(op=="solar-transit-clip"){report(exportSolarTransit(input,output,params));return 0;}
         if(op=="disk-atlas"){report(planetAtlas(input,output,params));return 0;}
         if(op=="derotate-windows"){report(derotateWindows(input,output,params));return 0;}
+        if(op=="derotation-calibrate"){report(calibrateDerotation(input,output,params));return 0;}
+        if(op=="derotate-combine"){report(derotateCombine(input,output,params));return 0;}
         QJsonObject measurement;
         sms::Observation observation;
         sms::Image result;
@@ -666,7 +800,8 @@ int main(int argc, char** argv) {
         if(op=="surface-distance"||op=="latitude-convert"||op=="longitude-rate")recordName="coordinates";
         if(op=="wj-measurement-time")recordName="measurement";
         if(op=="intensity-profile")recordName="profile";
-        if(op=="register"||op=="rgb-combine"||op=="lrgb")recordName="alignment";
+        if(op=="register"||op=="rgb-combine"||op=="lrgb"||op=="rgbalign")recordName="alignment";
+        if(op=="color-calibrate")recordName="color-calibration";
         if(op=="background-plane")recordName="background";
         if(op=="difference")recordName="difference";
         if(!measurement.isEmpty()){

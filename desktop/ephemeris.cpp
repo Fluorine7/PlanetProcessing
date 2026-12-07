@@ -74,7 +74,8 @@ QMdiSubWindow* Workspace::openEphemeris(const QVariantMap& preset,bool timeline)
     const auto& tool=timeline?ephemerisTableTool():ephemerisTool();
     auto* pane=new QWidget;auto* box=new QVBoxLayout(pane);auto* form=new QFormLayout;box->addLayout(form);
     auto* mode=new QComboBox;mode->setObjectName("processMode");
-    mode->addItems({QString("单时刻星历").append(experimentalProgramSuffix),ephemerisTableTool().name});
+    mode->addItem("单时刻星历",ephemerisTool().id);
+    mode->addItem(ephemerisTableTool().name,ephemerisTableTool().id);
     mode->setCurrentIndex(preset.value("timeline",timeline).toBool()?1:0);
     form->addRow("计算模式",mode);
     auto* body=new QComboBox;body->setObjectName("wjBody");
@@ -88,8 +89,8 @@ QMdiSubWindow* Workspace::openEphemeris(const QVariantMap& preset,bool timeline)
     utc->setDateTime(time.isValid()?time.toUTC():QDateTime::currentDateTimeUtc());
     utc->setDisplayFormat("yyyy-MM-dd HH:mm:ss");utc->setCalendarPopup(true);form->addRow("观测时刻 UTC",utc);
     Field longitude{"longitude","地理经度（东经为正）",0.,-180,180,3},latitude{"latitude","地理纬度（北纬为正）",0.,-90,90,3};
-    auto* lon=new ParameterControl(longitude,preset.value("longitude",0),pane);
-    auto* lat=new ParameterControl(latitude,preset.value("latitude",0),pane);
+    auto* lon=new ParameterControl(longitude,preset.value("longitude",settings.value("observing/longitude",0)),pane);
+    auto* lat=new ParameterControl(latitude,preset.value("latitude",settings.value("observing/latitude",0)),pane);
     form->addRow(longitude.label,lon);form->addRow(latitude.label,lat);
     auto* count=new ParameterControl({"rows","时刻数量",12.,1,1440},preset.value("rows",12),pane);
     auto* seconds=new ParameterControl({"cadence","相邻时刻间隔（秒）",60.,1,86400},preset.value("cadence",60),pane);

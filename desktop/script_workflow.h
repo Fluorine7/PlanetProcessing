@@ -3,8 +3,8 @@
 
 struct WorkflowStage {
     ProcessStep process;
-    // Pass the original recording and its new quality report to the next stage.
-    bool forwardRanking=false;
+    // Forward a report as a parameter while retaining the source media.
+    QString forwardReport;
 };
 QVector<WorkflowStage> workflowStages(const ProcessStep& step);
 QVariantMap scriptAnalysisParameters(const QVariantMap& params);

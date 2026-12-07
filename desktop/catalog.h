@@ -22,6 +22,7 @@ struct Field {
     bool multiple=false;
     QString selectionSeparator=",";
     bool sequenceFile=false;
+    bool advanced=false;
 };
 struct Tool {
     QString id, name, group, mark;
@@ -30,6 +31,7 @@ struct Tool {
     QString command;
     QVector<Field> fields;
     QString originalModule;
+    bool experimental=false;
 };
 struct ProcessStep {
     const Tool* tool;
@@ -50,7 +52,7 @@ struct ToolModes {QString title, group;QStringList ids;};
 const ToolModes* modesFor(const QString& id);
 QStringList stackModeArguments(const Tool&,const QString&,const QString&,QVariantMap);
 QStringList argumentsFor(const Tool&,const QString& input,const QString& output,const QVariantMap&);
-QString outputPath(const Tool&,const QString& dir,const QString& input={},const QVariantMap& params={});
+QString outputPath(const Tool&,const QString& dir,const QString& input={},const QVariantMap& params={},bool copy=true);
 bool acceptsStillAndSequence(const Tool&);
 QString engineName(Engine);
 bool accepts(const Tool&,const QString& path);

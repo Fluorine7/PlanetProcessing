@@ -27,12 +27,18 @@ StackScriptPanel::StackScriptPanel(QWidget* parent):QWidget(parent){
     preset("行星 · 1.5× Drizzle","planet","全局排名选帧",25,48,"1.5");
     auto* tabs=new QTabWidget;tabs->setObjectName("scriptStages");layout->addWidget(tabs);
     auto tab=[tabs](const QString& title){
-        auto* page=new QWidget;auto* form=new QFormLayout(page);tabs->addTab(page,title);return form;
+        auto* page=new QWidget;auto* form=new QFormLayout(page);
+        auto* scroll=new QScrollArea;scroll->setWidgetResizable(true);scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setWidget(page);tabs->addTab(scroll,title);return form;
     };
-    source=tab("素材与帧范围");quality=tab("帧质量与择优");stack=tab("对齐与叠加");
+    source=tab("素材与标定");quality=tab("质量与参考帧");stack=tab("对齐与叠加");corrections=tab("高级与校正");
 }
 QFormLayout* StackScriptPanel::section(const QString& key) const{
-    if(QStringList{"target","first","last","step","preview-range"}.contains(key))return source;
-    if(QStringList{"selection","quality","noise","ranking","percent","top","reference","reference-auto","reference-center"}.contains(key))return quality;
+    if(QStringList{"target","first","last","step","preview-range","dark","flat","defect-map"}.contains(key))return source;
+    if(QStringList{"selection","quality","noise","ranking","percent","top","reference","reference-auto","reference-center",
+                   "double-reference","blur-x","blur-y","pre-gain"}.contains(key))return quality;
+    if(QStringList{"field-rotation","rotation-endpoints","reverse-field-rotation","sigma-clip","sigma-passes",
+                   "row-noise","column-noise","background-percentile","background-adu","extra-percentages","also-count",
+                   "sharpen","sharp-raw-blend","normalize","normalize-rgb","rgb-align","transparency-recovery"}.contains(key))return corrections;
     return stack;
 }

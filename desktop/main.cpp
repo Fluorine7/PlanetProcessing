@@ -11,7 +11,7 @@ int main(int argc,char** argv) {
     QApplication app(argc,argv);
     app.setOrganizationName("PlanetProcessing");
     app.setApplicationName("PlanetProcessing");
-    app.setApplicationVersion(PP_VERSION);
+    app.setApplicationVersion(PP_VERSION_STRING);
     applyWorkspaceTheme(app);
     app.setFont(displayFont(9));
     const bool test = app.arguments().value(1)=="--smoke";
