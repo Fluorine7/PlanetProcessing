@@ -1,7 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 project(PlanetProcessing VERSION 1.0.0 LANGUAGES C CXX)
-# CMake's project version accepts only numbers. Keep the release label with its RC suffix.
-set(PP_VERSION_STRING "${PROJECT_VERSION}-rc1")
+set(PP_VERSION_STRING "${PROJECT_VERSION}")
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 add_compile_options(/utf-8 /EHsc /permissive-)
