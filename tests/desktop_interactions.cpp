@@ -1732,7 +1732,12 @@ static void checkThemeSwitch(Workspace& host){
     const QList<QWidget*> controls{themeButton,library,search,shortcut,host.statusBar(),run};
     auto fonts=[&]{
         QList<int> sizes;
-        for(auto* widget:controls)sizes<<QFontInfo(widget->font()).pixelSize();
+        for(auto* widget:controls){
+            sizes<<widget->font().pixelSize();
+            // The offscreen platform may not resolve a system font.
+            const int resolved=widget->fontInfo().pixelSize();
+            if(resolved>0)sizes<<resolved;
+        }
         return sizes;
     };
     const auto actions=menu->actions();
