@@ -4,8 +4,8 @@
 #include <QtWidgets>
 
 void Workspace::setupProgramLibrary(){
-    auto* dock=new QDockWidget("处理程序库",this);dock->setMinimumWidth(226);dock->setFeatures(QDockWidget::DockWidgetMovable|QDockWidget::DockWidgetFloatable);
-    library=new QTreeWidget;library->setObjectName("processLibrary");library->setHeaderHidden(true);library->setIndentation(14);library->setIconSize({22,22});
+    auto* dock=new QDockWidget("处理程序库",this);dock->setFeatures(QDockWidget::DockWidgetMovable|QDockWidget::DockWidgetFloatable);
+    library=new QTreeWidget;library->setObjectName("processLibrary");library->setHeaderHidden(true);
     QMap<QString,QTreeWidgetItem*> groups;
     for(const auto& tool:containerTools()+scriptTools()+catalog()+observingTools()+QVector<Tool>{ephemerisTool(),ephemerisTableTool()}){
         if(isCompatibilityTool(tool.id))continue;
@@ -22,13 +22,25 @@ void Workspace::setupProgramLibrary(){
     auto* palette=new QWidget;auto* column=new QVBoxLayout(palette);column->setContentsMargins(4,4,4,4);column->setSpacing(4);
     auto* search=new QLineEdit;search->setObjectName("processSearch");search->setClearButtonEnabled(true);
     search->setPlaceholderText("搜索处理程序或模式（Ctrl+K）");search->setAccessibleName("搜索处理程序");
-    auto* searchHint=new QLabel;searchHint->setObjectName("processSearchHint");searchHint->setTextFormat(Qt::PlainText);searchHint->hide();
+    auto* searchHint=new QLabel;searchHint->setObjectName("processSearchHint");searchHint->setTextFormat(Qt::PlainText);searchHint->setWordWrap(true);searchHint->hide();
     auto* quick=new QToolButton;quick->setObjectName("quickPrograms");quick->setText("常用与最近");
     quick->setCheckable(true);quick->setArrowType(Qt::RightArrow);quick->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    auto* quickTabs=new QTabWidget;quickTabs->setMaximumHeight(160);quickTabs->hide();
+    auto* quickTabs=new QTabWidget;quickTabs->hide();
     auto* favorites=new QListWidget;favorites->setObjectName("favoritePrograms");
     auto* recent=new QListWidget;recent->setObjectName("recentPrograms");
     quickTabs->addTab(favorites,"收藏");quickTabs->addTab(recent,"最近使用");
+    auto resizeLibrary=[this,dock,quickTabs,favorites,recent]{
+        const auto scale=interfaceScale();
+        dock->setMinimumWidth(qRound(226*scale));
+        library->setIndentation(qRound(14*scale));
+        const auto iconSize=QSize(22,22)*scale;
+        library->setIconSize(iconSize);
+        favorites->setIconSize(iconSize);
+        recent->setIconSize(iconSize);
+        quickTabs->setMaximumHeight(qRound(160*scale));
+    };
+    connect(this,&Workspace::interfaceSizeChanged,dock,resizeLibrary);
+    resizeLibrary();
     column->addWidget(quick);column->addWidget(quickTabs);
     column->addWidget(search);column->addWidget(searchHint);column->addWidget(library,1);
     auto populate=[](QListWidget* list,const QStringList& ids){

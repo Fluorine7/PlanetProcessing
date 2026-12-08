@@ -34,6 +34,14 @@ WorkspaceTheme currentWorkspaceTheme() {
     return activeTheme;
 }
 
+int automaticWorkspaceFontPixels(QSize available) {
+    if (available.isEmpty())
+        return 14;
+    // Qt already expresses screen geometry in device-independent pixels.
+    const int room = qMin(available.height(), available.width() * 2 / 3);
+    return qBound(13, 13 + (room - 600) / 200, 18);
+}
+
 void applyWorkspaceTheme(QApplication& app, WorkspaceTheme theme) {
     activeTheme = theme;
     app.setWindowIcon(workspaceIcon());

@@ -1643,6 +1643,73 @@ static void checkLibrary(Workspace& host) {
             "custom shortcut name was changed");
 }
 
+static void checkInterfaceSizing(Workspace& host,const QString& settingsPath){
+    host.show();
+    auto* menu=host.findChild<QMenu*>("interfaceFontSizeMenu");
+    auto* library=host.findChild<QTreeWidget*>("processLibrary");
+    auto* area=host.findChild<QMdiArea*>();
+    require(menu&&library&&area,"interface sizing controls are missing");
+    auto mode=[&](int pixels){
+        for(auto* action:menu->actions())if(action->data().toInt()==pixels)return action;
+        throw std::runtime_error("missing interface font choice");
+    };
+    auto* window=host.windowHandle();
+    require(window&&window->screen(),"workspace screen missing");
+    auto* initialScreen=window->screen();
+    const auto automatic=[](QScreen* screen){
+        return qMax(automaticWorkspaceFontPixels(screen->availableSize()),
+                    QFontInfo(QFontDatabase::systemFont(QFontDatabase::GeneralFont)).pixelSize());
+    };
+    require(automaticWorkspaceFontPixels({1024,700})<automaticWorkspaceFontPixels({2560,1440}),
+            "compact and large workspaces use the same automatic size");
+    require(mode(0)->isChecked()&&library->font().pixelSize()==automatic(initialScreen),
+            "workspace does not start in automatic font mode");
+
+    QScreen* otherScreen=nullptr;
+    for(auto* screen:QGuiApplication::screens())
+        if(automatic(screen)!=automatic(initialScreen)){otherScreen=screen;break;}
+    const auto initialPosition=host.pos();
+    if(otherScreen){
+        window->setScreen(otherScreen);
+        host.move(otherScreen->availableGeometry().topLeft()+QPoint(30,30));
+        until([&]{return library->font().pixelSize()==automatic(otherScreen);});
+        std::cout<<"Automatic interface font changed from "<<automatic(initialScreen)<<" to "
+                 <<automatic(otherScreen)<<" logical pixels on the second display.\n";
+    }
+
+    const auto buttons=area->viewport()->findChildren<QToolButton*>(QString(),Qt::FindDirectChildrenOnly);
+    require(!buttons.isEmpty(),"workspace shortcuts are missing");
+    auto* shortcut=buttons.first();
+    const auto oldSize=shortcut->size();
+    const auto oldIconSize=library->iconSize();
+    QSettings preferences(settingsPath,QSettings::IniFormat);
+    const auto savedPins=preferences.value("pins");
+    mode(20)->trigger();
+    until([&]{return library->font().pixelSize()==20&&shortcut->font().pixelSize()==20;});
+    require(shortcut->width()>oldSize.width()&&library->iconSize().width()>oldIconSize.width(),
+            "enlarged text did not get more room");
+    if(otherScreen){
+        window->setScreen(initialScreen);
+        host.move(initialPosition);
+        QCoreApplication::processEvents();
+        require(library->font().pixelSize()==20,"switching screens reset a fixed font size");
+    }
+    preferences.sync();
+    require(preferences.value("appearance/fontPixels").toInt()==20&&preferences.value("pins")==savedPins,
+            "font setting was lost or rewrote the saved desktop positions");
+    {
+        Workspace restored(settingsPath);
+        auto* restoredMenu=restored.findChild<QMenu*>("interfaceFontSizeMenu");
+        require(restoredMenu,"reopened workspace has no font menu");
+        const auto restoredActions=restoredMenu->actions();
+        require(std::any_of(restoredActions.cbegin(),restoredActions.cend(),[](auto* action){
+            return action->isChecked()&&action->data().toInt()==20;
+        }),"reopened workspace lost its fixed font size");
+    }
+    mode(0)->trigger();
+    until([&]{return library->font().pixelSize()==automatic(initialScreen);});
+}
+
 static int checkCompressedStack(Workspace& host,const QDir& dir,QString video) {
     if(video.isEmpty()){
         const auto ffmpeg=QStandardPaths::findExecutable("ffmpeg");
@@ -1696,7 +1763,13 @@ int main(int argc,char** argv) {
         QImage fixture(56,40,QImage::Format_RGB32);fixture.fill(QColor(90,40,20));require(fixture.save(a),"write image A");
         fixture.fill(QColor(45,112,96));require(fixture.save(b),"write image B");
         Workspace host(dir.filePath("settings.ini"));host.resultsDir=dir.filePath("results");
-        if(app.arguments().value(1)=="--library"){checkReleaseHelp(host,dir);checkLibrary(host);checkWorkspaceComfort(dir);return 0;}
+        if(app.arguments().value(1)=="--library"){
+            checkReleaseHelp(host,dir);
+            checkLibrary(host);
+            checkInterfaceSizing(host,dir.filePath("settings.ini"));
+            checkWorkspaceComfort(dir);
+            return 0;
+        }
         if(app.arguments().value(1)=="--p1-ui"){
             host.show();
             const auto fitsPath=dir.filePath("p1_test.fits");

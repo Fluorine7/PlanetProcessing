@@ -101,7 +101,7 @@ static QWidget* fileField(FileParameter*& edit,const Field& field,Workspace* hos
     auto* row=new QWidget;auto* box=new QHBoxLayout(row);box->setContentsMargins(0,0,0,0);
     edit=new FileParameter(field,[host](const QString& path){return host->assetName(path);});
     QObject::connect(host,&Workspace::assetSelectionChanged,edit,&FileParameter::refreshName);
-    box->addWidget(edit);auto* browse=new QPushButton("…");browse->setFixedWidth(32);box->addWidget(browse);
+    box->addWidget(edit);auto* browse=new QPushButton("…");browse->setMinimumWidth(32);box->addWidget(browse);
     browse->setToolTip("浏览文件");browse->setAccessibleName(field.label+" · 浏览文件");
     QObject::connect(browse,&QPushButton::clicked,row,[edit,row,field]{auto p=QFileDialog::getOpenFileName(row,field.label,edit->path(),field.fileFilter.isEmpty()?(field.sequenceFile?mediaFileFilter():imageFilter):field.fileFilter);if(!p.isEmpty())edit->setPath(p);});
     if(field.fileFilter.isEmpty()){

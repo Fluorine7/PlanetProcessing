@@ -13,6 +13,8 @@ class QTreeWidget;
 class QPlainTextEdit;
 class QProcess;
 class QCloseEvent;
+class QScreen;
+class QShowEvent;
 class Shortcut;
 class PreviewClient;
 class PreviewWindow;
@@ -45,10 +47,13 @@ public:
 signals:
     void assetSelectionChanged(const QStringList& openPaths,const QString& current);
     void programHistoryChanged();
+    void interfaceSizeChanged();
 protected:
     void closeEvent(QCloseEvent*) override;
+    void showEvent(QShowEvent*) override;
+    bool eventFilter(QObject*,QEvent*) override;
 private:
-    QMdiArea* area;
+    QMdiArea* area=nullptr;
     QMdiSubWindow* addWorkspaceWindow(QWidget*,Qt::WindowFlags extraFlags={});
     QMdiSubWindow* openSubWindow(QWidget*,const QString& title,QSize size);
     static void revealWindow(QMdiSubWindow*);
@@ -104,6 +109,7 @@ private:
     QString storeAlignmentPoints(FileParameter* destination,const QVector<QRect>* boxes);
     void measureDisk(QWidget* pane,AssetInput* input,QLabel* state,const QString& prefix={});
     void note(const QString&);
+    void addShortcut(const Tool&,const QVariantMap&,const QString& label,QPoint position);
     void loadPins();
     void applyShortcut(const QString& id,QMdiSubWindow* target,bool execute);
     void arrangeDesktopIcons();
@@ -118,6 +124,12 @@ private:
     void rememberWorkspace(const QString& path);
     ResultCacheReferences resultCacheReferences() const;
     void setTheme(WorkspaceTheme theme);
+    void watchScreen(QScreen*);
+    void updateInterfaceFont(QScreen*);
+    qreal interfaceScale() const;
+    int preferredFontPixels=0;
+    int interfaceFontPixels=0;
+    QMetaObject::Connection screenGeometryConnection;
     QString currentWorkspacePath;
     QAction *darkThemeAction=nullptr,*lightThemeAction=nullptr;
     friend class Shortcut;
