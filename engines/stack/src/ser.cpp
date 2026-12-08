@@ -44,7 +44,7 @@ SerReader::SerReader(const fs::path& path,std::atomic<bool>* cancel,SequenceMeta
     info.fileBytes=uint64_t(bytes);
     m.data=m.file.map(0,bytes);
 #endif
-    info.sourceStamp=sourceFileStamp(path,info.fileBytes);
+    if(metadata!=SequenceMetadata::FormatOnly)info.sourceStamp=sourceFileStamp(path,info.fileBytes);
     if(!m.data)throw std::runtime_error("SER address mapping failed");const auto* p=m.data;
     if(std::memcmp(p,"LUCAM-RECORDER",14)!=0)throw std::runtime_error("Invalid SER signature");
     info.color=int(u32(p+18));info.endian=u32(p+22);info.w=int(u32(p+26));info.h=int(u32(p+30));info.bits=int(u32(p+34));info.frames=u32(p+38);

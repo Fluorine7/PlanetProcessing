@@ -143,6 +143,8 @@ struct SourceFrame {
     PreviewState state;
     qint64 frames=1;
     int sourceChannels=0;
+    int sourceColor=-1;
+    int sourceBits=0;
     bool hasFrameUtc=false;
 };
 
@@ -154,6 +156,8 @@ SourceFrame decode(SourceReference& source) {
         auto& reader=*source.reader;
         result.frames=reader.info.frames;
         result.sourceChannels=reader.info.channels();
+        result.sourceColor=reader.info.color;
+        result.sourceBits=reader.info.bits;
         result.hasFrameUtc=reader.info.hasTimestamps;
         if(!source.imagePath.isEmpty()){
             auto& image=result.state.image;
@@ -457,7 +461,8 @@ public:
         if(!output.open(QIODevice::WriteOnly)||!bitmap.save(&output,"BMP"))throw std::runtime_error("Cannot encode preview");
         const auto& obs=state->observation;
         QJsonObject result{{"width",image.w},{"height",image.h},{"channels",image.c},{"frames",input->frames},
-            {"source_channels",input->sourceChannels},{"has_frame_utc",input->hasFrameUtc},
+            {"source_channels",input->sourceChannels},{"source_color",input->sourceColor},{"source_bits",input->sourceBits},
+            {"has_frame_utc",input->hasFrameUtc},
             {"frame",qint64(source.frame)},{"preview_width",size.width()},{"preview_height",size.height()},
             {"full_width",fullSize.width()},{"full_height",fullSize.height()},
             {"source_cache_hit",hit},{"reused_steps",reused},{"format","bmp"},

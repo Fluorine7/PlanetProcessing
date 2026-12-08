@@ -200,17 +200,12 @@ DecodedVideo::~DecodedVideo(){
     fs::remove(directory,ec);
 }
 
-std::unique_ptr<DecodedVideo> decodeVideo(const fs::path& input,std::atomic<bool>* cancel){
-    auto ffprobe=findTool(L"ffprobe");
-    auto ffmpeg=findTool(L"ffmpeg");
-    auto video=std::make_unique<DecodedVideo>();
-    video->directory=temporaryDirectory();
-    auto probe=video->directory/"probe.txt";
-    auto log=video->directory/"decoder.log";
-    auto destination=video->directory/"video.ser";
-    auto source=fs::absolute(input).wstring();
+static SerInfo probeVideo(const fs::path& input,const fs::path& directory,std::atomic<bool>* cancel,bool grayAviPalette){
+    const auto ffprobe=findTool(L"ffprobe");
+    const auto probe=directory/"probe.txt",log=directory/"decoder.log";
     runTool(ffprobe,{L"-v",L"error",L"-select_streams",L"v:0",L"-show_entries",
-        L"stream=width,height,pix_fmt,avg_frame_rate",L"-of",L"default=noprint_wrappers=1",L"-i",source},probe,log,false,cancel);
+        L"stream=width,height,pix_fmt,avg_frame_rate",L"-of",L"default=noprint_wrappers=1",L"-i",fs::absolute(input).wstring()},
+        probe,log,false,cancel);
     std::map<std::string,std::string> fields;
     {
         std::ifstream data(probe);
@@ -226,26 +221,48 @@ std::unique_ptr<DecodedVideo> decodeVideo(const fs::path& input,std::atomic<bool
     info.w=std::stoi(fields.at("width"));
     info.h=std::stoi(fields.at("height"));
     if(info.w<=0||info.h<=0||info.w>65536||info.h>65536)throw std::runtime_error("Unsupported video dimensions");
-    auto pixelFormat=fields.at("pix_fmt");
-    bool mono=pixelFormat.starts_with("gray")||pixelFormat.starts_with("monow")||pixelFormat.starts_with("monob");
+    const auto& pixelFormat=fields.at("pix_fmt");
+    const bool grayIndexed=grayAviPalette&&pixelFormat=="pal8";
+    const bool mono=grayIndexed||pixelFormat.starts_with("gray")||pixelFormat.starts_with("monow")||pixelFormat.starts_with("monob");
     info.color=mono?0:100;
-    info.bits=16;
+    info.bits=grayIndexed?8:16;
     auto rate=fields["avg_frame_rate"];
     auto slash=rate.find('/');
     if(slash!=rate.npos){
         double denominator=std::stod(rate.substr(slash+1));
-        if(denominator>0)video->fps=std::stod(rate.substr(0,slash))/denominator;
+        if(denominator>0)info.nominalFps=std::stod(rate.substr(0,slash))/denominator;
     }
+    return info;
+}
+
+SerInfo inspectVideoFormat(const fs::path& input,std::atomic<bool>* cancel,bool grayAviPalette){
+    DecodedVideo scratch;scratch.directory=temporaryDirectory();
+    return probeVideo(input,scratch.directory,cancel,grayAviPalette);
+}
+
+std::unique_ptr<DecodedVideo> decodeVideo(const fs::path& input,std::atomic<bool>* cancel,bool grayAviPalette){
+    const auto ffmpeg=findTool(L"ffmpeg");
+    auto video=std::make_unique<DecodedVideo>();
+    video->directory=temporaryDirectory();
+    const auto log=video->directory/"decoder.log",destination=video->directory/"video.ser";
+    const auto source=fs::absolute(input).wstring();
+    auto info=probeVideo(input,video->directory,cancel,grayAviPalette);
+    video->fps=info.nominalFps;
+    const bool grayIndexed=info.bits==8,mono=info.channels()==1;
     {
         std::ofstream output(destination,std::ios::binary);
         auto header=serHeader(info);
         output.write(reinterpret_cast<const char*>(header.data()),header.size());
         if(!output)throw std::runtime_error("Cannot create decoded SER cache");
     }
-    runTool(ffmpeg,{L"-hide_banner",L"-nostdin",L"-v",L"error",L"-noautorotate",L"-i",source,
-        L"-map",L"0:v:0",L"-an",L"-sn",L"-dn",L"-fps_mode",L"passthrough",L"-c:v",L"rawvideo",L"-threads",L"1",
-        L"-pix_fmt",mono?L"gray16le":L"rgb48le",L"-f",L"rawvideo",L"pipe:1"},destination,log,true,cancel);
-    uint64_t frameBytes=uint64_t(info.w)*info.h*info.channels()*2;
+    std::vector<std::wstring> arguments{L"-hide_banner",L"-nostdin",L"-v",L"error",L"-noautorotate",L"-i",source,
+        L"-map",L"0:v:0",L"-an",L"-sn",L"-dn",L"-fps_mode",L"passthrough",L"-c:v",L"rawvideo",L"-threads",L"1"};
+    // Palette entries are already gray. Copy one RGB plane to avoid luma rounding.
+    if(grayIndexed)arguments.insert(arguments.end(),{L"-vf",L"format=rgb24,extractplanes=r"});
+    const wchar_t* outputFormat=grayIndexed?L"gray":mono?L"gray16le":L"rgb48le";
+    arguments.insert(arguments.end(),{L"-pix_fmt",outputFormat,L"-f",L"rawvideo",L"pipe:1"});
+    runTool(ffmpeg,arguments,destination,log,true,cancel);
+    uint64_t frameBytes=uint64_t(info.w)*info.h*info.channels()*(info.bits/8);
     auto bytes=fs::file_size(destination);
     if(bytes<=178||(bytes-178)%frameBytes||((bytes-178)/frameBytes)>INT_MAX)
         throw std::runtime_error("Invalid or incomplete video decode");

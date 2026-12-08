@@ -7,6 +7,7 @@
 #include "capture_metadata.h"
 #include "observation.h"
 #include "native_paths.h"
+#include "frame_exclusions.h"
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -25,6 +26,7 @@ static int integer(const std::string& s){size_t n=0;int v=std::stoi(s,&n);if(n!=
 static void help(){std::cout<<"SunMoonStack "<<version<<R"( - C++20 astronomical stacking
 Usage:
   sms_cli inspect <input.ser>
+  sms_cli describe-stack <input> [stack options]
   sms_cli locate-time <input.ser> <ISO-8601 UTC> [nearest|before|after]
   sms_cli analyze <input.ser> --output <new-folder> [options]
   sms_cli stack <input.ser> --output <new-folder> [options]
@@ -47,6 +49,7 @@ Options:
   --drizzle-kernel auto-gaussian|auto-square|gaussian|square --drizzle-sigma .45
   --drizzle-quality-weights --drizzle-flux-normalize
   --raw-cfa-drizzle          (integrate original Bayer photosites)
+  --cfa-rgb-align            (correct shift and scale during raw Bayer AstroDrizzle)
   --resample-2x             (2x cubic output grid)
   --supersample-cubic       (use interpolated enlarged-frame coadd instead of area Drizzle)
   --chroma-prefilter 0      (optional per-frame color smoothing, sigma 0..3 input pixels)
@@ -74,6 +77,7 @@ Options:
   --derotate --max-rotation 3   --rotation-rate <degrees/min> --fps 100
   --field-rotation latitude,altitude,azimuth,duration-seconds[,first,last] [--reverse-field-rotation]
   --anchor x,y,width,height    --reference-index 0 --exclude 3,8,12
+  --exclude-file <file>       (one zero-based source frame index per line)
   --expand --no-coverage
   --double-reference
   --resample linear|cubic     (default: limited cubic; Drizzle uses area drops)
@@ -212,6 +216,7 @@ static int run(int argc,wchar_t** argv){
             else if(key=="--supersample-cubic")o.cubicSupersampling=true;
             else if(key=="--resample-2x"){o.drizzle=2;o.cubicSupersampling=true;}
             else if(key=="--raw-cfa-drizzle")o.rawCfaDrizzle=true;
+            else if(key=="--cfa-rgb-align")o.cfaRgbAlign=true;
             else if(key=="--speckle-strength")o.speckleStrength=std::stof(value());else if(key=="--speckle-cutoff")o.speckleCutoff=std::stof(value());else if(key=="--speckle-gain")o.speckleMaxGain=std::stof(value());
             else if(key=="--fourier-power")o.fourierPower=std::stof(value());else if(key=="--fourier-strength")o.fourierStrength=std::stof(value());
             else if(key=="--derotate")o.autoRotation=true;else if(key=="--max-rotation")o.maxRotation=std::stof(value());else if(key=="--rotation-rate")o.rotationRate=std::stof(value());else if(key=="--fps")o.fps=std::stof(value());
@@ -231,6 +236,10 @@ static int run(int argc,wchar_t** argv){
             else if(key=="--resample"){auto v=value();if(v!="linear"&&v!="cubic")throw std::runtime_error("Resampling must be linear or cubic");o.resampling=v=="cubic"?Resampling::Cubic:Resampling::Linear;}
             else if(key=="--subpixel"){auto v=value();if(v!="coupled"&&v!="axis")throw std::runtime_error("Subpixel fit must be coupled or axis");o.coupledSubpixel=v=="coupled";}
             else if(key=="--exclude"){for(float v:floats(value())){if(v<0||v!=std::floor(v)||v>2147483647.f)throw std::runtime_error("Excluded frame indexes must be nonnegative integers");o.excluded.push_back(uint32_t(v));}}
+            else if(key=="--exclude-file"){
+                const auto excluded=pp::readExcludedFrames(fs::path(wide(value())));
+                o.excluded.insert(o.excluded.end(),excluded.begin(),excluded.end());
+            }
             else if(key=="--anchor"){auto v=floats(value());if(v.size()!=4)throw std::runtime_error("Anchor expects x,y,width,height");for(float t:v)if(t!=std::floor(t))throw std::runtime_error("Anchor coordinates must be integers");o.anchor={int(v[0]),int(v[1]),int(v[2]),int(v[3])};}
             else if(key=="--roi"){auto v=floats(value());if(v.size()!=4)throw std::runtime_error("ROI expects x,y,width,height");for(float t:v)if(t!=std::floor(t))throw std::runtime_error("ROI coordinates must be integers");o.roi={int(v[0]),int(v[1]),int(v[2]),int(v[3])};}
             else if(key=="--color"){
@@ -277,6 +286,19 @@ static int run(int argc,wchar_t** argv){
         if(reverseFieldRotation){
             if(!o.observerRotation)throw std::runtime_error("Set observer geometry before reversing field rotation");
             o.observerRotation->reverse=true;
+        }
+        if(command=="describe-stack"){
+            const SerReader reader(source,nullptr,SequenceMetadata::FormatOnly);
+            const int color=o.colorOverride<0?reader.info.color:o.colorOverride;
+            if(isMosaicColor(color)&&reader.info.channels()!=1)throw std::runtime_error("Cannot reinterpret RGB data as Bayer");
+            const bool candidate=usesBayerDrizzle(o,color,0,0);
+            const int darkChannels=candidate&&!o.dark.empty()?readStackCalibration(o.dark).c:0;
+            const int flatChannels=candidate&&!o.flat.empty()?readStackCalibration(o.flat).c:0;
+            const bool raw=usesBayerDrizzle(o,color,darkChannels,flatChannels);
+            if(o.rawCfaDrizzle&&!raw)throw std::runtime_error("Raw CFA Drizzle is unavailable for these settings");
+            std::cout<<"{\"scale\":"<<o.drizzle<<",\"color\":"<<color<<",\"color_override\":"<<o.colorOverride
+                <<",\"raw_bayer\":"<<(raw?"true":"false")<<"}\n";
+            return 0;
         }
         auto progress=[](const std::string& stage,int done,int total){pp::workProgress(stage,done,total);};
         auto serProgress=[](size_t done,size_t total){pp::workProgress("Exporting SER",done,total);};

@@ -34,6 +34,19 @@ struct AviBitmap {
         :size(qFromLittleEndian<uint32_t>(header)),compression(qFromLittleEndian<uint32_t>(header+16)),
          colors(qFromLittleEndian<uint32_t>(header+32)),width(qFromLittleEndian<int32_t>(header+4)),
          height(qFromLittleEndian<int32_t>(header+8)),bits(qFromLittleEndian<uint16_t>(header+14)){}
+
+    uint32_t paletteEntries() const {return bits==8&&!colors?256:colors;}
+
+    bool hasGrayPalette(const std::vector<uint8_t>& format) const {
+        const auto count=paletteEntries();
+        if(compression!=0||bits!=8||size<40||count>256||uint64_t(size)+uint64_t(count)*4>format.size())return false;
+        const auto* palette=format.data()+size;
+        for(uint32_t i=0;i<count;++i){
+            const auto* entry=palette+i*4;
+            if(entry[0]!=entry[1]||entry[0]!=entry[2])return false;
+        }
+        return true;
+    }
 };
 struct SequenceSource::Impl {
     std::vector<fs::path> paths;
@@ -49,14 +62,17 @@ struct SequenceSource::Impl {
 };
 SequenceSource::SequenceSource(const fs::path& path,std::atomic<bool>* cancel,SequenceMetadata metadata):data(std::make_unique<Impl>()){
     info.source=fs::absolute(path);
+    bool grayAviPalette=false;
     if(extension(path)==L".avi"){
-        auto& d=*data;d.indexed=IndexedAvi::open(path);
+        std::vector<uint8_t> fallbackBitmap;
+        auto& d=*data;d.indexed=IndexedAvi::open(path,&fallbackBitmap);
         if(d.indexed){
             d.aviFormat=d.indexed->format;d.rawAvi=true;info.frames=d.indexed->frames;info.nominalFps=d.indexed->fps;
             const AviBitmap bitmap(d.aviFormat.data());
-            info.w=bitmap.width;info.h=std::abs(bitmap.height);info.bits=8;info.color=100;
+            info.w=bitmap.width;info.h=std::abs(bitmap.height);info.bits=8;info.color=bitmap.hasGrayPalette(d.aviFormat)?0:100;
             info.fileBytes=fs::file_size(path);info.format="OpenDML AVI";return;
         }
+        grayAviPalette=!fallbackBitmap.empty()&&AviBitmap(fallbackBitmap.data()).hasGrayPalette(fallbackBitmap);
     }
 #ifdef _WIN32
     if(extension(path)==L".avi")try{
@@ -70,6 +86,7 @@ SequenceSource::SequenceSource(const fs::path& path,std::atomic<bool>* cancel,Se
         if(!d.rawAvi){d.decoder=AVIStreamGetFrameOpen(d.stream,nullptr);if(!d.decoder)throw std::runtime_error("AVI codec unavailable; import with FFmpeg first");}
         if(streamInfo.dwLength>0x7fffffff)throw std::runtime_error("AVI has too many frames");d.start=LONG(streamInfo.dwStart);
         info.frames=streamInfo.dwLength;info.format="AVI";info.bits=8;info.color=100;info.fileBytes=fs::file_size(path);info.nominalFps=streamInfo.dwScale?double(streamInfo.dwRate)/streamInfo.dwScale:0;
+        if(d.rawAvi&&!(streamInfo.dwFlags&AVISTREAMINFO_FORMATCHANGES)&&AviBitmap(d.aviFormat.data()).hasGrayPalette(d.aviFormat))info.color=0;
         auto first=frame(0);info.w=first.w;info.h=first.h;return;
     }catch(const std::exception&){
         data=std::make_unique<Impl>();
@@ -77,11 +94,14 @@ SequenceSource::SequenceSource(const fs::path& path,std::atomic<bool>* cancel,Se
 #endif
     auto& d=*data;
     if(!fs::is_directory(path)&&isVideoPath(path)){
-        d.video=decodeVideo(path,cancel);
-        info=d.video->reader->info;
+        if(metadata==SequenceMetadata::FormatOnly)info=inspectVideoFormat(path,cancel,grayAviPalette);
+        else{
+            d.video=decodeVideo(path,cancel,grayAviPalette);
+            info=d.video->reader->info;
+            info.nominalFps=d.video->fps;
+        }
         info.source=fs::absolute(path);
         info.format="FFmpeg video";
-        info.nominalFps=d.video->fps;
         info.fileBytes=fs::file_size(path);
         return;
     }
@@ -98,7 +118,7 @@ SequenceSource::SequenceSource(const fs::path& path,std::atomic<bool>* cancel,Se
     info.frames=uint32_t(d.paths.size());info.format="image sequence";
     // Ordinary browsing needs the list order and the requested image. Ranking, processing
     // and explicit inspection also validate every entry and compute the sequence fingerprint.
-    if(metadata==SequenceMetadata::Preview)return;
+    if(metadata!=SequenceMetadata::Full)return;
     info.sourceStamp=14695981039346656037ull;
     for(auto& p:d.paths){
         const auto bytes=fs::file_size(p);info.fileBytes+=bytes;
@@ -143,19 +163,19 @@ Image SequenceSource::frame(uint32_t index) const {
     if(bitmap.width<=0||bitmap.height==0||bitmap.height==INT32_MIN||bitmap.size<40)
         throw std::runtime_error("Invalid AVI dimensions or bitmap header");
     const int w=bitmap.width,h=std::abs(bitmap.height),bpp=bitmap.bits;
-    const uint32_t colors=bpp==8&&!bitmap.colors?256:bitmap.colors;
+    const uint32_t colors=bitmap.paletteEntries();
     const size_t stride=((size_t(w)*bpp+31)/32)*4;
     if(d.rawAvi&&(uint64_t(stride)*h>raw.size()||uint64_t(bitmap.size)+uint64_t(colors)*4>d.aviFormat.size()))
         throw std::runtime_error("Truncated AVI bitmap");
     const auto* palette=header+bitmap.size;
     const auto* bytes=d.rawAvi?raw.data():palette+size_t(colors)*4;
-    Image im(w,h,3);
+    Image im(w,h,info.channels());
     for(int y=0;y<h;++y){
         const auto* row=bytes+size_t(bitmap.height>0?h-1-y:y)*stride;
         for(int x=0;x<w;++x){
             if(bpp==8&&row[x]>=colors)throw std::runtime_error("Invalid AVI palette index");
             const auto* pixel=bpp==8?palette+size_t(row[x])*4:row+size_t(x)*(bpp/8);
-            for(int c=0;c<3;++c)im.at(x,y,c)=pixel[2-c]/255.f;
+            for(int c=0;c<im.c;++c)im.at(x,y,c)=pixel[2-c]/255.f;
         }
     }
     return im;
