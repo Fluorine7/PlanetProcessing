@@ -126,8 +126,12 @@ class Desk final : public QMdiArea {
 public:
     std::function<void(QPoint,QString)> movePin;
     std::function<void(QString)> open;
-    Desk() { setAcceptDrops(true); setBackground(QColor("#18212d")); }
+    Desk() { setAcceptDrops(true); setBackground(palette().color(QPalette::AlternateBase)); }
 protected:
+    void changeEvent(QEvent* event) override {
+        QMdiArea::changeEvent(event);
+        if(event->type()==QEvent::PaletteChange)setBackground(palette().color(QPalette::AlternateBase));
+    }
     bool eventFilter(QObject* watched,QEvent* event) override {
         if (event->type() != QEvent::WindowStateChange) return QMdiArea::eventFilter(watched,event);
         auto* window = qobject_cast<QMdiSubWindow*>(watched);
@@ -178,7 +182,7 @@ public:
         setObjectName("desktopShortcut-"+QUuid::createUuid().toString(QUuid::Id128));
         setIcon(glyph(tool));
         setToolButtonStyle(Qt::ToolButtonTextUnderIcon);setAutoRaise(true);
-        setStyleSheet("QToolButton{background:transparent;color:#e2eaf4;border:1px solid transparent;border-radius:6px;padding:4px;} QToolButton:hover{background:#263447;border-color:#50627b;}");
+        setProperty("desktopShortcut",true);
         updateSize();
         setContextMenuPolicy(Qt::CustomContextMenu);
         connect(this,&QWidget::customContextMenuRequested,this,[this](QPoint pt){
@@ -456,11 +460,7 @@ void Workspace::updateInterfaceFont(QScreen* display){
     font.setPixelSize(pixels);
     const bool changed=pixels!=interfaceFontPixels;
     interfaceFontPixels=pixels;
-    if(QApplication::font()!=font){
-        QApplication::setFont(font);
-        // Stylesheets retain resolved fonts for widgets that are already visible.
-        if(!qApp->styleSheet().isEmpty())qApp->setStyleSheet(qApp->styleSheet());
-    }
+    applyWorkspaceFont(*qApp,font);
     if(!changed)return;
     for(auto* shortcut:shortcuts)shortcut->updateSize();
     emit interfaceSizeChanged();
@@ -752,7 +752,6 @@ void Workspace::loadPins(){
 
 void Workspace::setTheme(WorkspaceTheme theme){
     if(qApp)applyWorkspaceTheme(*qApp,theme);
-    updateInterfaceFont(screen());
     settings.setValue("appearance/theme",theme==WorkspaceTheme::Light?"light":"dark");
     settings.sync();
     if(darkThemeAction)darkThemeAction->setChecked(theme==WorkspaceTheme::Dark);

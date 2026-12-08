@@ -11,7 +11,7 @@ int main(int argc,char** argv) {
     app.setOrganizationName("PlanetProcessing");
     app.setApplicationName("PlanetProcessing");
     app.setApplicationVersion(PP_VERSION_STRING);
-    applyWorkspaceTheme(app);
+    initializeWorkspaceAppearance(app);
     const bool test = app.arguments().value(1)=="--smoke";
     QTemporaryDir temporary;
     if(test && !temporary.isValid()) return 2;

@@ -225,4 +225,4 @@ QT_QPA_PLATFORM=offscreen OMP_NUM_THREADS=3 ctest --test-dir build/macos --outpu
 
 `engines/stack`、`engines/solar`、`engines/capture` 分别保存迁入的源码，`desktop/catalog.cpp` 定义每个处理程序的输入和参数。运行中的程序从发布目录加载本地处理引擎。原项目的采集驱动、历史素材与基准报告各自在原工程维护。
 
-全量回归包含 53 项测试。可在发布目录运行 `PlanetProcessing.exe --smoke`，验证程序启动及序列叠加、锐化和结果窗口。
+全量回归包含 54 项测试。可在发布目录运行 `PlanetProcessing.exe --smoke`，验证程序启动及序列叠加、锐化和结果窗口。

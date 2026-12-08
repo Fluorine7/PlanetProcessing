@@ -1710,6 +1710,56 @@ static void checkInterfaceSizing(Workspace& host,const QString& settingsPath){
     until([&]{return library->font().pixelSize()==automatic(initialScreen);});
 }
 
+static void checkThemeSwitch(Workspace& host){
+    auto* menu=host.findChild<QMenu*>("interfaceFontSizeMenu");
+    auto* dark=host.findChild<QAction*>("themeDark");
+    auto* toggle=host.findChild<QAction*>("toggleTheme");
+    auto* toolbar=host.findChild<QToolBar*>();
+    auto* library=host.findChild<QTreeWidget*>("processLibrary");
+    auto* search=host.findChild<QLineEdit*>("processSearch");
+    auto* area=host.findChild<QMdiArea*>();
+    require(menu&&dark&&toggle&&toolbar&&library&&search&&area,"missing workspace appearance controls");
+    auto* themeButton=toolbar->widgetForAction(toggle);
+    const auto shortcuts=area->viewport()->findChildren<QToolButton*>(QString(),Qt::FindDirectChildrenOnly);
+    require(themeButton&&!shortcuts.isEmpty(),"missing appearance test widgets");
+    auto* shortcut=shortcuts.first();
+    dark->trigger();
+    host.setAttribute(Qt::WA_DontShowOnScreen);
+    host.show();
+    auto* panel=host.openTool(*findTool("stretch"));
+    auto* run=panel->findChild<QPushButton*>("run");
+    require(run,"missing processing panel controls");
+    const QList<QWidget*> controls{themeButton,library,search,shortcut,host.statusBar(),run};
+    auto fonts=[&]{
+        QList<int> sizes;
+        for(auto* widget:controls)sizes<<QFontInfo(widget->font()).pixelSize();
+        return sizes;
+    };
+    const auto actions=menu->actions();
+    for(int preference:{20,0}){
+        const auto chosen=std::find_if(actions.cbegin(),actions.cend(),[&](auto* action){
+            return action->data().toInt()==preference;
+        });
+        require(chosen!=actions.cend(),"missing font preference");
+        (*chosen)->trigger();
+        QCoreApplication::processEvents();
+        const auto initialFonts=fonts();
+        const int expected=preference?preference:QApplication::font().pixelSize();
+        require(std::all_of(initialFonts.cbegin(),initialFonts.cend(),[expected](int size){return size==expected;}),
+                "workspace controls do not share the selected font size");
+        const auto initialToolbar=toolbar->sizeHint().height();
+        for(bool light:{true,false}){
+            toggle->trigger();
+            QCoreApplication::processEvents();
+            require((*chosen)->isChecked()&&fonts()==initialFonts,"theme switching changed control fonts");
+            require(toolbar->sizeHint().height()==initialToolbar,"theme switching changed toolbar layout");
+            for(const auto& color:{area->background().color(),toolbar->palette().color(QPalette::Window),
+                                   library->palette().color(QPalette::Base),search->palette().color(QPalette::Base)})
+                require((color.lightness()>128)==light,"workspace surfaces are mixing light and dark themes");
+        }
+    }
+}
+
 static int checkCompressedStack(Workspace& host,const QDir& dir,QString video) {
     if(video.isEmpty()){
         const auto ffmpeg=QStandardPaths::findExecutable("ffmpeg");
@@ -1752,9 +1802,9 @@ int main(int argc,char** argv) {
             for(auto role:{QPalette::Window,QPalette::Base,QPalette::Button})dark.setColor(role,QColor("#262626"));
             for(auto role:{QPalette::WindowText,QPalette::Text,QPalette::ButtonText})dark.setColor(role,QColor("#ffffff"));
             app.setPalette(dark);
-            applyWorkspaceTheme(app,WorkspaceTheme::Dark);
+            initializeWorkspaceAppearance(app,WorkspaceTheme::Dark);
         }else{
-            applyWorkspaceTheme(app,WorkspaceTheme::Light);
+            initializeWorkspaceAppearance(app,WorkspaceTheme::Light);
         }
         QTemporaryDir tmp;
         require(tmp.isValid(),"temporary directory");
@@ -1770,6 +1820,7 @@ int main(int argc,char** argv) {
             checkWorkspaceComfort(dir);
             return 0;
         }
+        if(app.arguments().value(1)=="--theme-switch"){checkThemeSwitch(host);return 0;}
         if(app.arguments().value(1)=="--p1-ui"){
             host.show();
             const auto fitsPath=dir.filePath("p1_test.fits");
