@@ -1,4 +1,5 @@
 #include "process_job.h"
+#include "native_paths.h"
 #include "processing_queue.h"
 #include "result_cache.h"
 #include "channel_names.h"
@@ -297,7 +298,7 @@ void ContainerRun::nextStep(const QVariantMap& forwarded){
         if(referenceSamples>0)args<<"--reference-samples"<<QString::number(referenceSamples);
     }
     const auto stop=[this]{cancel();};
-    if(queueProcessing(process,QDir(QCoreApplication::applicationDirPath()).filePath(engineName(step.tool->engine)+".exe"),
+    if(queueProcessing(process,pp::workerPath(engineName(step.tool->engine)),
                        args,{step.tool->name,input,stop,stop})){
         progress("正在排队 · "+step.tool->name);
         if(display)display->updateProgress({"等待处理任务"});

@@ -1,4 +1,5 @@
 #include "appearance.h"
+#include "native_paths.h"
 #include "image_view.h"
 #include "process_drag.h"
 #include "workspace.h"
@@ -845,7 +846,7 @@ static void checkProgressPanel(Workspace& host){
     const auto stage=panel.findChild<QLabel*>("progressStage")->text();
     require(stage.contains("每点 3 帧")&&stage.contains("全图处理 4 / 10")&&bar->value()==40,
             "AP quota and full-image stack progress were not distinguished");
-    const auto exe=QDir(QCoreApplication::applicationDirPath()).filePath("pp_image.exe");
+    const auto exe=pp::workerPath("pp_image");
     QProcess first,second,discarded;
     auto* dock=host.findChild<QDockWidget*>("processingQueueDock");
     auto* table=dock->findChild<QTableWidget*>("processingQueueTable");
@@ -872,7 +873,7 @@ static void checkProgressPanel(Workspace& host){
 }
 static void checkQueueExitProtection(Workspace& host){
     host.show();
-    const auto exe=QDir(QCoreApplication::applicationDirPath()).filePath("pp_image.exe");
+    const auto exe=pp::workerPath("pp_image");
     QProcess running,waiting,plain;
     QStringList cancellations;
     bool pendingStarted=false;
@@ -2279,7 +2280,7 @@ int main(int argc,char** argv) {
             QFile stored(ordered);require(stored.open(QIODevice::ReadOnly)&&stored.readAll()==b.toUtf8()+'\n'+a.toUtf8()+'\n',"container output order");
             auto* doc=asset(host,ordered);until([&]{return doc->property("loaded").toBool();});
             require(doc->findChild<QSpinBox*>("frameNumber")->maximum()==2,"manifest frame count");
-            const auto w=QCoreApplication::applicationDirPath()+"/pp_image.exe";
+            const auto w=pp::workerPath("pp_image");
             auto render=[&](const QString& path,int frame,const QString& file){
                 QProcess p;p.start(w,{"preview",path,file,"frame",QString::number(frame)});require(p.waitForFinished(20000)&&p.exitCode()==0,"sequence preview");return QImage(file);
             };
@@ -2314,7 +2315,7 @@ int main(int argc,char** argv) {
             until([&]{return lookup->property("matchedFrame").toInt()==5&&recording->property("loaded").toBool();});
             require(recording->findChild<QSpinBox*>("frameNumber")->value()==5,"UTC navigation wrong frame");
             const auto path=dir.filePath("capture.ppsegments");
-            QProcess job;const auto exe=QCoreApplication::applicationDirPath()+"/pp_image.exe";
+            QProcess job;const auto exe=pp::workerPath("pp_image");
             auto run=[&](const QStringList& args){job.start(exe,args);require(job.waitForFinished(20000),"segment worker timeout");return job.exitCode();};
             require(run({"segment-plan",src,path,"seconds","1"})==0,"segment plan failed");
             const auto plan=readSegmentPlan(path);
@@ -2524,14 +2525,14 @@ int main(int argc,char** argv) {
             int serial=0;
             auto expected=[&](QVariantMap first,QVariantMap last){
                 auto apply=[&](const QString& input,const QString& output,const QVariantMap& params){
-                    QProcess p;p.start(QCoreApplication::applicationDirPath()+"/pp_image.exe",argumentsFor(*stretch,input,output,params));
+                    QProcess p;p.start(pp::workerPath("pp_image"),argumentsFor(*stretch,input,output,params));
                     require(p.waitForFinished(30000)&&p.exitCode()==0,"reference process failed");
                 };
                 const QString prefix=dir.filePath(QString::number(++serial));apply(a,prefix+".fits",first);
                 // BMP preview uses the linear intensity quantized directly to 8 bits.
                 const QString bmp=prefix+".bmp";QProcess p;
                 const QString full=prefix+"-end.fits";apply(prefix+".fits",full,last);
-                p.start(QCoreApplication::applicationDirPath()+"/pp_image.exe",{"preview",full,bmp});
+                p.start(pp::workerPath("pp_image"),{"preview",full,bmp});
                 require(p.waitForFinished(30000)&&p.exitCode()==0,"reference preview failed");return QImage(bmp).pixelColor(0,0);
             };
             const auto first=expected(early,late);until([&]{return preview&&preview->property("loaded").toBool()&&actual()==first;});

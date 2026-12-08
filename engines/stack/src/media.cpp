@@ -1,5 +1,10 @@
 #include "media.h"
+#include "native_paths.h"
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <QProcess>
+#endif
 #include <chrono>
 #include <cstddef>
 #include <cstring>
@@ -9,6 +14,7 @@
 
 namespace sms {
 namespace {
+#ifdef _WIN32
 class Handle {
     HANDLE value=INVALID_HANDLE_VALUE;
 public:
@@ -40,7 +46,8 @@ std::wstring commandLine(const fs::path& exe,const std::vector<std::wstring>& ar
     return command;
 }
 
-fs::path findTool(const wchar_t* name){
+fs::path findTool(const wchar_t* tool){
+    const std::wstring name=std::wstring(tool)+L".exe";
     wchar_t executable[32768];
     DWORD n=GetModuleFileNameW(nullptr,executable,DWORD(std::size(executable)));
     if(n&&n<std::size(executable)){
@@ -66,13 +73,29 @@ fs::path findTool(const wchar_t* name){
     }
     throw std::runtime_error(utf8(name)+": install next to SunMoonStack or place it on PATH");
 }
+#else
+fs::path findTool(const wchar_t* name) {
+    const auto tool = pp::mediaTool(QString::fromWCharArray(name));
+    if (tool.isEmpty())
+        throw std::runtime_error(utf8(name) + ": install FFmpeg or place it on PATH");
+    return fs::path(QFile::encodeName(tool).constData());
+}
+
+QStringList nativeArguments(const std::vector<std::wstring>& arguments) {
+    QStringList result;
+    result.reserve(qsizetype(arguments.size()));
+    for (const auto& argument : arguments)
+        result.append(QString::fromStdWString(argument));
+    return result;
+}
+#endif
 
 fs::path temporaryDirectory(){
     static std::atomic<uint64_t> serial=0;
     auto root=fs::temp_directory_path();
     auto now=std::chrono::steady_clock::now().time_since_epoch().count();
     for(int attempt=0;attempt<10;++attempt){
-        auto name=L"SunMoonStack-"+std::to_wstring(GetCurrentProcessId())+L"-"+
+        auto name=L"SunMoonStack-"+std::to_wstring(QCoreApplication::applicationPid())+L"-"+
             std::to_wstring(now)+L"-"+std::to_wstring(++serial);
         auto folder=root/name;
         if(fs::create_directory(folder))return folder;
@@ -83,6 +106,7 @@ fs::path temporaryDirectory(){
 void runTool(const fs::path& exe,const std::vector<std::wstring>& arguments,
              const fs::path& stdoutPath,const fs::path& logPath,bool append,std::atomic<bool>* cancel){
     if(cancel&&cancel->load())throw std::runtime_error("Cancelled");
+#ifdef _WIN32
     SECURITY_ATTRIBUTES security{sizeof(security),nullptr,TRUE};
     Handle input(CreateFileW(L"NUL",GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,&security,OPEN_EXISTING,0,nullptr));
     Handle output(CreateFileW(stdoutPath.c_str(),GENERIC_WRITE,0,&security,append?OPEN_EXISTING:CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr));
@@ -126,7 +150,26 @@ void runTool(const fs::path& exe,const std::vector<std::wstring>& arguments,
         }
     }
     DWORD code=1;
-    if(!GetExitCodeProcess(child,&code)||code){
+    const bool failed=!GetExitCodeProcess(child,&code)||code;
+#else
+    QProcess process;
+    process.setWorkingDirectory(pp::fileName(exe.parent_path()));
+    process.setStandardInputFile(QProcess::nullDevice());
+    process.setStandardOutputFile(pp::fileName(stdoutPath),append?QIODevice::Append:QIODevice::Truncate);
+    process.setStandardErrorFile(pp::fileName(logPath));
+    process.start(pp::fileName(exe),nativeArguments(arguments),QIODevice::ReadOnly);
+    if(!process.waitForStarted(5000))
+        throw std::runtime_error("Cannot launch FFmpeg tool: "+process.errorString().toStdString());
+    while(process.state()!=QProcess::NotRunning&&!process.waitForFinished(100)){
+        if(cancel&&cancel->load()){
+            process.kill();
+            process.waitForFinished(5000);
+            throw std::runtime_error("Cancelled");
+        }
+    }
+    const bool failed=process.exitStatus()!=QProcess::NormalExit||process.exitCode()!=0;
+#endif
+    if(failed){
         std::ifstream log(logPath,std::ios::binary);
         std::string message(2048,'\0');
         log.read(message.data(),std::streamsize(message.size()));
@@ -158,8 +201,8 @@ DecodedVideo::~DecodedVideo(){
 }
 
 std::unique_ptr<DecodedVideo> decodeVideo(const fs::path& input,std::atomic<bool>* cancel){
-    auto ffprobe=findTool(L"ffprobe.exe");
-    auto ffmpeg=findTool(L"ffmpeg.exe");
+    auto ffprobe=findTool(L"ffprobe");
+    auto ffmpeg=findTool(L"ffmpeg");
     auto video=std::make_unique<DecodedVideo>();
     video->directory=temporaryDirectory();
     auto probe=video->directory/"probe.txt";
@@ -219,22 +262,39 @@ std::unique_ptr<DecodedVideo> decodeVideo(const fs::path& input,std::atomic<bool
 
 static uint32_t launchApplication(const fs::path& program,const std::vector<std::wstring>& arguments,const fs::path& directory={}){
     auto executable=fs::absolute(program);
+    auto working=directory.empty()?executable.parent_path():directory;
+#ifdef _WIN32
     if(!fs::is_regular_file(executable)||_wcsicmp(executable.extension().c_str(),L".exe"))
         throw std::runtime_error("Choose an installed .exe");
     auto command=commandLine(executable,arguments);
     STARTUPINFOW startup{};
     startup.cb=sizeof(startup);
     PROCESS_INFORMATION process{};
-    auto working=directory.empty()?executable.parent_path():directory;
     if(!CreateProcessW(executable.c_str(),command.data(),nullptr,nullptr,FALSE,0,nullptr,
                        working.c_str(),&startup,&process))
         throw std::runtime_error("Could not start the selected application (Windows error "+std::to_string(GetLastError())+")");
     CloseHandle(process.hThread);
     CloseHandle(process.hProcess);
     return process.dwProcessId;
+#else
+    const QFileInfo info(pp::fileName(executable));
+    if(!info.isFile()||!info.isExecutable())
+        throw std::runtime_error("Choose a native executable");
+    qint64 pid=0;
+    if(!QProcess::startDetached(info.absoluteFilePath(),nativeArguments(arguments),pp::fileName(working),&pid))
+        throw std::runtime_error("Could not start the selected application");
+    return uint32_t(pid);
+#endif
 }
 void openWithApplication(const fs::path& program,const fs::path& image){
     if(!fs::is_regular_file(image))throw std::runtime_error("Exported image is missing");
+#ifdef __APPLE__
+    if(fs::is_directory(program)&&program.extension()==".app"){
+        if(!QProcess::startDetached("/usr/bin/open",{"-a",pp::fileName(fs::absolute(program)),pp::fileName(fs::absolute(image))}))
+            throw std::runtime_error("Could not open the image with the selected application");
+        return;
+    }
+#endif
     launchApplication(program,{fs::absolute(image).wstring()});
 }
 uint32_t launchDeTeCt(const fs::path& program,const fs::path& recording){

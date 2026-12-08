@@ -1,4 +1,5 @@
 #include "workspace.h"
+#include "native_paths.h"
 #include "workspace_state.h"
 #include "process_job.h"
 #include "workspace_support.h"
@@ -179,7 +180,7 @@ void Workspace::compareStackResults(const QString& left,const QString& right){
             job->deleteLater();
         });
         connect(job,&QProcess::errorOccurred,pane,[job,status](QProcess::ProcessError error){if(error==QProcess::FailedToStart){status->setText(job->errorString());job->deleteLater();}});
-        job->start(executable("pp_image"),{"preview",path,target,"native","1"});
+        job->start(pp::workerPath("pp_image"),{"preview",path,target,"native","1"});
     }
     auto syncing=std::make_shared<bool>(false);
     for(int i=0;i<2;++i){

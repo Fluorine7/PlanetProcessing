@@ -16,9 +16,19 @@
 #include <iostream>
 
 namespace {
+QString bundledFile(const QString& relativePath){
+    const QDir executableDirectory(QCoreApplication::applicationDirPath());
+#ifdef Q_OS_MACOS
+    const auto resource=executableDirectory.filePath("../Resources/"+relativePath);
+    if(QFileInfo(resource).isFile())return QDir::cleanPath(resource);
+#endif
+    const auto path=executableDirectory.filePath(relativePath);
+    if(QFileInfo(path).isFile())return path;
+    return QDir(QStringLiteral(PP_SOURCE_DIR)).filePath(relativePath);
+}
+
 void openHelpFile(QWidget* parent,const QString& relativePath){
-    auto path=QDir(QCoreApplication::applicationDirPath()).filePath(relativePath);
-    if(!QFileInfo(path).isFile())path=QDir(QStringLiteral(PP_SOURCE_DIR)).filePath(relativePath);
+    const auto path=bundledFile(relativePath);
     if(!QFileInfo(path).isFile()||!QDesktopServices::openUrl(QUrl::fromLocalFile(path)))
         QMessageBox::information(parent,"打开帮助文件","无法打开 "+QDir::toNativeSeparators(path));
 }
@@ -252,7 +262,7 @@ Workspace::Workspace(const QString& settingsPath) : settings(settingsPath,QSetti
     });
     addRecentMenu(fileMenu,"最近打开的素材","recentAssetFiles");
     addRecentMenu(fileMenu,"最近打开的工作区","recentWorkspaceFiles");
-    const auto example=QDir(QCoreApplication::applicationDirPath()).filePath("examples/木星实拍/木星处理.ppworkspace");
+    const auto example=bundledFile("examples/木星实拍/木星处理.ppworkspace");
     if(QFileInfo::exists(example))fileMenu->addAction("打开木星实拍示例",this,[this,example]{openAsset(example);});
     auto* saveWs=fileMenu->addAction("保存工作区",this,[this]{saveWorkspaceDialog(false);},QKeySequence::Save);
     fileMenu->addAction("工作区另存为…",this,[this]{saveWorkspaceDialog(true);},QKeySequence(Qt::CTRL|Qt::SHIFT|Qt::Key_S));

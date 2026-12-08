@@ -1,9 +1,11 @@
+#ifndef _WIN32
+#include "cli_arguments.h"
+#endif
 #include "core.h"
 #include "media.h"
 #include "session.h"
 #include "workflow.h"
 #include "capture_metadata.h"
-#include <windows.h>
 #include <chrono>
 #include <fstream>
 #include <iostream>
@@ -34,7 +36,7 @@ static void writeSer(const fs::path& path,const std::vector<Image>& frames,int c
     expect(bool(file),"SER fixture write failed");
 }
 
-int wmain(int argc,wchar_t** argv){
+static int run(int argc,wchar_t** argv){
     try{
         if(argc==4&&std::wstring_view(argv[1])==L"-automatic"&&std::wstring_view(argv[2])==L"-noreprocessing"){
             SerReader input(argv[3]);
@@ -242,3 +244,11 @@ int wmain(int argc,wchar_t** argv){
         return 1;
     }
 }
+
+#ifdef _WIN32
+int wmain(int argc,wchar_t** argv){
+    return run(argc,argv);
+}
+#else
+int main(int argc,char** argv){return pp::runWithWideArguments(argc,argv,run);}
+#endif

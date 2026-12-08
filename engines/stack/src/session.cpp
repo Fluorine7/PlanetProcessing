@@ -1,5 +1,8 @@
 #include "session.h"
+#include "native_paths.h"
+#ifdef _WIN32
 #include <windows.h>
+#endif
 #include <fstream>
 #include <iomanip>
 #include <map>
@@ -14,6 +17,7 @@ std::string trim(std::string text){
     return text.substr(first,last-first+1);
 }
 std::wstring decodePath(const std::string& bytes){
+#ifdef _WIN32
     if(bytes.empty())return {};
     if(MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,bytes.data(),int(bytes.size()),nullptr,0))
         return wide(bytes);
@@ -21,6 +25,9 @@ std::wstring decodePath(const std::string& bytes){
     std::wstring result(count,L'\0');
     MultiByteToWideChar(CP_ACP,0,bytes.data(),int(bytes.size()),result.data(),count);
     return result;
+#else
+    return wide(bytes);
+#endif
 }
 bool affirmative(const std::string& value){return value=="True"||value=="true"||value=="1";}
 std::string truth(bool value){return value?"True":"False";}
@@ -458,11 +465,12 @@ void writeAs4Session(const fs::path& path,const SerInfo& info,const Options& o,c
     for(const auto& point:points)file<<"  ap "<<point.size<<" "<<point.x<<" "<<point.y<<"\r\n";
     file<<"\r\nFooter\r\n</AutoStakkert>\r\n";
     auto data=file.str();
-    HANDLE output=CreateFileW(path.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
-    if(output==INVALID_HANDLE_VALUE)throw std::runtime_error("AS4 session output exists or cannot be created");
-    DWORD written=0;
-    bool success=WriteFile(output,data.data(),DWORD(data.size()),&written,nullptr)&&written==data.size();
-    CloseHandle(output);
-    if(!success){DeleteFileW(path.c_str());throw std::runtime_error("Cannot write AS4 session");}
+    QFile output(pp::fileName(path));
+    if(!output.open(QIODevice::WriteOnly|QIODevice::NewOnly))
+        throw std::runtime_error("AS4 session output exists or cannot be created");
+    if(output.write(data.data(),qint64(data.size()))!=qint64(data.size())||!output.flush()){
+        output.remove();
+        throw std::runtime_error("Cannot write AS4 session");
+    }
 }
 }

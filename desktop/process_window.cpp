@@ -1,4 +1,5 @@
 #include "workspace.h"
+#include "native_paths.h"
 #include "workspace_state.h"
 #include "workspace_support.h"
 #include "catalog_consolidation.h"
@@ -903,7 +904,7 @@ QMdiSubWindow* Workspace::openTool(const Tool& tool,const QVariantMap& preset,co
         proc->setWorkingDirectory(job);
         if(modes)modes->setEnabled(false);
         const auto cancel=[stop]{stop->click();};
-        if(queueProcessing(*proc,executable(engineName(jobTool.engine)),args,{jobTool.name,path,cancel,cancel})){
+        if(queueProcessing(*proc,pp::workerPath(engineName(jobTool.engine)),args,{jobTool.name,path,cancel,cancel})){
             state->setText("正在排队…");jobProgress->updateProgress({"等待处理任务"});
         }
         note(jobTool.name+"  ·  "+QFileInfo(path).fileName());

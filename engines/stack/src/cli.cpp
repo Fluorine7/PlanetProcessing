@@ -6,12 +6,20 @@
 #include "media.h"
 #include "capture_metadata.h"
 #include "observation.h"
+#include "native_paths.h"
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include "cli_arguments.h"
+#endif
 #include <iostream>
 #include <fstream>
 #include <sstream>
 #include <chrono>
 using namespace sms;
+static bool hasExtension(const fs::path& path,const char* extension) {
+    return pp::fileName(path.extension()).compare(QLatin1String(extension),Qt::CaseInsensitive)==0;
+}
 static std::vector<float> floats(const std::string& s){std::vector<float> out;std::stringstream stream(s);std::string t;while(std::getline(stream,t,',')){size_t n=0;float v=std::stof(t,&n);if(n!=t.size()||!std::isfinite(v))throw std::runtime_error("Invalid numeric list");out.push_back(v);}return out;}
 static int integer(const std::string& s){size_t n=0;int v=std::stoi(s,&n);if(n!=s.size())throw std::runtime_error("Expected integer");return v;}
 static void help(){std::cout<<"SunMoonStack "<<version<<R"( - C++20 astronomical stacking
@@ -83,7 +91,7 @@ static int locateTime(const fs::path& path,const std::string& utc,const std::str
     const auto target=parseUtc(utc);
     if(!validUtcTicks(target))throw std::runtime_error("请输入有效的 UTC，例如 2026-12-01T22:15:06.1234567Z");
     if(mode!="nearest"&&mode!="before"&&mode!="after")throw std::runtime_error("未知的 UTC 查找方式");
-    if(_wcsicmp(path.extension().c_str(),L".ser"))throw std::runtime_error("按 UTC 查找需要原始 SER 录像");
+    if(!hasExtension(path,".ser"))throw std::runtime_error("按 UTC 查找需要原始 SER 录像");
     SerReader reader(path);
     if(!reader.info.hasTimestamps)throw std::runtime_error("原录像没有逐帧 UTC");
     uint64_t bestDistance=UINT64_MAX,bestTime=0,first=UINT64_MAX,last=0,matches=0,valid=0;
@@ -103,8 +111,8 @@ static int locateTime(const fs::path& path,const std::string& utc,const std::str
         <<",\"equally_close\":"<<matches<<",\"valid\":"<<valid<<",\"frames\":"<<reader.info.frames<<",\"outside_range\":"<<(target<first||target>last?"true":"false")<<"}\n";
     return 0;
 }
-int wmain(int argc,wchar_t** argv){
-    SetConsoleOutputCP(CP_UTF8);try{
+static int run(int argc,wchar_t** argv){
+    try{
         if(argc<3){help();return argc==2?0:2;}std::string command=utf8(argv[1]);fs::path source=argv[2];Options o;
         if(command=="locate-time"){
             if(argc<4||argc>5)throw std::runtime_error("Use: sms_cli locate-time input.ser UTC [nearest|before|after]");
@@ -117,7 +125,7 @@ int wmain(int argc,wchar_t** argv){
         int referenceSampleLimit=0;
         bool reverseFieldRotation=false;
         bool stabilized=false,explicitOutput=false;
-        if(!_wcsicmp(source.extension().c_str(),L".as3"))sessionPath=source;
+        if(hasExtension(source,".as3"))sessionPath=source;
         if(argc>3&&std::wstring_view(argv[3])==L"--as3"){
             if(argc<5||!sessionPath.empty())throw std::runtime_error("Specify one AS4 session");
             sessionPath=argv[4];
@@ -126,7 +134,7 @@ int wmain(int argc,wchar_t** argv){
         if(!sessionPath.empty()){
             if(command=="batch")throw std::runtime_error("Use stack <session.as3> or specify a single input with --as3");
             auto session=readAs4Session(sessionPath);
-            if(!_wcsicmp(source.extension().c_str(),L".as3")){
+            if(hasExtension(source,".as3")){
                 if(session.sources.size()!=1)throw std::runtime_error("Choose a recording explicitly with <input> --as3 <session>");
                 source=session.sources.front();
             }
@@ -337,7 +345,7 @@ int wmain(int argc,wchar_t** argv){
             for(size_t i=0;i<paths.size();++i){
                 Options job=o;
                 auto relative=fs::relative(paths[i],source);
-                if(!_wcsicmp(relative.extension().c_str(),L".ser")){
+                if(hasExtension(relative,".ser")){
                     auto stem=relative;
                     stem.replace_extension();
                     if(!fs::exists(source/stem))relative=std::move(stem);
@@ -363,3 +371,12 @@ int wmain(int argc,wchar_t** argv){
         throw std::runtime_error("Unknown command: "+command);
     }catch(const std::exception& e){std::cerr<<"ERROR: "<<e.what()<<"\n";return 1;}
 }
+
+#ifdef _WIN32
+int wmain(int argc,wchar_t** argv){
+    SetConsoleOutputCP(CP_UTF8);
+    return run(argc,argv);
+}
+#else
+int main(int argc,char** argv){return pp::runWithWideArguments(argc,argv,run);}
+#endif

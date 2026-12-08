@@ -1,4 +1,5 @@
 #include "preview_window.h"
+#include "native_paths.h"
 #include "display_stf.h"
 #include "core.h"
 #include "image_view.h"
@@ -893,7 +894,7 @@ void PreviewWindow::startPending(){
         jobProgress->start();
         jobProgress->updateProgress({"正在计算预览"});
     }
-    process.start(QDir(QCoreApplication::applicationDirPath()).filePath("pp_image.exe"),job);
+    process.start(pp::workerPath("pp_image"),job);
 }
 void PreviewWindow::closeEvent(QCloseEvent* event){
     clearPoints();

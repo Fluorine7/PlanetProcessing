@@ -1,4 +1,5 @@
 #include "workspace.h"
+#include "native_paths.h"
 #include "workspace_state.h"
 #include "workspace_support.h"
 #include "process_drag.h"
@@ -469,7 +470,7 @@ void Workspace::openAsset(const QString& path,bool recordRecent){
                     info->setText("读取失败  "+(error.isEmpty()?QString("预览文件无效"):error));note(info->text());
                 }else present(reply,std::move(raster),full,automatic,"cli");
             });
-            proc->start(executable("pp_image"),args);
+            proc->start(pp::workerPath("pp_image"),args);
         };
         if(!service){fallback();return;}
         render->id=service->send(request,[=](const QJsonObject& reply){
@@ -617,5 +618,5 @@ void Workspace::exportImage(){
         proc->deleteLater();
     });
     connect(proc,&QProcess::errorOccurred,this,[this,proc,destination,overwrite](QProcess::ProcessError e){if(e==QProcess::FailedToStart){if(overwrite)QFile::remove(destination);note(proc->errorString());proc->deleteLater();}});
-    proc->start(executable("pp_image"),{"convert",source,destination});
+    proc->start(pp::workerPath("pp_image"),{"convert",source,destination});
 }
