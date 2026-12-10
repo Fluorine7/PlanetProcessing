@@ -15,55 +15,76 @@
 namespace {
 // Keep project-local assets movable with their workspace. Observing drives can
 // be mounted independently, so leave paths outside the project directory absolute.
-QString storedPath(const QDir& base,const QString& path,bool reading){
+using SavedPath = std::function<QString(const QString&)>;
+QString storedPath(const QDir& base,QString path,bool reading,const SavedPath& durable={}){
+    if(durable)path=durable(path);
     if(path.trimmed().isEmpty())return {};
     if(reading)return QDir::cleanPath(base.absoluteFilePath(path));
     const auto absolute=QFileInfo(path).absoluteFilePath(),relative=base.relativeFilePath(absolute);
     return relative==".."||relative.startsWith("../")?absolute:relative;
 }
-QVariantMap mapParameters(const Tool& tool,QVariantMap params,const QDir& base,bool reading){
-    for(const auto& f:tool.fields)if(f.file&&params.contains(f.key))params[f.key]=storedPath(base,params[f.key].toString(),reading);
-    if(tool.id=="analyze"&&params.contains("ranking"))params["ranking"]=storedPath(base,params["ranking"].toString(),reading);
+QVariantMap mapParameters(const Tool& tool,QVariantMap params,const QDir& base,bool reading,const SavedPath& durable={}){
+    for(const auto& f:tool.fields)if(f.file&&params.contains(f.key))params[f.key]=storedPath(base,params[f.key].toString(),reading,durable);
+    if(tool.id=="analyze"&&params.contains("ranking"))params["ranking"]=storedPath(base,params["ranking"].toString(),reading,durable);
     if(tool.id=="script-as4"&&params.contains("excluded-source"))
-        params["excluded-source"]=storedPath(base,params["excluded-source"].toString(),reading);
+        params["excluded-source"]=storedPath(base,params["excluded-source"].toString(),reading,durable);
+    if(tool.id=="process-container")for(const auto* key:{"source","previousStack"})if(params.contains(key))
+        params[key]=storedPath(base,params[key].toString(),reading,durable);
     if(tool.id=="image-container"){
         for(const auto* key:{"images","results"})if(params.contains(key)){
             auto items=params.value(key).toList();
-            for(auto& item:items){auto row=item.toMap();row["path"]=storedPath(base,row.value("path").toString(),reading);item=row;}
+            for(auto& item:items){auto row=item.toMap();row["path"]=storedPath(base,row.value("path").toString(),reading,durable);item=row;}
+            if(durable)items.removeIf([](const QVariant& item){return item.toMap().value("path").toString().isEmpty();});
             params[key]=items;
         }
-    }else if(tool.id=="process-container"){
+    }
+    if(tool.id=="process-container"||tool.id=="image-container"){
         auto steps=params.value("steps").toList();
         for(auto& item:steps){
             auto row=item.toMap();const auto* step=findTool(row.value("id").toString());
-            if(step&&!step->command.isEmpty())row["values"]=mapParameters(*step,row.value("values").toMap(),base,reading);
+            if(step&&!step->command.isEmpty())row["values"]=mapParameters(*step,row.value("values").toMap(),base,reading,durable);
+            auto modes=row.value("modes").toMap();
+            for(auto it=modes.begin();it!=modes.end();++it)if(auto* mode=findTool(it.key()))
+                it.value()=mapParameters(*mode,it.value().toMap(),base,reading,durable);
+            if(!modes.isEmpty())row["modes"]=modes;
             item=row;
         }
-        params["steps"]=steps;
+        if(params.contains("steps"))params["steps"]=steps;
     }
     return params;
 }
-QVariantList mapPins(QVariantList pins,const QDir& base,bool reading){
-    for(auto& item:pins){auto p=item.toMap();if(auto* t=findTool(p.value("id").toString()))p["params"]=mapParameters(*t,p.value("params").toMap(),base,reading);item=p;}
+QVariantList mapPins(QVariantList pins,const QDir& base,bool reading,const SavedPath& durable={}){
+    for(auto& item:pins){auto p=item.toMap();if(auto* t=findTool(p.value("id").toString()))p["params"]=mapParameters(*t,p.value("params").toMap(),base,reading,durable);item=p;}
     return pins;
 }
-QVariantMap captureWindow(QMdiSubWindow* w,const QDir& base){
+QVariantMap captureWindow(QMdiSubWindow* w,const QDir& base,const SavedPath& durable={}){
     if(const auto* doc=dynamic_cast<AssetWindow*>(w)){
         QVariantList revisions;const auto frame=doc->findChild<QSpinBox*>("frameNumber")->value();
+        int revision=0;
         for(int i=0;i<doc->history.size();++i){const auto& r=doc->history[i];
-            revisions<<QVariantMap{{"path",storedPath(base,r.path,false)},{"title",r.title},{"frame",i==doc->revision?frame:r.frame}};
+            const auto path=storedPath(base,r.path,false,durable);
+            if(path.isEmpty())continue;
+            if(i<=doc->revision)revision=int(revisions.size());
+            revisions<<QVariantMap{{"path",path},{"title",r.title},{"frame",i==doc->revision?frame:r.frame}};
         }
+        if(revisions.isEmpty())return {};
         const auto* picture=static_cast<ImageView*>(doc->findChild<QWidget*>("picture"));
-        return {{"kind","image"},{"original",doc->property("originalName")},{"alias",doc->property("assetAlias").toString()},{"revisions",revisions},{"revision",doc->revision},
+        return {{"kind","image"},{"original",doc->property("originalName")},{"alias",doc->property("assetAlias").toString()},{"revisions",revisions},{"revision",revision},
             {"view",doc->property("pendingView").isValid()?doc->property("pendingView"):picture->viewState()}};
     }
     for(const auto* child:w->children())if(const auto* form=dynamic_cast<const FormState*>(child)){
         const auto* selector=w->findChild<AssetInput*>("input");
-        return {{"kind","process"},{"id",form->id},{"params",mapParameters(*findTool(form->id),form->capture(),base,false)},
-            {"input",storedPath(base,selector?selector->path():QString(),false)},{"holdInput",selector&&selector->hasHeldPath()}};
+        if(form->id=="finishing")
+            return {{"kind","finishing"},{"params",mapParameters(*findTool("process-container"),form->capture(),base,false,durable)},
+                    {"input",storedPath(base,selector->path(),false,durable)},
+                    {"output",storedPath(base,w->property("exportPath").toString(),false,durable)}};
+        return {{"kind","process"},{"id",form->id},{"params",mapParameters(*findTool(form->id),form->capture(),base,false,durable)},
+            {"input",storedPath(base,selector?selector->path():QString(),false,durable)},{"holdInput",selector&&selector->hasHeldPath()}};
     }
-    for(const auto* key:{"rankingReport","segmentPlan","measurementPath","solarTransitRecord"})if(w->property(key).isValid())
-        return {{"kind",key},{"path",storedPath(base,w->property(key).toString(),false)}};
+    for(const auto* key:{"rankingReport","segmentPlan","measurementPath","solarTransitRecord"})if(w->property(key).isValid()){
+        const auto path=storedPath(base,w->property(key).toString(),false,durable);
+        if(!path.isEmpty())return {{"kind",key},{"path",path}};
+    }
     return {};
 }
 void collectOpenPaths(const QVariant& value,const QDir& base,QStringList& paths){
@@ -98,6 +119,7 @@ ResultCacheReferences Workspace::resultCacheReferences() const{
     const QDir base=QDir::current();
     for(auto* w:area->subWindowList()){
         collectOpenPaths(captureWindow(w,base),base,references.openAssets);
+        references.openAssets.append(w->property("stackResultPaths").toStringList());
         for(const char* key:{"asset","source","rankingFile"}){
             const auto path=w->property(key).toString();
             if(!path.isEmpty()&&QFileInfo::exists(path))references.openAssets<<QFileInfo(path).absoluteFilePath();
@@ -116,10 +138,19 @@ ResultCacheReferences Workspace::resultCacheReferences() const{
     return references;
 }
 
-bool Workspace::saveWorkspace(const QString& path,QString& error){
+bool Workspace::saveWorkspace(const QString& path,QString& error,int* temporaryCount){
+    if(session.contains(path)){error="请选择会话临时目录以外的位置保存工作区";return false;}
+    QSet<QString> skipped;
+    const SavedPath durable=[&](const QString& value){
+        if(!session.contains(value))return value;
+        const auto exported=exportedCopies.value(QFileInfo(value).canonicalFilePath());
+        if(QFileInfo(exported).isFile())return exported;
+        skipped.insert(value);
+        return QString();
+    };
     const auto base=QFileInfo(path).absoluteDir();QVariantList windows;
     for(auto* w:area->subWindowList(QMdiArea::StackingOrder)){
-        auto entry=captureWindow(w,base);if(entry.isEmpty())continue;
+        auto entry=captureWindow(w,base,durable);if(entry.isEmpty())continue;
         auto rect=w->geometry();
         if (w->isMinimized() || w->isShaded() || w->isMaximized()) {
             const auto expanded = w->property("expandedGeometry").toRect();
@@ -132,9 +163,10 @@ bool Workspace::saveWorkspace(const QString& path,QString& error){
         entry["active"]=w==area->activeSubWindow();windows<<entry;
     }
     const auto bytes=QJsonDocument::fromVariant(QVariantMap{{"format","PlanetProcessing workspace"},{"version",1},{"windows",windows},
-        {"lastAsset",storedPath(base,selectedAsset(),false)},{"pins",mapPins(pinStates(),base,false)}}).toJson(QJsonDocument::Indented);
+        {"lastAsset",storedPath(base,selectedAsset(),false,durable)},{"pins",mapPins(pinStates(),base,false,durable)}}).toJson(QJsonDocument::Indented);
     QSaveFile f(path);
     if(!f.open(QIODevice::WriteOnly)||f.write(bytes)!=bytes.size()||!f.commit()){error=f.errorString();return false;}
+    if(temporaryCount)*temporaryCount=int(skipped.size());
     rememberWorkspace(path);
     return true;
 }
@@ -168,6 +200,12 @@ bool Workspace::loadWorkspace(const QString& path,QString& message){
                 if(!alias.isEmpty())doc->setProperty("assetAlias",alias);
                 doc->setProperty("pendingView",entry.value("view"));if(rev.frame!=1)doc->display(rev.path,rev.frame);w=doc;
             }
+        }else if(kind=="finishing"){
+            const auto input=resolve(entry.value("input"));
+            if(!input.isEmpty()&&!available(input))continue;
+            auto params=mapParameters(*findTool("process-container"),entry.value("params").toMap(),base,true);
+            params["output"]=resolve(entry.value("output"));
+            w=openFinishing(input,params);
         }else if(kind=="process"){
             auto params=entry.value("params").toMap();const auto input=resolve(entry.value("input"));
             const auto* t=restoreTool(entry.value("id").toString(),params,input);if(!t)continue;

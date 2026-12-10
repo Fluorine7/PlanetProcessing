@@ -9,6 +9,7 @@
 #include "preview_window.h"
 #include "display_stf.h"
 #include "process_job.h"
+#include "processing_queue.h"
 #include "core.h"
 #include <QtWidgets>
 #include <QJsonDocument>
@@ -179,7 +180,7 @@ void Workspace::openAsset(const QString& path,bool recordRecent){
         QString message;if(loadWorkspace(path,message))settings.setValue("sessionDirectory",QFileInfo(path).absolutePath());
         note(message);return;
     }
-    if(recordRecent&&QFileInfo::exists(path))
+    if(recordRecent&&!session.contains(path)&&QFileInfo::exists(path))
         rememberRecent("recentAssetFiles",QFileInfo(path).absoluteFilePath());
     if(path.endsWith(".ppsegments",Qt::CaseInsensitive)){segmentTable(path);return;}
     if(path.endsWith(".pptransits",Qt::CaseInsensitive)){solarTransitReview(path);return;}
@@ -203,6 +204,7 @@ void Workspace::openAsset(const QString& path,bool recordRecent){
     auto* stackRecording=new QPushButton("对齐与叠加…");stackRecording->setObjectName("openStackWorkspace");nav->addWidget(stackRecording);
     auto* ephemeris=new QPushButton("此帧星历");ephemeris->setObjectName("currentFrameEphemeris");nav->addWidget(ephemeris);
     auto* coverage=new QPushButton("查看覆盖图");coverage->setObjectName("openCoverage");nav->addWidget(coverage);
+    auto* handoff=new QPushButton("用于科学序列…");handoff->setObjectName("useCalibrationProduct");nav->addWidget(handoff);
     auto* measurement=new QPushButton("查看测量表");measurement->setObjectName("openMeasurements");nav->addWidget(measurement);
     connect(measurement,&QPushButton::clicked,pane,[this,measurement]{showMeasurementTable(measurement->property("path").toString());});
     connect(coverage,&QPushButton::clicked,pane,[this,coverage]{const auto path=coverage->property("path").toString();if(QFileInfo::exists(path))openAsset(path);});
@@ -246,6 +248,7 @@ void Workspace::openAsset(const QString& path,bool recordRecent){
     linkButton->setCheckable(true);linkButton->setToolTip("勾选后与其他已开启「同步」的图像窗口联动缩放与平移");
     foot->addWidget(linkButton);
     auto* window=new AssetWindow;
+    connect(handoff,&QPushButton::clicked,pane,[this,window]{useCalibrationProduct(window->property("asset").toString());});
     auto* stfShortcut=new QShortcut(QKeySequence(Qt::CTRL|Qt::Key_A),pane);
     stfShortcut->setContext(Qt::WidgetWithChildrenShortcut);
     connect(stfShortcut,&QShortcut::activated,stfButton,&QToolButton::toggle);
@@ -291,7 +294,16 @@ void Workspace::openAsset(const QString& path,bool recordRecent){
         });
         auto* saveAction=new QAction("图像另存为…",menu);
         connect(saveAction,&QAction::triggered,pane,[this,window]{
-            lastAsset=window;exportImage();
+            exportImagePath(window->property("asset").toString());
+        });
+        auto* finishAction=new QAction("图像精修…",menu);
+        finishAction->setObjectName("finishAssetMenu");
+        connect(menu,&QMenu::aboutToShow,pane,[window,finishAction]{
+            finishAction->setVisible(isImage(window->property("asset").toString()));
+        });
+        connect(finishAction,&QAction::triggered,pane,[this,window]{
+            const auto path=window->property("asset").toString();
+            if(isImage(path))openFinishing(path);
         });
         if(!menu->actions().isEmpty()){
             auto* first=menu->actions().front();
@@ -302,10 +314,11 @@ void Workspace::openAsset(const QString& path,bool recordRecent){
             menu->insertAction(first,fitAction);
             menu->insertAction(first,statsAction);
             menu->insertAction(first,fitsHeaderAction);
+            menu->insertAction(first,finishAction);
             menu->insertAction(first,saveAction);
             menu->insertSeparator(first);
         }else{
-            menu->addActions({rename,copyImage,actualAction,fitAction,statsAction,fitsHeaderAction,saveAction});
+            menu->addActions({rename,copyImage,actualAction,fitAction,statsAction,fitsHeaderAction,finishAction,saveAction});
         }
     }
     picture->stepFrame=[slider](int delta){
@@ -321,12 +334,7 @@ void Workspace::openAsset(const QString& path,bool recordRecent){
     window->setWindowTitle(QFileInfo(source).fileName());window->resize(520,410);
     connect(window,&QObject::destroyed,this,[this]{QTimer::singleShot(0,this,&Workspace::syncAssets);});
     connect(stackRecording,&QPushButton::clicked,pane,[this,window]{
-        const auto path=window->property("asset").toString();
-        const auto name=QFileInfo(path).completeBaseName();
-        const auto body=observationBody(window->property("observedObject").toString()+" "+name);
-        const bool surface=body=="Moon"||body=="Sun"||name=="月亮";
-        const auto preset=surface?QVariantMap{{"target","surface"},{"selection","对齐点局部择优"}}:QVariantMap{};
-        openTool(*findTool("script-as4"),preset,path);
+        openStackingWorkspace(window->property("asset").toString());
     });
     connect(extract,&QPushButton::clicked,pane,[=,this]{
         auto* tool=openTool(*findTool("extract-frame"),{{"number",slider->value()}},window->property("asset").toString());
@@ -374,7 +382,7 @@ void Workspace::openAsset(const QString& path,bool recordRecent){
     const auto readoutPoint=std::make_shared<QPoint>(-1,-1);
     auto* readoutTimer=new QTimer(pane);readoutTimer->setSingleShot(true);readoutTimer->setInterval(35);
     auto* frameDelay=new QTimer(pane);frameDelay->setSingleShot(true);frameDelay->setInterval(28);
-    const auto previewFolder=previews.path();
+    const auto previewFolder=session.files.path();
 
     auto cancelRender=[=]{
         ++render->generation;
@@ -418,12 +426,14 @@ void Workspace::openAsset(const QString& path,bool recordRecent){
         const bool hasCoverage=!sequence&&QFileInfo::exists(weights);coverage->setProperty("path",hasCoverage?weights:QString());coverage->setVisible(hasCoverage);
         ephemeris->setVisible(sequence||!utc.isEmpty());
         QString measurements;
-        if(!sequence)for(const auto* suffix:{".difference.json",".background.json",".drift.json",".astrometry.json",".coordinates.json",".profile.json"}){
+        if(!sequence)for(const auto* suffix:{".difference.json",".background.json",".drift.json",".astrometry.json",".coordinates.json",".profile.json",".geometry.json"}){
             const auto path=file.absoluteFilePath()+suffix;
             if(QFileInfo::exists(path)){measurements=path;break;}
         }
         measurement->setProperty("path",measurements);measurement->setVisible(!measurements.isEmpty());
-        frameNav->setVisible(sequence||!utc.isEmpty()||hasCoverage||!measurements.isEmpty());
+        const bool master=!sequence&&QStringList{"dark","flat","hotpixels"}.contains(imageProducingJob(file.absoluteFilePath())["tool"].toString());
+        handoff->setVisible(master);
+        frameNav->setVisible(master||sequence||!utc.isEmpty()||hasCoverage||!measurements.isEmpty());
         slider->setVisible(sequence);frameNumber->setVisible(sequence);playRecording->setVisible(sequence);
         extract->setVisible(sequence);extract->setEnabled(sequence);
         stackRecording->setVisible(sequence);
@@ -610,8 +620,8 @@ void Workspace::syncLinkedViews(QMdiSubWindow* source,const QVariantMap& state){
     }
     syncingLinkedViews=false;
 }
-void Workspace::exportImage(){
-    const auto source=selectedAsset();if(!isImage(source)){note("请先激活一幅静态图像");return;}
+void Workspace::exportImagePath(const QString& source){
+    if(!isImage(source)){note("请先激活一幅静态图像");return;}
     const auto suggestion=imageExportSource(source);
     const auto originalFolder=QFileInfo(QDir::cleanPath(suggestion.originalPath)).absolutePath();
     const auto cacheFolder=QFileInfo(resultsDir).canonicalFilePath();
@@ -619,9 +629,9 @@ void Workspace::exportImage(){
     const bool inCache=!cacheFolder.isEmpty()&&!QDir::isAbsolutePath(relative)&&relative!=".."&&!relative.startsWith("../");
     const QStringList folders{settings.value("lastImageExportDirectory").toString(),inCache?QString():originalFolder,
                               QStandardPaths::writableLocation(QStandardPaths::PicturesLocation),QDir::homePath()};
-    const auto folder=std::find_if(folders.cbegin(),folders.cend(),[](const QString& path){
+    const auto folder=std::find_if(folders.cbegin(),folders.cend(),[this](const QString& path){
         const QFileInfo candidate(path);
-        return candidate.isDir()&&candidate.isWritable();
+        return candidate.isDir()&&candidate.isWritable()&&!session.contains(path);
     });
     const QDir directory(folder==folders.cend()?QDir::homePath():*folder);
 
@@ -641,12 +651,16 @@ void Workspace::exportImage(){
     if(dialog.exec()!=QDialog::Accepted)return;
     const auto name=dialog.selectedFiles().value(0);
     if(name.isEmpty())return;
+    if(session.contains(name)){note("请选择临时目录以外的位置保存图像");return;}
     const QFileInfo target(name);
     const bool overwrite=target.exists();
     const QString destination=target.dir().filePath(".planetprocessing-export-"+QUuid::createUuid().toString(QUuid::Id128)+"."+target.suffix());
     auto* proc=worker(this);
-    connect(proc,&QProcess::finished,this,[this,proc,name,destination,overwrite](int code,QProcess::ExitStatus status){
-        if(code||status!=QProcess::NormalExit){
+    connect(proc,&QProcess::finished,this,[this,proc,name,destination,overwrite,source](int code,QProcess::ExitStatus status){
+        if(proc->property("exportCancelled").toBool()){
+            QFile::remove(destination);
+            note("已取消导出  "+name);
+        }else if(code||status!=QProcess::NormalExit){
             QFile::remove(destination);
             note("导出失败  "+QString::fromUtf8(proc->readAllStandardError()).trimmed());
         }else{
@@ -654,6 +668,8 @@ void Workspace::exportImage(){
             const bool replaced=overwrite&&QFile::rename(name,backup);
             if((!overwrite||replaced)&&QFile::rename(destination,name)){
                 if(replaced)QFile::remove(backup);
+                exportedCopies.removeIf([&](QHash<QString,QString>::iterator it){return QFileInfo(it.value())==QFileInfo(name);});
+                if(session.contains(source))exportedCopies[QFileInfo(source).canonicalFilePath()]=name;
                 settings.setValue("lastImageExportDirectory",QFileInfo(name).absolutePath());
                 note("已保存  "+name);
             }else{
@@ -665,5 +681,16 @@ void Workspace::exportImage(){
         proc->deleteLater();
     });
     connect(proc,&QProcess::errorOccurred,this,[this,proc](QProcess::ProcessError e){if(e==QProcess::FailedToStart){note(proc->errorString());proc->deleteLater();}});
-    proc->start(pp::workerPath("pp_image"),{"convert",source,destination});
+    const auto cancel=[this,proc,name]{
+        proc->setProperty("exportCancelled",true);
+        if(cancelQueuedProcessing(*proc)){
+            note("已取消导出  "+name);
+            proc->deleteLater();
+        }else{
+            proc->kill();
+            proc->waitForFinished();
+        }
+    };
+    connect(proc,&QProcess::started,proc,[proc]{if(proc->property("exportCancelled").toBool())proc->kill();});
+    queueProcessing(*proc,pp::workerPath("pp_image"),{"convert",source,destination},{"导出图像",name,cancel,cancel});
 }

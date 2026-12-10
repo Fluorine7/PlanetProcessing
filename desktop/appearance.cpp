@@ -9,6 +9,10 @@
 #include <QProxyStyle>
 #include <QStyleOptionTitleBar>
 
+#ifdef Q_OS_MACOS
+void setMacApplicationTheme(WorkspaceTheme theme);
+#endif
+
 namespace {
 WorkspaceTheme activeTheme = WorkspaceTheme::Dark;
 
@@ -306,32 +310,32 @@ QPalette workspacePalette(WorkspaceTheme theme) {
         return QColor(light ? lightColor : darkColor);
     };
     QPalette palette;
-    const auto ink = color("#f0ebea","#26232a");
-    const auto muted = color("#aea6ac","#635b65");
-    palette.setColor(QPalette::Window,color("#211f24","#f8f5f1"));
+    const auto ink = color("#e8eff7","#26232a");
+    const auto muted = color("#9cb1c8","#635b65");
+    palette.setColor(QPalette::Window,color("#1a222e","#f8f5f1"));
     palette.setColor(QPalette::WindowText,ink);
-    palette.setColor(QPalette::Base,color("#19181c","#fffcf8"));
-    palette.setColor(QPalette::AlternateBase,color("#151419","#ede8e4"));
+    palette.setColor(QPalette::Base,color("#151c26","#fffcf8"));
+    palette.setColor(QPalette::AlternateBase,color("#18212d","#ede8e4"));
     palette.setColor(QPalette::Text,ink);
-    palette.setColor(QPalette::Button,color("#2a272e","#eee9e5"));
+    palette.setColor(QPalette::Button,color("#2a3748","#eee9e5"));
     palette.setColor(QPalette::ButtonText,ink);
-    palette.setColor(QPalette::Highlight,color("#eeb48f","#95482e"));
-    palette.setColor(QPalette::HighlightedText,color("#291b17","#fffaf5"));
+    palette.setColor(QPalette::Highlight,color("#2c68a0","#95482e"));
+    palette.setColor(QPalette::HighlightedText,color("#ffffff","#fffaf5"));
     palette.setColor(QPalette::PlaceholderText,muted);
-    palette.setColor(QPalette::Link,color("#eab08e","#9e4c33"));
-    palette.setColor(QPalette::LinkVisited,color("#c8acdf","#75538a"));
-    palette.setColor(QPalette::ToolTipBase,color("#27242b","#312b34"));
+    palette.setColor(QPalette::Link,color("#7fc0f7","#9e4c33"));
+    palette.setColor(QPalette::LinkVisited,color("#b7a4f0","#75538a"));
+    palette.setColor(QPalette::ToolTipBase,color("#141c27","#312b34"));
     palette.setColor(QPalette::ToolTipText,Qt::white);
-    palette.setColor(QPalette::Light,color("#434049","#fffdfa"));
-    palette.setColor(QPalette::Midlight,color("#362e35","#eadfd8"));
-    palette.setColor(QPalette::Mid,color("#3b363f","#d8ccc6"));
-    palette.setColor(QPalette::Dark,color("#67606c","#a69aa3"));
-    palette.setColor(QPalette::Shadow,color("#131115","#3a333d"));
+    palette.setColor(QPalette::Light,color("#3a4b61","#fffdfa"));
+    palette.setColor(QPalette::Midlight,color("#2f3e51","#eadfd8"));
+    palette.setColor(QPalette::Mid,color("#35465b","#d8ccc6"));
+    palette.setColor(QPalette::Dark,color("#56677c","#a69aa3"));
+    palette.setColor(QPalette::Shadow,color("#0b0f15","#3a333d"));
     palette.setColor(QPalette::BrightText,Qt::white);
     for (const auto role : {QPalette::WindowText,QPalette::Text,QPalette::ButtonText,QPalette::PlaceholderText})
         palette.setColor(QPalette::Disabled,role,muted);
-    palette.setColor(QPalette::Disabled,QPalette::Button,color("#252229","#eee9e5"));
-    palette.setColor(QPalette::Disabled,QPalette::Base,color("#1d1b20","#f1ebe7"));
+    palette.setColor(QPalette::Disabled,QPalette::Button,color("#212b38","#eee9e5"));
+    palette.setColor(QPalette::Disabled,QPalette::Base,color("#18202b","#f1ebe7"));
     return palette;
 }
 }
@@ -356,6 +360,10 @@ void initializeWorkspaceAppearance(QApplication& app, WorkspaceTheme theme) {
 
 void applyWorkspaceTheme(QApplication& app, WorkspaceTheme theme) {
     activeTheme = theme;
+#ifdef Q_OS_MACOS
+    if (app.platformName() == QStringLiteral("cocoa"))
+        setMacApplicationTheme(theme);
+#endif
     app.setPalette(workspacePalette(theme));
     refreshWorkspaceStyle(app);
 }

@@ -13,19 +13,25 @@ inline int reflected(int x,int length) {
     if(value<0)value+=2*length;
     return value<length?value:2*length-1-value;
 }
-inline PsfOperator customPsf(const sms::Image& image){
+inline double validatePsf(const sms::Image& image){
     if(image.c!=1||image.w%2==0||image.h%2==0||image.w>129||image.h>129)
         throw std::runtime_error("自定义 PSF 须是奇数宽高的单色图，最多 129×129");
-    struct Tap { int dx,dy;double weight; };
-    std::vector<Tap> taps;
+
     double total=0;
     for(int y=0;y<image.h;++y)for(int x=0;x<image.w;++x){
         const auto weight=image.at(x,y);
         if(!std::isfinite(weight)||weight<0)throw std::runtime_error("PSF 不可包含负值或非有限值");
-        if(weight>0){taps.push_back({x-image.w/2,y-image.h/2,weight});total+=weight;}
+        total+=weight;
     }
     if(total<=0)throw std::runtime_error("PSF 权重之和必须大于 0");
-    for(auto& tap:taps)tap.weight/=total;
+    return total;
+}
+inline PsfOperator customPsf(const sms::Image& image){
+    const auto total=validatePsf(image);
+    struct Tap { int dx,dy;double weight; };
+    std::vector<Tap> taps;
+    for(int y=0;y<image.h;++y)for(int x=0;x<image.w;++x)
+        if(const auto w=image.at(x,y);w>0)taps.push_back({x-image.w/2,y-image.h/2,w/total});
     return [taps=std::move(taps)](const solar::Image& input,bool transpose){
         solar::Image output(input.w,input.h);
         auto indices=[](int site,int delta,int length){

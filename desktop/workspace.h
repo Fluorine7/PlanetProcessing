@@ -5,7 +5,7 @@
 #include <QMainWindow>
 #include <QPointer>
 #include <QSettings>
-#include <QTemporaryDir>
+#include "processing_session.h"
 #include <functional>
 class QMdiArea;
 class QMdiSubWindow;
@@ -27,20 +27,25 @@ class QLineEdit;
 class QLabel;
 class QPushButton;
 class AssetInput;
+struct ImageStepForm;
 class FileParameter;
 class ParameterControl;
 
 class Workspace final : public QMainWindow {
     Q_OBJECT
 public:
-    explicit Workspace(const QString& settingsPath);
+    explicit Workspace(ProcessingSession& session);
+    QJsonObject calibrationFor(const QString&) const;
+    void useCalibrationProduct(const QString&);
     void openAsset(const QString& path,bool recordRecent=true);
+    QMdiSubWindow* openFinishing(const QString& target={},const QVariantMap& preset={},const Tool* select=nullptr);
     QMdiSubWindow* openTool(const Tool&,const QVariantMap& preset={},const QString& target={},
-                            std::function<void(QVariantMap)> edited={});
+                            std::function<void(QVariantMap)> edited={},ImageStepForm* stepForm=nullptr);
+    QMdiSubWindow* openLibraryTool(const Tool&,const QString& target={});
     void smoke(const QString& directory);
     void pin(const Tool&,const QVariantMap&,const QString& label,QPoint position={});
     void savePins();
-    bool saveWorkspace(const QString& path,QString& error);
+    bool saveWorkspace(const QString& path,QString& error,int* temporaryCount=nullptr);
     bool loadWorkspace(const QString& path,QString& message);
     QString selectedAsset() const;
     QStringList assets() const;
@@ -72,11 +77,16 @@ private:
     QPointer<QMdiSubWindow> lastAsset;
     void syncAssets();
     QAction *undoImage,*redoImage,*renameImage;
+    QAction *exportImageAction=nullptr,*finishingAction=nullptr;
+    QString workflowImagePath() const;
+    void updateWorkflowActions();
+    void openStackingWorkspace(const QString& target={});
     QMenu* historyMenu;
     void updateHistoryActions();
     void showRevision(QMdiSubWindow*,int index);
     void renameAsset(QMdiSubWindow*);
-    QTemporaryDir previews;
+    ProcessingSession& session;
+    QHash<QString,QString> exportedCopies;
     PreviewClient* previewClient=nullptr;
     QPointer<PreviewWindow> preview;
     bool syncingLinkedViews=false;
@@ -114,7 +124,7 @@ private:
                    QMdiSubWindow* target,const QString& input,bool copy,bool openAnalysis=true);
     void analysisPlot(const QString& path);
     void showStackResults(const QStringList& paths);
-    void compareStackResults(const QString& left,const QString& right);
+    void compareStackResults(const QString& left,const QString& right,const QVariantMap& recipe={});
     void segmentTable(const QString& path);
     void openSegmentContainer(const QStringList& files);
     void showMeasurementTable(const QString& path);
@@ -134,7 +144,7 @@ private:
     QDockWidget* setupProgramLibrary();
     QVariantList pinStates() const;
     void importPins(const QVariantList& pins);
-    void exportImage();
+    void exportImagePath(const QString& source);
     void saveWorkspaceDialog(bool saveAs);
     void rememberWorkspace(const QString& path);
     ResultCacheReferences resultCacheReferences() const;

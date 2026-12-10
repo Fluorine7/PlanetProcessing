@@ -12,6 +12,22 @@ QVariantList storeSteps(const QVector<ProcessStep>& steps){
     for(const auto& s:steps)items<<QVariantMap{{"id",s.tool->id},{"values",s.values},{"copy",s.copy}};
     return items;
 }
+QVector<ProcessStep> resolveRecipeKernels(QVector<ProcessStep> steps){
+    QVariantMap previous;
+    bool hasPrevious=false;
+    const QStringList keys{"psf-source","psf-file","psf","radius","wave","sampling","obstruction","aperture"};
+    for(auto& s:steps){
+        if(s.tool->id!="rl"&&s.tool->id!="local-enhance")continue;
+        if(s.values.take("link-previous-psf").toBool()){
+            if(hasPrevious)s.values.insert(previous);
+            else s.values["psf-source"]="missing-upstream";
+        }
+        previous.clear();
+        for(const auto& f:s.tool->fields)if(keys.contains(f.key))previous[f.key]=fieldValue(f,s.values);
+        hasPrevious=true;
+    }
+    return steps;
+}
 QVector<ProcessStep> restoreSteps(const QVariantList& items){
     QVector<ProcessStep> steps;
     for(const auto& item:items){

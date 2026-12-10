@@ -66,9 +66,18 @@ void installConsolidatedTools(QVector<Tool>& tools){
     usm.fields<<n("fixed-gain","固定增益（1 为原图）",1.5,0,5,3)
         <<fieldsFrom(tool(tools,"imppg-usm"),{"sigma","min","max","threshold","width"});
     auto& rl=tool(tools,"rl");
-    rl.fields<<file("psf-file","自定义单色 PSF（留空使用高斯）")
+    rl.fields.prepend(choice("psf-source","点扩散函数",{"gaussian","diffraction","file"},{"高斯","衍射","文件"}));
+    rl.fields+=tool(tools,"panel-psf").fields;
+    rl.fields<<file("psf-file","单色 PSF 图像")
         <<choice("deringing","抑制迭代振铃",{"关闭","启用"})
         <<choice("dark-mask","保护暗背景",{"启用","关闭"});
+    auto& local=tool(tools,"local-enhance");
+    local.fields.prepend(rl.fields.front());
+    local.fields+=tool(tools,"panel-psf").fields;
+    local.fields<<file("psf-file","单色 PSF 图像");
+    auto& forward=tool(tools,"panel-psf-apply");
+    forward.fields.prepend(choice("psf-source","点扩散函数",{"file","diffraction","gaussian"},{"文件","衍射","高斯"}));
+    forward.fields+=tool(tools,"panel-psf").fields;forward.fields+=fieldsFrom(rl,{"psf"});
     auto& layers=tool(tools,"wavelet-layers");
     layers.fields.prepend(choice("wavelet-mode","分层算法",{"spline","rwv"},{"样条六层","RWV 分层"}));
     for(auto field:tool(tools,"rwv-wavelets").fields)
@@ -102,6 +111,7 @@ QVector<Field> planetaryPreprocessFields(){
 }
 
 QString variantControl(const QString& id){
+    if(id=="rl"||id=="local-enhance"||id=="panel-psf-apply")return "psf-source";
     if(id=="wavelet-layers")return "wavelet-mode";
     if(id=="unsharp")return "usm-mode";
     if(id=="stretch")return "stretch-mode";
@@ -110,7 +120,11 @@ QString variantControl(const QString& id){
 }
 
 bool variantFieldVisible(const QString& id,const QString& key,const QString& mode){
-    if(id=="wavelet-layers"){
+    if(id=="rl"||id=="local-enhance"||id=="panel-psf-apply"){
+        if(key=="psf")return mode=="gaussian";
+        if(key=="psf-file")return mode=="file";
+        if(QStringList{"radius","aperture","wave","sampling","obstruction"}.contains(key))return mode=="diffraction";
+    }else if(id=="wavelet-layers"){
         if(key.startsWith("layer-")||key=="noise")return mode=="spline";
         if(key.startsWith("enabled-")||key.startsWith("gain-")||key.startsWith("sharp-")||key.startsWith("denoise-")||
            QStringList{"link","scheme","method","initial","step","rwv"}.contains(key))return mode=="rwv";

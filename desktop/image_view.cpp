@@ -116,6 +116,23 @@ void ImageView::paintEvent(QPaintEvent*){
             p.setPen(QPen(QColor("#f4d399"),1));p.drawLine(QPointF(x,visible.top()),QPointF(x,visible.bottom()));
         }
     }
+    if(loupe){
+        const int side=std::min({156,int(width()*devicePixelRatioF()/2),image.width(),image.height()});
+        if(side>1){
+            QRect source(std::clamp(hoverPixel.x()-side/2,0,image.width()-side),std::clamp(hoverPixel.y()-side/2,0,image.height()-side),side,side);
+            const double span=side/devicePixelRatioF();
+            QRectF detail(width()-span-10,12,span,span);
+            p.setRenderHint(QPainter::SmoothPixmapTransform,false);p.drawImage(detail,image,source);
+            if(comparison.size()==image.size()){p.save();p.setClipRect(detail.adjusted(0,0,-detail.width()*(1-split),0));p.drawImage(detail,comparison,source);p.restore();}
+            p.setPen(QColor("#f4d399"));p.drawRect(detail);
+            p.drawText(detail.adjusted(3,1,-3,-1),Qt::AlignBottom|Qt::AlignLeft,"1:1");
+            p.drawRect(QRectF(bounds.x()+source.x()/sx,bounds.y()+source.y()/sy,side/sx,side/sy));
+        }
+    }
+    if(drawingCircle){
+        const double scale=bounds.width()/sourceSize.width(),r=QLineF(circleStart,circleEnd).length()*scale;
+        p.setPen(QPen(Qt::yellow,1));p.setBrush(Qt::NoBrush);p.drawEllipse(bounds.topLeft()+QPointF(circleStart)*scale,r,r);
+    }
     if(!region.isEmpty()){
         const double scale=bounds.width()/sourceSize.width();
         const QRectF marker(bounds.x()+region.x()*scale,bounds.y()+region.y()*scale,region.width()*scale,region.height()*scale);
@@ -154,6 +171,7 @@ void ImageView::mousePressEvent(QMouseEvent* e){
         const auto picked=pointPicked;picked(sourcePixel(e->position()),e->button());e->accept();return;
     }
     if(e->button()==Qt::LeftButton){
+        if(circleSelected&&!image.isNull()&&imageRect().contains(e->position())){drawingCircle=true;circleStart=circleEnd=sourcePixel(e->position());update();e->accept();return;}
         if(nearSplitDivider(e->position())){
             draggingSplit=true;setFocus(Qt::MouseFocusReason);setCursor(Qt::SplitHCursor);e->accept();return;
         }
@@ -172,6 +190,7 @@ void ImageView::mousePressEvent(QMouseEvent* e){
     QWidget::mousePressEvent(e);
 }
 void ImageView::mouseMoveEvent(QMouseEvent* e){
+    if(drawingCircle){circleEnd=sourcePixel(e->position());update();e->accept();return;}
     if(!(e->buttons()&Qt::LeftButton)){
         if(nearSplitDivider(e->position()))setCursor(Qt::SplitHCursor);
         else{
@@ -180,6 +199,7 @@ void ImageView::mouseMoveEvent(QMouseEvent* e){
             setCursor(canPan?Qt::OpenHandCursor:Qt::ArrowCursor);
         }
         if(!image.isNull()&&imageRect().contains(e->position())){
+            if(loupe){hoverPixel=sourcePixel(e->position());update();}
             if(pointerMoved)pointerMoved(sourcePixel(e->position()));
         }else if(pointerLeft)pointerLeft();
         return;
@@ -202,6 +222,7 @@ void ImageView::mouseMoveEvent(QMouseEvent* e){
     pan+=e->position()-press;press=e->position();constrainPan();update();e->accept();
 }
 void ImageView::mouseReleaseEvent(QMouseEvent* e){
+    if(drawingCircle){drawingCircle=false;auto selected=std::move(circleSelected);if(selected)selected(circleStart,sourcePixel(e->position()));update();e->accept();return;}
     if(e->button()==Qt::LeftButton){
         if(draggingSplit){
             draggingSplit=false;refresh();e->accept();return;

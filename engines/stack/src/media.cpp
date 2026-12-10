@@ -92,7 +92,8 @@ QStringList nativeArguments(const std::vector<std::wstring>& arguments) {
 
 fs::path temporaryDirectory(){
     static std::atomic<uint64_t> serial=0;
-    auto root=fs::temp_directory_path();
+    const auto session=QString::fromUtf8(qgetenv("PP_VIDEO_TEMP"));
+    const auto root=session.isEmpty()?fs::temp_directory_path():fs::path(session.toStdWString());
     auto now=std::chrono::steady_clock::now().time_since_epoch().count();
     for(int attempt=0;attempt<10;++attempt){
         auto name=L"SunMoonStack-"+std::to_wstring(QCoreApplication::applicationPid())+L"-"+

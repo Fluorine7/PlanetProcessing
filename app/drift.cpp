@@ -84,14 +84,14 @@ QJsonObject measure(const sms::Image& input,const Params& p,const sms::Observati
     }
     if(rows.isEmpty())throw std::runtime_error("没有可测纬带。请检查共同覆盖、纹理、搜索范围和最低相关系数");
     return {{"format","planetprocessing-drift-1"},{"kind","pair"},{"system",p.value("system","III")},{"target",p.value("target","木星")},
-        {"band_deg",width},{"hours",hours},{"first",p.value("source-file")},{"second",p.value("second")},{"geometry",geometry},{"rows",rows}};
+        {"longitude_positive",p.value("longitude-positive")=="顺自转"?"prograde":p.value("longitude-positive")=="逆自转"?"retrograde":(p.value("target","木星")=="木星"&&QStringList{"I","II","III"}.contains(p.value("system","III")))?"retrograde":"unknown"},{"band_deg",width},{"hours",hours},{"first",p.value("source-file")},{"second",p.value("second")},{"geometry",geometry},{"rows",rows}};
 }
 QJsonObject average(const QJsonObject& first,const QString& extras){
     const auto list=QJsonDocument::fromJson(extras.toUtf8());
     if(!list.isArray()||list.array().isEmpty())throw std::runtime_error("请至少再选择一份独立图像对的漂移记录");
     QMap<double,QList<double>> bins;QSet<QString> pairs;QJsonArray sources;
     auto add=[&](const QJsonObject& report){
-        if(report["kind"]!="pair"||report["target"]!=first["target"]||report["system"]!=first["system"]||report["band_deg"]!=first["band_deg"])
+        if(report["kind"]!="pair"||report["target"]!=first["target"]||report["system"]!=first["system"]||report["band_deg"]!=first["band_deg"]||report["longitude_positive"]!=first["longitude_positive"])
             throw std::runtime_error("平均要求相同天体、经度系统和纬带宽度的图像对记录");
         const auto id=report["first"].toString()+"\n"+report["second"].toString();
         if(pairs.contains(id))throw std::runtime_error("重复的图像对不能重复计入平均");pairs.insert(id);
@@ -110,7 +110,7 @@ QJsonObject average(const QJsonObject& first,const QString& extras){
             {"sd",v.size()>1?QJsonValue(std::sqrt(ss/(v.size()-1))):QJsonValue(QJsonValue::Null)}});
     }
     return {{"format","planetprocessing-drift-1"},{"kind","average"},{"target",first["target"]},{"system",first["system"]},
-        {"band_deg",first["band_deg"]},{"sources",sources},{"rows",rows}};
+        {"longitude_positive",first["longitude_positive"]},{"band_deg",first["band_deg"]},{"sources",sources},{"rows",rows}};
 }
 QJsonObject track(const Params& p){
     const auto points=QJsonDocument::fromJson(p.value("track-points").toUtf8()).array();

@@ -1,3 +1,4 @@
+#include "disk_context.h"
 #include "preview_service.h"
 #include "preview_pixels.h"
 #include "sequence.h"
@@ -218,9 +219,38 @@ QString limbReport(const QString& source) {
     return image.dir().filePath("derotation.json");
 }
 
-bool canCropBefore(const PreviewStep& step,const QString& source) {
-    static const QSet<QString> local{"convert","unsharp","rl","wiener","wavelet","wavelet-layers","rwv-wavelets"};
-    return step.values.value("edge-rind")!="1"&&local.contains(step.id)&&(step.id!="wavelet"||limbReport(source).isEmpty());
+// Return a conservative spatial support, or -1 for a global/position-dependent operation.
+int localSupport(const PreviewStep& step){
+    const auto& v=step.values;const auto& id=step.id;
+    auto value=[&](QString key,double fallback){return v.value(key,QString::number(fallback)).toDouble();};
+    if(v.value("edge-rind")=="1"||(v.value("scope-width").toInt()>0&&v.value("scope-height").toInt()>0))return -1;
+    if(id=="convert"||id=="menu-gamma"||id=="menu-saturation")return 0;
+    if(id=="stretch"&&v.value("stretch-mode","midtones")=="midtones")return 0;
+    if(id=="menu-median")return std::clamp(int(value("radius",1)),1,3);
+    if(id=="unsharp")return int(std::ceil(4*std::clamp(value("sigma",2),1.,64.)))+4;
+    if(id=="rl"){
+        const auto mode=v.value("psf-source",v.value("psf-file").isEmpty()?"gaussian":"file");
+        int radius=std::clamp(int(value("radius",12)),1,64);
+        if(mode=="file"){
+            try{const auto k=sms::inspectRaster(v.value("psf-file").toStdWString());radius=std::max(k.w,k.h)/2;}
+            catch(const std::exception&){return -1;}
+        }else if(mode=="gaussian")radius=int(std::floor(4*std::clamp(value("psf",2.5),.1,10.)+.5));
+        return int(std::min<qint64>(65536,2LL*radius*std::clamp(int(value("iterations",8)),1,60)+12));
+    }
+    // Adaptive wavelets estimate the noise floor across the complete image.
+    if(value("noise",0)!=0)return -1;
+    if(id=="wavelet-layers"&&v.value("wavelet-mode","spline")=="spline"){
+        for(int i=6;i>0;--i)if(value("layer-"+QString::number(i),i==1?50:0)!=0)return 2*((1<<i)-1);
+        return 0;
+    }
+    if(id=="wavelet"){
+        const double high=std::clamp(value("hfSize",1),.25,64.),low=std::clamp(value("lfSize",12),.25,64.);
+        const double base=std::min({1.,high,low});
+        const double largest=std::max(value("hfGain",80)>0?high:base,value("lfGain",0)>0?low:base);
+        const int levels=int(std::ceil(std::log2(largest/base)))+1;
+        return int(std::ceil(base*2*((1<<levels)-1)))+levels;
+    }
+    return -1;
 }
 
 QByteArray stepKey(const QByteArray& previous,const PreviewStep& step,const QString& source) {
@@ -243,6 +273,7 @@ QByteArray stepKey(const QByteArray& previous,const PreviewStep& step,const QStr
         if(path.endsWith(".ims",Qt::CaseInsensitive))files.append(fileStamp(path+".xml"));
     }
     if(step.id=="wavelet"){
+        files.append(fileStamp(diskContextSidecar(source)));
         const auto report=limbReport(source);
         if(!report.isEmpty())files.append(fileStamp(report));
     }
@@ -327,6 +358,7 @@ class PreviewSession {
         if(file.isFile()&&sms::isImagePath(path.toStdWString())){
             if(frame!=0)throw std::runtime_error("Still images only have frame 0");
             result.imagePath=path;
+            for(const auto& record:{diskContextSidecar(path),path+".geometry.json",file.dir().filePath("derotation.json")})stamp.append(fileStamp(record));
         }else{
             result.recordingKey=hash({},QJsonDocument(rootStamp).toJson(QJsonDocument::Compact));
             if(file.isDir()||file.suffix().compare("smslist",Qt::CaseInsensitive)==0){
@@ -360,7 +392,7 @@ class PreviewSession {
         std::vector<QByteArray> keys;
         keys.reserve(end-begin);
         for(qsizetype i=begin;i<end;++i){
-            prefix=stepKey(prefix,steps[i],i==0?source:QString());
+            prefix=stepKey(prefix,steps[i],source);
             keys.push_back(prefix);
         }
         qsizetype start=begin;
@@ -397,6 +429,20 @@ public:
             }
             return {{"path",source.imagePath},{"frame",qint64(source.frame)},{"cards",cards}};
         }
+        if(kind=="detail-estimate"){
+            bool hit=false;const auto frame=load(source,hit);const auto& im=frame->state.image;
+            std::vector<double> noise,edges;
+            const int stride=std::max(1,int(std::sqrt(double(im.w)*im.h/50000.)));
+            auto l=[&](int x,int y){return im.c==1?double(im.at(x,y)):.2126*im.at(x,y,0)+.7152*im.at(x,y,1)+.0722*im.at(x,y,2);};
+            for(int y=1;y+1<im.h;y+=stride)for(int x=1;x+1<im.w;x+=stride){
+                const double a=l(x-1,y),b=l(x+1,y),c=l(x,y-1),d=l(x,y+1),v=l(x,y);
+                if(v<.01||v>.99)continue;
+                noise.push_back(std::abs(v-(a+b+c+d)*.25));edges.push_back(std::hypot(a-b,c-d)*.5);
+            }
+            if(noise.size()<16)throw std::runtime_error("有效中间调样本不足，无法建议增强参数");
+            auto quantile=[](auto& v,double q){auto pos=v.begin()+size_t(q*(v.size()-1));std::nth_element(v.begin(),pos,v.end());return *pos;};
+            return {{"noise",quantile(noise,.5)/.754},{"gradient",quantile(edges,.8)},{"samples",qint64(noise.size())}};
+        }
         if(kind!="pixel")throw std::runtime_error("Inspect kind must be pixel or fits-header");
         bool hit=false;
         const auto input=load(source,hit);
@@ -426,21 +472,31 @@ public:
         const auto context=source.imagePath.isEmpty()?source.path:source.imagePath;
         QByteArray prefix=source.key;
         qsizetype reused=0,fullSteps=qsizetype(steps.size());
-        if(regionRequested){
-            while(fullSteps>0&&canCropBefore(steps[fullSteps-1],fullSteps==1?context:QString()))--fullSteps;
+        if(request["geometry_only"].toBool()){
+            const auto record=request["disk_context"].toObject();auto initial=std::make_shared<PreviewState>(*state);
+            initial->geometry=record;prefix=hash(prefix,QJsonDocument(record).toJson(QJsonDocument::Compact));
+            state=run(std::move(initial),steps,0,fullSteps,context,prefix,reused);
+            return {{"geometry",state->geometry}};
+        }
+        int halo=0;
+        if(regionRequested&&diskContext(context,{state->image.w,state->image.h}).isEmpty()){
+            while(fullSteps>0){
+                const int support=localSupport(steps[fullSteps-1]);if(support<0)break;
+                halo=std::min(65536,halo+support);--fullSteps;
+            }
         }
         state=run(std::move(state),steps,0,fullSteps,context,prefix,reused);
         const QSize fullSize(state->image.w,state->image.h);
         sms::Rect work{0,0,fullSize.width(),fullSize.height()};
         if(regionRequested){
-            work=paddedRegion(roi,state->image,padding);
+            work=paddedRegion(roi,state->image,std::max(padding,halo));
             if(fullSteps<qsizetype(steps.size())&&!containsFullImage(work,state->image)){
                 if(!prefix.isEmpty())prefix=hash(prefix,json({{"work",coordinates(work)}}));
                 // A cached suffix can be reused without copying the original tile.
                 const auto tile=stages.find(prefix);
                 if(tile)state=tile;
                 else{
-                    state=std::make_shared<PreviewState>(PreviewState{sms::crop(state->image,work),state->observation,state->drift});
+                    state=std::make_shared<PreviewState>(PreviewState{sms::crop(state->image,work),state->observation,state->drift,state->geometry});
                     if(!prefix.isEmpty())stages.insert(prefix,state,state->image);
                 }
             }else work={0,0,fullSize.width(),fullSize.height()};
@@ -453,6 +509,7 @@ public:
             if(!containsFullImage(local,state->image))cropped=sms::crop(state->image,local);
         }
         const auto& image=cropped.empty()?state->image:cropped;
+        if(request["statistics_only"].toBool())return {{"statistics",imageStatistics(image,request.contains("stats_roi")?readRegion(request["stats_roi"]):sms::Rect{})}};
         const auto stf=autoStf.toBool()?automaticPreviewStf(image):displayTransfer(request);
         const auto size=previewDimensions({image.w,image.h},native.toBool());
         const auto bitmap=previewPixels(image,size,stf,previewCancelFlag);
@@ -468,6 +525,7 @@ public:
             {"source_cache_hit",hit},{"reused_steps",reused},{"format","bmp"},
             {"utc",QString::fromStdString(sms::utcString(obs.ticks))},{"time_basis",QString::fromStdString(obs.basis)},
             {"object",QString::fromStdString(obs.object)},{"image_base64",QString::fromLatin1(bmp.toBase64())}};
+        if(state->geometry.contains("invalidated_by"))result["geometry_warning"]="几何已改变，盘面参数需重新定标";
         if(regionRequested)result["roi"]=coordinates(roi);
         putPreviewStf(result,stf);
         if(request["statistics"].toBool())

@@ -46,6 +46,12 @@ QString bundledFile(const QString& relativePath){
     return QDir(QStringLiteral(PP_SOURCE_DIR)).filePath(relativePath);
 }
 
+bool isStackingView(const QMdiSubWindow* window){
+    return window&&(window->property("stackWorkspace").toBool()||
+                    window->property("stackResultsWorkspace").toBool()||
+                    window->property("stackComparisonWorkspace").toBool());
+}
+
 void openHelpFile(QWidget* parent,const QString& relativePath){
     const auto path=bundledFile(relativePath);
     if(!QFileInfo(path).isFile()||!QDesktopServices::openUrl(QUrl::fromLocalFile(path)))
@@ -324,7 +330,7 @@ QMdiSubWindow* Workspace::openSubWindow(QWidget* view,const QString& title,QSize
     window->setAttribute(Qt::WA_DeleteOnClose);
     window->setWindowTitle(title);window->resize(size);window->show();return window;
 }
-Workspace::Workspace(const QString& settingsPath) : settings(settingsPath,QSettings::IniFormat) {
+Workspace::Workspace(ProcessingSession& storage) : settings(storage.settingsPath,QSettings::IniFormat),session(storage) {
     setWindowTitle("PlanetProcessing "+QStringLiteral(PP_VERSION_STRING)+" · 行星后期工作台");resize(1280,820);
     if(settings.contains("appearance/theme")){
         const auto savedTheme=settings.value("appearance/theme").toString();
@@ -376,7 +382,7 @@ Workspace::Workspace(const QString& settingsPath) : settings(settingsPath,QSetti
     });
     area->viewport()->installEventFilter(this);
     previewClient=new PreviewClient(this);
-    resultsDir=settings.value("results",QDir(QStandardPaths::writableLocation(QStandardPaths::PicturesLocation)).filePath("PlanetProcessing")).toString();
+    resultsDir=session.files.filePath("results");
     desk->movePin=[this](QPoint pos,QString id){
         for(auto* s:shortcuts) if(s->objectName()==id){
             const auto room=area->viewport()->size()-s->size();
@@ -390,7 +396,7 @@ Workspace::Workspace(const QString& settingsPath) : settings(settingsPath,QSetti
     auto* fileMenu=menuBar()->addMenu("文件");
     auto* open=fileMenu->addAction("打开图像或录像…",this,&Workspace::pickFiles,QKeySequence::Open);
     auto* folder=fileMenu->addAction("打开图像序列目录…",this,&Workspace::pickFolder);
-    fileMenu->addAction("打开工作区…",this,[this]{
+    auto* openSession=fileMenu->addAction("打开工作区…",this,[this]{
         const auto path=QFileDialog::getOpenFileName(this,"打开工作区",settings.value("sessionDirectory").toString(),"行星工作区 (*.ppworkspace)");
         if(!path.isEmpty())openAsset(path);
     });
@@ -398,7 +404,7 @@ Workspace::Workspace(const QString& settingsPath) : settings(settingsPath,QSetti
     addRecentMenu(fileMenu,"最近打开的工作区","recentWorkspaceFiles");
     bundledExamplePath=QFileInfo(bundledFile("examples/木星实拍/木星处理.ppworkspace")).canonicalFilePath();
     if(!bundledExamplePath.isEmpty())fileMenu->addAction("打开木星实拍示例",this,[this]{openAsset(bundledExamplePath);});
-    auto* saveWs=fileMenu->addAction("保存工作区",this,[this]{saveWorkspaceDialog(false);},QKeySequence::Save);
+    fileMenu->addAction("保存工作区",this,[this]{saveWorkspaceDialog(false);},QKeySequence::Save);
     fileMenu->addAction("工作区另存为…",this,[this]{saveWorkspaceDialog(true);},QKeySequence(Qt::CTRL|Qt::SHIFT|Qt::Key_S));
     fileMenu->addSeparator();
     fileMenu->addAction("打开帧质量分析记录…",this,[this]{
@@ -413,13 +419,23 @@ Workspace::Workspace(const QString& settingsPath) : settings(settingsPath,QSetti
         const auto path=QFileDialog::getOpenFileName(this,"打开太阳凌日记录",resultsDir,"凌日候选 (*.pptransits)");
         if(!path.isEmpty())openAsset(path);
     });
-    fileMenu->addAction("图像另存为…",this,&Workspace::exportImage);
+    exportImageAction=fileMenu->addAction("图像另存为…",this,[this]{exportImagePath(workflowImagePath());});
+    exportImageAction->setObjectName("exportWorkspaceImage");
     fileMenu->addSeparator();
-    fileMenu->addAction("选择结果目录…",this,[this]{auto path=QFileDialog::getExistingDirectory(this,"选择结果目录",resultsDir);
-        if(!path.isEmpty()){resultsDir=path;settings.setValue("results",path);note("结果目录  "+path);}});
-    auto* location=fileMenu->addAction("查看结果目录",this,[this]{if(QDir().mkpath(resultsDir)) QDesktopServices::openUrl(QUrl::fromLocalFile(resultsDir));});
-    auto* cacheAction=fileMenu->addAction("结果缓存管理…",this,[this]{
-        manageResultCache(this,resultsDir,[this]{return resultCacheReferences();});
+    fileMenu->addAction("查看本次临时结果",this,[this]{
+        if(QDir().mkpath(resultsDir))QDesktopServices::openUrl(QUrl::fromLocalFile(resultsDir));
+    });
+    auto* viewLog=fileMenu->addAction("查看处理日志");
+    viewLog->setObjectName("viewProcessingLog");
+    auto openLogFolder=[this](const QString& path){
+        if(!QFileInfo(path).isDir()||!QDesktopServices::openUrl(QUrl::fromLocalFile(path)))
+            note("无法打开日志文件夹  "+QDir::toNativeSeparators(path));
+    };
+    auto* logFolder=fileMenu->addAction("打开日志文件夹",this,[this,openLogFolder]{openLogFolder(session.logDirectory);});
+    logFolder->setObjectName("openProcessingLogFolder");
+    auto* cacheAction=fileMenu->addAction("管理旧版结果缓存…",this,[this]{
+        const auto previous=settings.value("results",QDir(QStandardPaths::writableLocation(QStandardPaths::PicturesLocation)).filePath("PlanetProcessing")).toString();
+        manageResultCache(this,previous,[this]{return resultCacheReferences();});
     });
     cacheAction->setObjectName("manageResultCache");
     auto* edit=menuBar()->addMenu("编辑");
@@ -441,6 +457,18 @@ Workspace::Workspace(const QString& settingsPath) : settings(settingsPath,QSetti
             connect(entry,&QAction::triggered,doc,[this,doc,i]{showRevision(doc,i);});
         }
     });
+    auto* processMenu=menuBar()->addMenu("处理");
+    auto* stackAction=processMenu->addAction("序列对齐与叠加",this,[this]{openStackingWorkspace();});
+    stackAction->setObjectName("openStackWorkflow");
+    stackAction->setToolTip("分析帧质量、选帧、对齐并叠加序列");
+    finishingAction=processMenu->addAction("图像精修",this,[this]{
+        if(auto* active=area->activeSubWindow();active&&active->property("finishingWorkspace").toBool()) {
+            revealWindow(active);
+            return;
+        }
+        openFinishing(workflowImagePath());
+    });
+    finishingAction->setObjectName("openFinishing");
     auto* windows=menuBar()->addMenu("窗口");
     auto* queueDock=createProcessingQueueDock(this);
     addDockWidget(Qt::BottomDockWidgetArea,queueDock);
@@ -494,7 +522,7 @@ Workspace::Workspace(const QString& settingsPath) : settings(settingsPath,QSetti
     auto* showLibrary=libraryDock->toggleViewAction();
     showLibrary->setObjectName("toggleProgramLibrary");
     windows->addAction(showLibrary);
-    auto* containerMenu=windows->addMenu("容器");
+    auto* containerMenu=processMenu->addMenu("批处理容器");
     containerMenu->addAction("图像容器",this,[this]{openTool(*findTool("image-container"));});
     containerMenu->addAction("程序容器",this,[this]{openTool(*findTool("process-container"));});
     using I=WorkspaceIcon;
@@ -512,24 +540,26 @@ Workspace::Workspace(const QString& settingsPath) : settings(settingsPath,QSetti
         button->setToolButtonStyle(label.isEmpty()?Qt::ToolButtonIconOnly:Qt::ToolButtonTextBesideIcon);
         return button;
     };
-    addCommand(open,I::Open,"打开素材",QPalette::HighlightedText)->setObjectName("openMediaButton");
-    addCommand(folder,I::Sequence,"打开序列");
-    addCommand(saveWs,I::Save,"保存工作区");
+    auto* openButton=addCommand(open,I::Open,"打开素材",QPalette::HighlightedText);
+    openButton->setObjectName("openMediaButton");
+    auto* openMenu=new QMenu(openButton);
+    openMenu->addAction(open);
+    openMenu->addAction(folder);
+    openMenu->addAction(openSession);
+    openButton->setMenu(openMenu);
+    openButton->setPopupMode(QToolButton::MenuButtonPopup);
+    addCommand(stackAction,I::Sequence,"序列叠加");
+    addCommand(finishingAction,I::Tool,"图像精修");
+    addCommand(exportImageAction,I::Save,"导出图像");
     toolbar->addSeparator();
     addCommand(undoImage,I::Undo);
     addCommand(redoImage,I::Redo);
     auto* spacer=new QWidget(toolbar);
     spacer->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Preferred);
     toolbar->addWidget(spacer);
-    auto* containers=new QToolButton(toolbar);
-    containers->setText("容器");
-    containers->setToolButtonStyle(Qt::ToolButtonTextOnly);
-    containers->setPopupMode(QToolButton::InstantPopup);
-    containers->setMenu(containerMenu);
-    toolbar->addWidget(containers);
     addCommand(showLibrary,I::Sidebar);
     addCommand(tileAction,I::Tile);
-    addCommand(location,I::Folder);
+    addCommand(logFolder,I::Folder);
     toolbar->addSeparator();
     toggleThemeAction=new QAction(this);
     toggleThemeAction->setObjectName("toggleTheme");
@@ -545,8 +575,41 @@ Workspace::Workspace(const QString& settingsPath) : settings(settingsPath,QSetti
     };
     connect(this,&Workspace::interfaceSizeChanged,toolbar,fitToolbar);
     fitToolbar();
-    auto* logDock=new QDockWidget("处理记录",this);log=new QPlainTextEdit;log->setReadOnly(true);log->setMaximumBlockCount(400);
-    logDock->setWidget(log);addDockWidget(Qt::BottomDockWidgetArea,logDock);logDock->hide();windows->addAction(logDock->toggleViewAction());
+    auto* logDock=new QDockWidget("处理日志",this);
+    logDock->setObjectName("processingLogDock");
+    auto* logPanel=new QWidget(logDock);
+    auto* logLayout=new QVBoxLayout(logPanel);
+    auto* logTools=new QHBoxLayout;
+    logLayout->addLayout(logTools);
+    auto* copyLog=new QPushButton("复制日志",logPanel);
+    copyLog->setObjectName("copyProcessingLog");
+    logTools->addWidget(copyLog);
+    auto* folderButton=new QPushButton(logFolder->text(),logPanel);
+    folderButton->setObjectName("openLogFolder");
+    folderButton->setToolTip(QDir::toNativeSeparators(session.logDirectory));
+    logTools->addWidget(folderButton);
+    connect(folderButton,&QPushButton::clicked,logFolder,&QAction::trigger);
+    const QDir oldLogs(QFileInfo(session.settingsPath).absoluteDir().filePath("logs"));
+    if(QFileInfo(oldLogs.path())!=QFileInfo(session.logDirectory)&&!oldLogs.entryList({"*.log"},QDir::Files).isEmpty()){
+        auto* oldFolder=new QPushButton("打开旧版日志文件夹",logPanel);
+        oldFolder->setObjectName("openLegacyLogFolder");
+        logTools->addWidget(oldFolder);
+        connect(oldFolder,&QPushButton::clicked,this,[openLogFolder,oldLogs]{openLogFolder(oldLogs.path());});
+    }
+    logTools->addStretch();
+    log=new QPlainTextEdit(logPanel);
+    log->setObjectName("processingLogText");
+    log->setReadOnly(true);
+    logLayout->addWidget(log);
+    connect(copyLog,&QPushButton::clicked,this,[this]{
+        QApplication::clipboard()->setText(log->toPlainText());
+        statusBar()->showMessage("已复制本次处理日志",2500);
+    });
+    logDock->setWidget(logPanel);
+    addDockWidget(Qt::BottomDockWidgetArea,logDock);
+    logDock->hide();
+    windows->addAction(logDock->toggleViewAction());
+    connect(viewLog,&QAction::triggered,this,[logDock]{logDock->show();logDock->raise();});
     connect(area,&QMdiArea::subWindowActivated,this,[this](QMdiSubWindow* w){
         scheduleWindowRefresh();
         if(dynamic_cast<AssetWindow*>(w)&&!w->property("asset").toString().isEmpty()){
@@ -554,14 +617,19 @@ Workspace::Workspace(const QString& settingsPath) : settings(settingsPath,QSetti
             syncAssets();
         }
         updateHistoryActions();
+        updateWorkflowActions();
     });
+    connect(this,&Workspace::assetSelectionChanged,this,&Workspace::updateWorkflowActions);
+    updateWorkflowActions();
     auto* assetCount=new QLabel;
     assetCount->setObjectName("workspaceMediaCount");
     auto countAssets=[assetCount](const QStringList& paths){assetCount->setText(QString("%1 个素材").arg(paths.size()));};
     connect(this,&Workspace::assetSelectionChanged,assetCount,countAssets);
     countAssets({});
     statusBar()->addPermanentWidget(assetCount);
-    statusBar()->showMessage("就绪");
+    note("工作台已启动");
+    if(session.journal.isOpen())statusBar()->showMessage("就绪");
+    else note("无法写入处理日志  "+session.logDirectory);
     loadPins();
     scheduleWindowRefresh();
 }
@@ -575,10 +643,17 @@ void Workspace::showEvent(QShowEvent* event){
 }
 
 bool Workspace::eventFilter(QObject* watched,QEvent* event){
+    if(event->type()==QEvent::DynamicPropertyChange&&area&&watched==area->activeSubWindow()){
+        const auto name=static_cast<QDynamicPropertyChangeEvent*>(event)->propertyName();
+        if(name=="exportPath"||name=="finishingWorkspace"||name=="stackWorkspace"||
+           name=="stackResultsWorkspace"||name=="stackComparisonWorkspace")
+            updateWorkflowActions();
+    }
     if(event->type()==QEvent::Resize&&area&&watched==area->viewport()){
         for(auto* shortcut:shortcuts)shortcut->positionOnDesktop();
         const auto available=area->viewport()->size();
-        for(auto* window:area->subWindowList())if(window->property("stackWorkspace").toBool()&&!window->isMaximized()){
+        for(auto* window:area->subWindowList())if((window->property("stackWorkspace").toBool()||
+            window->property("finishingWorkspace").toBool()||window->property("imageEditor").toBool())&&!window->isMaximized()){
             window->resize(window->size().boundedTo(available));
             const auto room=available-window->size();
             window->move(qBound(0,window->x(),qMax(0,room.width())),qBound(0,window->y(),qMax(0,room.height())));
@@ -587,6 +662,50 @@ bool Workspace::eventFilter(QObject* watched,QEvent* event){
     if((event->type()==QEvent::Show||event->type()==QEvent::Hide)&&qobject_cast<QMdiSubWindow*>(watched))
         scheduleWindowRefresh();
     return QMainWindow::eventFilter(watched,event);
+}
+
+QString Workspace::workflowImagePath() const{
+    auto* active=area->activeSubWindow();
+    const bool processing=active&&(active->property("finishingWorkspace").toBool()||isStackingView(active));
+    const auto path=processing?active->property("exportPath").toString():selectedAsset();
+    return isImage(path)?path:QString();
+}
+
+void Workspace::updateWorkflowActions(){
+    const auto path=workflowImagePath();
+    const bool canExport=!path.isEmpty();
+    exportImageAction->setEnabled(canExport);
+    exportImageAction->setToolTip(canExport?"导出图像 · "+assetName(path):QStringLiteral("选择静态图像或生成处理结果后可导出"));
+    auto* active=area->activeSubWindow();
+    const bool stacking=isStackingView(active);
+    const bool sequence=dynamic_cast<AssetWindow*>(active)&&isSequence(active->property("asset").toString());
+    finishingAction->setEnabled(!sequence&&(!stacking||canExport));
+    if(sequence)finishingAction->setToolTip("序列叠加或提取单帧后可精修");
+    else if(stacking&&!canExport)finishingAction->setToolTip("查看正式叠加结果后可继续精修");
+    else finishingAction->setToolTip("在同一幅图上调整细节、色调与颜色");
+}
+
+void Workspace::openStackingWorkspace(const QString& target){
+    const auto* stack=findTool("script-as4");
+    auto* active=area->activeSubWindow();
+    const auto selected=target.isEmpty()?selectedAsset():target;
+    const auto source=accepts(*stack,selected)?selected:QString();
+    const auto windows=area->subWindowList(QMdiArea::ActivationHistoryOrder);
+    for(auto i=windows.crbegin();i!=windows.crend();++i){
+        auto* window=*i;
+        if(!window->property("stackWorkspace").toBool())continue;
+        auto* input=window->findChild<AssetInput*>("input");
+        if((window==active&&target.isEmpty())||source.isEmpty()||(input&&input->path()==source)){
+            revealWindow(window);area->setActiveSubWindow(window);window->raise();
+            return;
+        }
+    }
+    const auto* document=assetWindow(source);
+    const auto name=QFileInfo(source).completeBaseName();
+    const auto body=observationBody((document?document->property("observedObject").toString():QString())+" "+name);
+    const bool surface=body=="Moon"||body=="Sun"||name=="月亮";
+    const auto preset=surface?QVariantMap{{"target","surface"},{"selection","对齐点局部择优"}}:QVariantMap{};
+    openTool(*stack,preset,source);
 }
 
 void Workspace::scheduleWindowRefresh(){
@@ -608,7 +727,9 @@ void Workspace::refreshWindowTabs(){
         const auto title=window->windowTitle();
         int index=int(openWindowTabs.indexOf(window));
         if (index<0) {
-            const auto icon=window->property("asset").toString().isEmpty()?WorkspaceIcon::Tool:WorkspaceIcon::Image;
+            const auto icon=window->property("stackWorkspace").toBool()?WorkspaceIcon::Sequence:
+                (!window->property("asset").toString().isEmpty()||window->property("finishingWorkspace").toBool())?
+                    WorkspaceIcon::Image:WorkspaceIcon::Tool;
             index=windowTabs->addTab(workspaceSymbol(icon,QPalette::PlaceholderText),title);
             openWindowTabs.append(window);
             auto* close=new QToolButton(windowTabs);
@@ -678,7 +799,10 @@ void Workspace::closeEvent(QCloseEvent* event){
     for(const auto& task:remaining)if(task.running)queue.requestCancellation(task.id);
     QMainWindow::closeEvent(event);
 }
-void Workspace::note(const QString& message){log->appendPlainText(QTime::currentTime().toString("HH:mm:ss")+"  "+message);statusBar()->showMessage(message);}
+void Workspace::note(const QString& message){
+    log->appendPlainText(session.log(message));
+    statusBar()->showMessage(message);
+}
 QStringList Workspace::recentItems(const QString& key) const{
     return settings.value(key).toStringList().mid(0,10);
 }
@@ -755,7 +879,9 @@ bool Workspace::preparePreview(QWidget* source,bool debounce){
             const auto prefix=sample.isEmpty()?QString("crop"):sample;
             const QVariantMap values{{prefix+"-x",region.x()},{prefix+"-y",region.y()},
                                      {prefix+"-width",region.width()},{prefix+"-height",region.height()}};
-            if(owner&&(owner->property("cropForm").toBool()||!sample.isEmpty())&&owner->findChild<AssetInput*>("input")->path()==path){
+            auto* input=owner?owner->findChild<AssetInput*>("input"):nullptr;
+            for(auto* w=owner;!input&&w;w=w->parentWidget())if(qobject_cast<QMdiSubWindow*>(w))input=w->findChild<AssetInput*>("input");
+            if(input&&input->path()==path&&(owner->property("cropForm").toBool()||!sample.isEmpty())){
                 for(auto i=values.begin();i!=values.end();++i)owner->findChild<QDoubleSpinBox*>("value_"+i.key())->setValue(i.value().toDouble());
             }else if(sample.isEmpty()){
                 openTool(*findTool("crop"),values,path);
@@ -812,12 +938,14 @@ void Workspace::refreshJointPreview(bool open,int row){
         return;
     }
     QVector<ProcessStep> recipe;
+    QVariantList rows;
     QStringList names;
     for(const auto& step:previewSteps){
         names<<step.tool->name;
-        if(step.tool->id=="process-container")recipe.append(restoreSteps(step.params.value("recipe").toList()));
-        else recipe.push_back({step.tool,step.params});
+        if(step.tool->id=="process-container")rows.append(step.params.value("recipe").toList());
+        else rows.append(storeSteps({{step.tool,step.params}}));
     }
+    for(const auto& row:rows)if(row.toMap().value("enabled",true).toBool())recipe.append(restoreSteps({row}));
     const bool fast=!recipe.isEmpty()&&std::all_of(recipe.cbegin(),recipe.cend(),[](const ProcessStep& step){
         const auto& tool=*step.tool;
         return tool.engine==Engine::Image&&tool.input==Input::Image&&
@@ -837,6 +965,7 @@ void Workspace::refreshJointPreview(bool open,int row){
             }
         }
     }
+    recipe=recipeForImage(std::move(recipe),path);
     if(auto* embedded=jointPreview();embedded&&embedded!=preview){
         if(preview&&preview->follows(this))preview->hide();
         embedded->requestJob(path,recipe,this,!open);
@@ -852,12 +981,20 @@ void Workspace::refreshJointPreview(bool open,int row){
         QVariantList effects;
         for(const auto& step:recipe){
             QVariantMap params;
-            for(const auto& field:step.tool->fields)params[field.key]=step.values.value(field.key,field.initial);
+            for(const auto& field:step.tool->fields)params[field.key]=fieldValue(field,step.values);
             effects<<QVariantMap{{"id",step.tool->command},{"name",step.tool->name},{"values",params}};
         }
         showPreview(path,findTool("process-container"),{{"steps",effects}},this,!open);
     }
-    if(preview)preview->setJointSteps(names,row);
+    if(preview){
+        preview->setJointSteps(names,row);
+        const bool editable=isImage(path)&&!recipe.isEmpty()&&std::all_of(recipe.cbegin(),recipe.cend(),[](const ProcessStep& s){return isImageEditorTool(*s.tool)&&s.tool->id!="panel-psf";});
+        preview->editJoint->setVisible(editable);
+        preview->editJointRecipe=[this,path,rows]{
+            leaveJointPreview();if(preview)preview->hide();
+            openFinishing(path,{{"steps",rows},{"reuseEditor",true}});
+        };
+    }
 }
 void Workspace::pin(const Tool& tool,const QVariantMap& preset,const QString& label,QPoint pos){
     if(pos.isNull()){
@@ -977,14 +1114,14 @@ void Workspace::saveWorkspaceDialog(bool saveAs){
         if(QFileInfo(path).suffix().isEmpty())path+=".ppworkspace";
     }
     QString error;
-    if(saveWorkspace(path,error)){
+    int temporaryCount=0;
+    if(saveWorkspace(path,error,&temporaryCount)){
         currentWorkspacePath=path;
         settings.setValue("sessionDirectory",QFileInfo(path).absolutePath());
-        note("工作区已保存  "+path);
+        note(temporaryCount?QString("工作区已保存 · %1 项未导出的临时素材仅在本次会话可用").arg(temporaryCount):"工作区已保存  "+path);
     }else QMessageBox::warning(this,"保存工作区失败",error);
 }
 void Workspace::smoke(const QString& directory){
-    resultsDir=QDir(directory).filePath("results");
     const auto options=QCoreApplication::arguments().mid(2);
     const auto sequence=options.isEmpty()?QDir(directory).filePath("输入 序列"):QFileInfo(options.front()).absoluteFilePath();
     if(options.isEmpty())QDir().mkpath(sequence);

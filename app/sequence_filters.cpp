@@ -7,8 +7,7 @@
 #include <QSaveFile>
 #include <QtEndian>
 
-namespace {
-sms::Image transform(sms::Image im,const QString& op,const Params& p){
+sms::Image transformSequenceFrame(sms::Image im,const QString& op,const Params& p){
     if(op=="pipp-resize"){
         const int w=int(number(p,"width",300,1,32768));
         const int h=p.value("aspect")=="指定宽高"?int(number(p,"height",300,1,32768)):std::max(1,int(std::lround(double(im.h)*w/im.w)));
@@ -43,6 +42,7 @@ sms::Image transform(sms::Image im,const QString& op,const Params& p){
     return im;
 }
 
+namespace {
 sms::Image trackedCrop(const sms::Image& im,int x,int y,int w,int h){
     if(x>=0&&y>=0&&x+w<=im.w&&y+h<=im.h)return sms::crop(im,{x,y,w,h});
     sms::Image out(w,h,im.c);
@@ -100,7 +100,7 @@ QJsonObject processSequence(const QString& input,const QString& output,const Par
     sms::SerReader reader(input.toStdWString());
     if(sms::isFitsPath(output.toStdWString())&&sms::isImagePath(input.toStdWString())){
         auto obs=sms::isFitsPath(input.toStdWString())?sms::readObservation(input.toStdWString()):sms::Observation{};
-        sms::writeFits(output.toStdWString(),transform(reader.frame(0),op,p),obs);return {{"file",output},{"frames",1}};
+        sms::writeFits(output.toStdWString(),transformSequenceFrame(reader.frame(0),op,p),obs);return {{"file",output},{"frames",1}};
     }
     const bool tracking=op=="pipp-anchor"||op=="pipp-aoi";
     std::unique_ptr<sms::GlobalRegistration> registration;sms::Shift shift;
@@ -152,7 +152,7 @@ QJsonObject processSequence(const QString& input,const QString& output,const Par
                 const auto cx=center?xs/weight:(frame.w-1)*.5,cy=center?ys/weight:(frame.h-1)*.5;
                 frame=trackedCrop(frame,int(std::round(cx-(width-1)*.5)),int(std::round(cy-(height-1)*.5)),width,height);
             }
-        }else frame=transform(std::move(frame),op,p);
+        }else frame=transformSequenceFrame(std::move(frame),op,p);
         return frame;
     });
 }

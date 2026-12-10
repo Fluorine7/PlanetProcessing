@@ -95,12 +95,14 @@ void Workspace::solarTransitReview(const QString& path){
         else status->setText("已导出 "+QFileInfo(destination).fileName());
     });
     auto pending=std::make_shared<QString>();
-    connect(save,&QPushButton::clicked,pane,[=]{
+    connect(save,&QPushButton::clicked,pane,[=,this]{
         if(table->currentRow()<0)return;
         const auto suggested=QFileInfo(source).completeBaseName()+QString("_transit_%1.ser").arg(table->currentRow()+1);
-        const auto destination=QFileDialog::getSaveFileName(pane,"导出凌日片段",QDir(QFileInfo(absolute).path()).filePath(suggested),
+        const auto folder=session.contains(source)?QDir::home():QFileInfo(source).absoluteDir();
+        const auto destination=QFileDialog::getSaveFileName(pane,"导出凌日片段",folder.filePath(suggested),
                                                             "SER (*.ser)",nullptr,QFileDialog::DontConfirmOverwrite);
         if(destination.isEmpty())return;
+        if(session.contains(destination)){status->setText("请选择临时目录以外的位置导出片段");return;}
         if(QFileInfo::exists(destination)){status->setText("导出文件已存在，请选择新文件名");return;}
         *pending=destination;*canceled=false;*saving=true;stream->clear();progress->start();
         const auto event=current();

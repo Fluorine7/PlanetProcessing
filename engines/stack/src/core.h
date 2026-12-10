@@ -224,6 +224,10 @@ struct Analysis {
 };
 struct StackResult {
     Image image; int used=0; double seconds=0; fs::path file;
+    fs::path samplingReference,samplingSource;
+    uint32_t samplingFrame=0;int samplingWidth=0,samplingHeight=0;
+    double outputPixelsPerInputPixel=1;
+    std::vector<AP> usedPoints;
     int evaluatedFrames=0,alignmentPoints=0;
     float requestedPercent=0;
     std::optional<DrizzleProfile> drizzleProfile;

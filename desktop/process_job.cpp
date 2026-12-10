@@ -1,4 +1,5 @@
 #include "process_job.h"
+#include "process_drag.h"
 #include "native_paths.h"
 #include "processing_queue.h"
 #include "result_cache.h"
@@ -116,6 +117,8 @@ ChannelIdentity readChannel(const QString& path,int depth){
 }
 }
 
+QJsonObject imageProducingJob(const QString& path){return producingJob(QFileInfo(path));}
+
 ChannelIdentity channelIdentity(const QString& path){return readChannel(path,0);}
 
 ImageExportSource imageExportSource(const QString& path){
@@ -195,6 +198,11 @@ AnalysisCache& analysisCache(){static AnalysisCache cache;return cache;}
 }
 
 QString parameterProblem(const Tool& tool,const QVariantMap& params){
+    if(params.value("psf-source")=="missing-upstream"&&(tool.id!="local-enhance"||params.value("iterations",3).toInt()>0))
+        return "上游反卷积已旁路或移除，请启用上游或为本步单独选择 PSF";
+    if(tool.id=="longitude-rate"&&(params.value("direction")=="待确认"||params.value("reference-hours",9.925).toDouble()<=0||
+        params.value("equator-km",71492).toDouble()<=0||params.value("polar-ratio",.93512).toDouble()<=0))
+        return "请确认经度递增方向，并填写天体半径、轴比和经度系统周期";
     if(tool.id=="script-derotation"&&(params.value("green").toString().isEmpty()!=params.value("blue").toString().isEmpty()))
         return "可选 RGB 合成需要同时指定 G、B 通道主图";
     const bool local=tool.engine==Engine::Script&&params.value("selection")=="对齐点局部择优";
@@ -203,6 +211,12 @@ QString parameterProblem(const Tool& tool,const QVariantMap& params){
         return "末帧必须大于或等于起始帧";
     for(const auto& f:tool.fields)if(f.file){
         if(local&&f.key=="ranking")continue;
+        if((tool.id=="rl"||tool.id=="local-enhance"||tool.id=="panel-psf-apply")&&f.key=="psf-file"){
+            if(tool.id=="local-enhance"&&params.value("iterations",5).toInt()==0)continue;
+            const auto source=params.value("psf-source").toString();
+            if(!source.isEmpty()&&source!="file")continue;
+            if(source=="file"&&params.value(f.key).toString().isEmpty())return "请选择单色 PSF 文件";
+        }
         const auto path=params[f.key].toString();
         if(path.isEmpty()){if(f.required)return "请选择"+f.label;continue;}
         if(!acceptsFile(f,path))return f.label+"的文件不存在或类型不兼容";
@@ -334,14 +348,30 @@ ContainerRun::~ContainerRun(){
     process.blockSignals(true);
     if(process.state()!=QProcess::NotRunning){process.kill();process.waitForFinished();}
 }
-void ContainerRun::start(QVector<JobTarget> inputs,QVector<ProcessStep> recipe,bool makeCopy,const QString& root,int referenceSampleLimit){
-    if(busy()||inputs.isEmpty()||recipe.isEmpty())return;
-    targets=std::move(inputs);steps.clear();
-    for(const auto& item:recipe)steps.append(workflowStages(item));
-    copy=makeCopy;directory=root;referenceSamples=referenceSampleLimit;
-    targetIndex=0;stepIndex=0;errors=0;cancelled=false;input=channelSource=targets.front().path;
-    if(display)display->start();
+QVector<ProcessStep> recipeForImage(QVector<ProcessStep> steps,const QString& path){
+    if(isImage(path)&&std::any_of(steps.cbegin(),steps.cend(),[](const auto& s){return s.values.value("skip-on-monochrome").toBool();})){
+        try{
+            if(sms::inspectRaster(path.toStdWString()).channels==1){
+                steps.removeIf([](const auto& s){return s.values.value("skip-on-monochrome").toBool();});
+                if(steps.isEmpty())steps.append(ProcessStep{findTool("convert"),{}});
+            }
+        }catch(const std::exception&){/* The worker reports an unreadable source. */}
+    }
+    return resolveRecipeKernels(std::move(steps));
+}
+void ContainerRun::beginTarget(){
+    steps.clear();
+    for(const auto& item:recipeForImage(recipe,targets[targetIndex].path))steps.append(workflowStages(item));
+    input=channelSource=targets[targetIndex].path;stepIndex=0;
     nextStep();
+}
+void ContainerRun::start(QVector<JobTarget> inputs,QVector<ProcessStep> selected,bool makeCopy,const QString& root,int referenceSampleLimit){
+    if(busy()||inputs.isEmpty()||selected.isEmpty())return;
+    targets=std::move(inputs);recipe=std::move(selected);
+    copy=makeCopy;directory=root;referenceSamples=referenceSampleLimit;
+    targetIndex=0;errors=0;cancelled=false;
+    if(display)display->start();
+    beginTarget();
 }
 void ContainerRun::nextStep(const QVariantMap& forwarded){
     if(cancelled){finish(true);return;}
@@ -401,11 +431,11 @@ void ContainerRun::nextTarget(const QString& failure){
             .arg(stepIndex+1).arg(steps[stepIndex].process.tool->name,failure));
     }
     if(++targetIndex==targets.size()){finish(false);return;}
-    input=channelSource=targets[targetIndex].path;stepIndex=0;QTimer::singleShot(0,this,[this]{nextStep();});
+    QTimer::singleShot(0,this,[this]{beginTarget();});
 }
 void ContainerRun::finish(bool stopped){
     if(display)display->finish(!stopped&&!errors,stopped);
-    pending.clear();products.clear();targets.clear();steps.clear();finished(targetIndex-errors,errors,stopped);
+    pending.clear();products.clear();targets.clear();steps.clear();recipe.clear();finished(targetIndex-errors,errors,stopped);
 }
 void ContainerRun::cancel(){
     if(!busy())return;

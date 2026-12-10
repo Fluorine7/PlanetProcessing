@@ -12,6 +12,6 @@ QJsonObject derotateWindows(const QString& source,const QString& output,const Pa
 QJsonObject calibrateDerotation(const QString& source,const QString& output,const Params&);
 QJsonObject derotateCombine(const QString& source,const QString& output,const Params&);
 void protectPlanetLimb(const sms::Image& input,sms::Image& result,const Params&,const sms::Observation&);
-void protectDerotatedLimb(const QString& source,int width,int height,double feather,
+void protectDerotatedLimb(const QJsonObject& geometry,int width,int height,double feather,
                          std::span<const float> original,std::span<float> sharpened);
 QJsonObject planetAtlas(const QString& source,const QString& directory,const Params&);

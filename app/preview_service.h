@@ -13,6 +13,7 @@ struct PreviewState {
     sms::Image image;
     sms::Observation observation;
     QJsonObject drift;
+    QJsonObject geometry;
 };
 
 using PreviewStepRunner=PreviewState(*)(PreviewState,const PreviewStep&,qsizetype,const QString&);

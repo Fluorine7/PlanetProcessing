@@ -1,4 +1,5 @@
 #include "panel_filters.h"
+#include "psf_source.h"
 #include "fourier.hpp"
 #include <QPolygonF>
 #include <QTransform>
@@ -258,7 +259,8 @@ double firstOrderBessel(double x){
     return std::cyl_bessel_j(1.,x);
 #endif
 }
-sms::Image psf(const Params& p){
+}
+sms::Image diffractionPsf(const Params& p){
     const int r=int(number(p,"radius",12,1,64));sms::Image out(2*r+1,2*r+1);
     const double aperture=number(p,"aperture",250,10,9999)*.001,lambda=number(p,"wave",550,300,20000)*1e-9;
     const double scale=number(p,"sampling",.15,.01,10)*sms::pi/(180.*3600),e=number(p,"obstruction",.30,0,.95);
@@ -270,11 +272,9 @@ sms::Image psf(const Params& p){
     }
     for(auto& v:out.p)v=float(v/sum);return out;
 }
-sms::Image convolve(const sms::Image& src,const QString& path){
-    const auto k=sms::readImage(path.toStdWString());
-    if(k.c!=1||k.w>129||k.h>129||!(k.w%2)||!(k.h%2))throw std::runtime_error("PSF 需要奇数宽高的单通道图像，每边最多 129 px");
-    const double sum=std::accumulate(k.p.begin(),k.p.end(),0.);
-    if(!std::isfinite(sum)||sum<=0||*std::min_element(k.p.begin(),k.p.end())<0)throw std::runtime_error("PSF 应为非负强度且总和大于零");
+namespace {
+sms::Image convolve(const sms::Image& src,const sms::Image& k){
+    const double sum=pp::validatePsf(k);
     const int side=fftSize(std::max(k.w,k.h)+96),tw=side-k.w+1,th=side-k.h+1;
     std::vector<solar::Complex> transfer(size_t(side)*side);
     for(int y=0;y<k.h;++y)for(int x=0;x<k.w;++x)transfer[size_t(y)*side+x]=float(k.at(x,y)/sum);
@@ -338,8 +338,8 @@ sms::Image panelFilter(sms::Image image,const QString& op,const Params& p){
     }
     if(op=="panel-polarization")return polarization(std::move(image),p);
     if(op=="panel-spectrum"||op=="panel-notch")return fourier(std::move(image),op=="panel-spectrum",p);
-    if(op=="panel-psf")return psf(p);
-    if(op=="panel-psf-apply")return convolve(image,p.value("psf-file"));
+    if(op=="panel-psf")return diffractionPsf(p);
+    if(op=="panel-psf-apply"){auto v=p;if(!v.contains("psf-source"))v["psf-source"]="file";return convolve(image,selectedPsf(v));}
     if(op=="panel-kernel"){
         sms::SharpenKernel k;const double divisor=number(p,"divisor",1,.001,99999);k.offset=float(number(p,"offset",0,-1,1));
         for(int y=0;y<5;++y)for(int x=0;x<5;++x)k.weights[y*5+x]=float(number(p,QString("k%1%2").arg(y).arg(x),x==2&&y==2?1:0,-999,999)/divisor);

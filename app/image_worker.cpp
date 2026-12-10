@@ -1,3 +1,5 @@
+#include "disk_context.h"
+#include "psf_source.h"
 #include "core.h"
 #include "work_progress.h"
 #include "sequence.h"
@@ -171,6 +173,8 @@ static PreviewState runPreviewStep(PreviewState state,const PreviewStep& step,qs
     checkPreviewCancellation();
     auto args=step.values;
     args["source-file"]=index==0?source:QString{};
+    if(index==0&&state.geometry.isEmpty())state.geometry=diskContext(source,{state.image.w,state.image.h});
+    if(step.id=="wavelet")args["limb-geometry"]=QString::fromUtf8(QJsonDocument(state.geometry).toJson(QJsonDocument::Compact));
     if(!state.drift.isEmpty())args["preview-drift"]=QString::fromUtf8(QJsonDocument(state.drift).toJson(QJsonDocument::Compact));
     try{
         if(index>0&&step.id=="disk-calibration"&&args.value("target")=="auto"&&
@@ -179,7 +183,18 @@ static PreviewState runPreviewStep(PreviewState state,const PreviewStep& step,qs
             if(!body.isEmpty())args["target"]=body;
         }
         QJsonObject measurement;
-        state.image=process(std::move(state.image),step.id,args,state.observation,&measurement);
+        if(step.id=="preview-local-mask")state.image=localMask(state.image,args);
+        else if(step.id=="preview-psf-kernel"){
+            auto kernel=selectedPsf(args);
+            pp::validatePsf(kernel);
+            const double peak=*std::max_element(kernel.p.begin(),kernel.p.end());
+            for(auto& value:kernel.p)value=float(std::log1p(999.*value/peak)/std::log(1000.));
+            state.image=std::move(kernel);
+        }else state.image=process(std::move(state.image),step.id,args,state.observation,&measurement);
+        if(!state.geometry.isEmpty()){
+            QVariantMap values;for(auto it=args.cbegin();it!=args.cend();++it)values[it.key()]=it.value();
+            state.geometry=mapDiskContext(state.geometry,step.id,values,{state.image.w,state.image.h});
+        }
         state.drift=step.id.startsWith("drift-")?measurement:QJsonObject{};
     }catch(const std::exception& e){
         checkPreviewCancellation();
@@ -226,6 +241,7 @@ static void preview(const QString& source, const QString& output, const Params& 
             if(p.value("stf_auto")=="1")before=input;
             else renderPreview(input,1,beforePath,beforeParams,obs);
         }
+        if(p.value("effect")=="wavelet")params["limb-geometry"]=QString::fromUtf8(QJsonDocument(diskContext(params.value("source-file",source),{input.w,input.h})).toJson(QJsonDocument::Compact));
         auto result=p.contains("pipeline")?previewPipeline(std::move(input),p.value("pipeline"),obs,params.value("source-file",source)):
             process(std::move(input),p.value("effect"),params,obs);
         const auto metadata=renderPreview(result,1,output,p,obs);
@@ -342,7 +358,7 @@ static sms::Image luminanceFilter(sms::Image image, const QString& op, const Par
         filtered = solar::waveletSharpen(luminance, number(p,"hfSize",1,.25,64), number(p,"hfGain",80,0,400),
             number(p,"lfSize",12,.25,64), number(p,"lfGain",0,0,400), number(p,"noise",0,0,100));
         if(p.value("edge-rind")!="1")
-            protectDerotatedLimb(p.value("source-file"),image.w,image.h,number(p,"limb-protection",8,0,64),luminance.p,filtered.p);
+            protectDerotatedLimb(QJsonDocument::fromJson(p.value("limb-geometry").toUtf8()).object(),image.w,image.h,number(p,"limb-protection",8,0,64),luminance.p,filtered.p);
     } else if (op == "rl") {
         std::function<void(int,int)> progress;
         const bool reportIterations=p.value("report-iterations")=="1";
@@ -351,8 +367,7 @@ static sms::Image luminanceFilter(sms::Image image, const QString& op, const Par
                 checkPreviewCancellation();
                 if(reportIterations)pp::workProgress("Richardson–Lucy 反卷积迭代",done,total);
             };
-        const auto path=p.value("psf-file");
-        const auto psf=path.isEmpty()?pp::PsfOperator{}:pp::customPsf(sms::readImage(path.toStdWString()));
+        const auto psf=rlPsf(p);
         filtered = pp::richardsonLucy(luminance,number(p,"psf",2.5,.1,10),int(number(p,"iterations",8,1,60)),
             number(p,"blend",.65,0,1),progress,psf,p.value("dark-mask","启用")=="启用",p.value("deringing")=="启用");
     } else if (op == "wiener") {
@@ -497,9 +512,21 @@ static sms::Image process(sms::Image image,const QString& op,const Params& p,sms
                           QJsonObject* measurement,const ChannelFrames* frames) {
     static const QStringList protectable{"wavelet","wavelet-layers","rwv-wavelets","rl","wiener","unsharp",
         "imppg-rl","imppg-usm","imppg-fixed-usm"};
-    if(p.value("edge-rind")=="1"&&protectable.contains(op)){
+    const bool protect=p.value("edge-rind")=="1"&&protectable.contains(op);
+    const bool scoped=(op=="wavelet-layers"||op=="menu-median")&&p.value("scope-width").toInt()>0&&p.value("scope-height").toInt()>0;
+    if(protect||scoped){
         auto result=processPixels(image,op,p,observation,measurement,frames);
-        protectPlanetLimb(image,result,p,observation);
+        if(protect)protectPlanetLimb(image,result,p,observation);
+        if(scoped){
+            Params maskOptions{{"feather",p.value("scope-feather","8")}};
+            for(const auto* axis:{"x","y","width","height"})maskOptions[QString("crop-")+axis]=p.value(QString("scope-")+axis,"0");
+            const auto mask=localMask(image,maskOptions);
+            for(size_t i=0;i<mask.p.size();++i)for(int c=0;c<image.c;++c){
+                auto& out=result.p[i*image.c+c];const auto original=image.p[i*image.c+c];
+                if(mask.p[i]<=0)out=original;
+                else if(mask.p[i]<1)out=original+mask.p[i]*(out-original);
+            }
+        }
         return result;
     }
     return processPixels(std::move(image),op,p,observation,measurement,frames);
@@ -507,6 +534,7 @@ static sms::Image process(sms::Image image,const QString& op,const Params& p,sms
 
 static sms::Image processPixels(sms::Image image,const QString& op,const Params& p,sms::Observation& observation,
                                 QJsonObject* measurement,const ChannelFrames* frames) {
+    if(op.startsWith("pipp-"))return transformSequenceFrame(std::move(image),op,p);
     if(op=="disk-calibration"){
         QJsonObject scratch;
         return observingOverlay(image,measurementGeometry(p.value("source-file"),p),observation,measurement?*measurement:scratch);
@@ -678,12 +706,15 @@ static QJsonObject applyFramesOutput(const sms::SerReader& reader,const QString&
     }
     const auto phase=operation=="extract-channel"?
         (params.value("channel","亮度")+" · 提取通道并写入").toStdString():std::string("逐帧处理与写入");
+    QJsonObject frameDisk;
     auto transform=[&](uint32_t index,sms::Observation& observation){
         try{
             const auto path=reader.imagePath(index);
             params["source-file"]=path.empty()?input:QString::fromStdWString(path.wstring());
             const bool rawBayer=operation=="debayer";
             auto image=rawBayer?reader.frame(index,-1,true):reader.frame(index);
+            frameDisk=path.empty()?QJsonObject{}:diskContext(params["source-file"],{image.w,image.h});
+            if(operation=="wavelet")params["limb-geometry"]=QString::fromUtf8(QJsonDocument(frameDisk).toJson(QJsonDocument::Compact));
             for(const auto& [key,sequence]:recordings)auxiliary[key]={sequence->frame(index),frameObservation(*sequence,index)};
             auto result=process(std::move(image),operation,params,observation,nullptr,&auxiliary);
             if(result.empty())throw std::runtime_error("没有生成图像");
@@ -716,6 +747,10 @@ static QJsonObject applyFramesOutput(const sms::SerReader& reader,const QString&
         else if(size!=QSize(image.w,image.h)||channels!=image.c)throw std::runtime_error("序列各帧的尺寸或通道不一致");
         const auto frame=frames.filePath(QString("frame-%1.fits").arg(quint64(index)+1,10,10,QChar('0')));
         sms::writeFits(frame.toStdWString(),image,observation);
+        if(!frameDisk.isEmpty()){
+            QVariantMap values;for(auto it=params.cbegin();it!=params.cend();++it)values[it.key()]=it.value();
+            saveDiskContext(frame,mapDiskContext(frameDisk,operation,values,size));
+        }
         const auto line=destination.dir().relativeFilePath(frame).toUtf8()+'\n';
         if(manifest.write(line)!=line.size())throw std::runtime_error(manifest.errorString().toStdString());
     }
@@ -783,6 +818,7 @@ int main(int argc, char** argv) {
         QJsonObject measurement;
         sms::Observation observation;
         sms::Image result;
+        QJsonObject disk;
         if(op=="extract-frame"){
             sms::SerReader reader(input.toStdWString());
             const double value=number(params,"number",1,1,reader.info.frames);
@@ -795,6 +831,8 @@ int main(int argc, char** argv) {
             observation=sms::referenceObservation({},measurement["reference_utc_ticks"].toString().toULongLong(),"stack reference");
         }else{
             auto image=sms::readImage(input.toStdWString(),&observation);
+            disk=diskContext(input,{image.w,image.h});
+            if(op=="wavelet")params["limb-geometry"]=QString::fromUtf8(QJsonDocument(disk).toJson(QJsonDocument::Compact));
             if(op=="extract-channel"){
                 const auto channels=selectedChannels(params);
                 if(channels.size()>1){
@@ -810,6 +848,10 @@ int main(int argc, char** argv) {
         }
         pp::workProgress("写入图像和处理记录");
         writeRaster(output,result,observation);
+        if(!disk.isEmpty()){
+            QVariantMap values;for(auto it=params.cbegin();it!=params.cend();++it)values[it.key()]=it.value();
+            saveDiskContext(output,mapDiskContext(disk,op,values,{result.w,result.h}));
+        }
         QString recordName="geometry";
         if(op.startsWith("drift-"))recordName="drift";
         if(op=="satellite-offset")recordName="astrometry";

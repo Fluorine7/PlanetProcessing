@@ -1,4 +1,5 @@
 #include "parameter_control.h"
+#include "tone_curve.h"
 #include <QEvent>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -32,144 +33,6 @@ void guardUnfocusedWheel(QWidget* widget) {
     widget->setFocusPolicy(Qt::StrongFocus);
     widget->installEventFilter(new UnfocusedWheelFilter(widget));
 }
-class ToneCurveCanvas final : public QWidget {
-public:
-    QList<QPair<double,double>> points;
-    std::function<void(const QList<QPair<double,double>>&)> edited;
-    ToneCurveCanvas(QWidget* parent=nullptr):QWidget(parent){
-        setObjectName("toneCurveCanvas");
-        setMinimumSize(270,250);
-        setMouseTracking(true);
-        setToolTip("左击空白加点，拖动控制点调整曲线，右击中间点删除");
-    }
-    void setPoints(QList<QPair<double,double>> pts){
-        points=std::move(pts);
-        std::sort(points.begin(),points.end());
-        if(active>=points.size())active=-1;
-        update();
-    }
-protected:
-    QRectF plotRect() const {return QRectF(rect()).adjusted(26,12,-12,-24);}
-    QPointF toScreen(QPair<double,double> pt) const {
-        const auto r=plotRect();
-        return {r.left()+pt.first*r.width(),r.bottom()-pt.second*r.height()};
-    }
-    QPair<double,double> fromScreen(QPointF pos) const {
-        const auto r=plotRect();
-        return {std::clamp((pos.x()-r.left())/std::max(1.,r.width()),0.,1.),
-                std::clamp((r.bottom()-pos.y())/std::max(1.,r.height()),0.,1.)};
-    }
-    int hitPoint(QPointF pos) const {
-        int best=-1;double bestDist=11.;
-        for(int i=0;i<points.size();++i){
-            const double d=QLineF(pos,toScreen(points[i])).length();
-            if(d<bestDist){bestDist=d;best=i;}
-        }
-        return best;
-    }
-    void paintEvent(QPaintEvent*) override {
-        QPainter p(this);p.setRenderHint(QPainter::Antialiasing);
-        p.fillRect(rect(),QColor("#111822"));
-        const auto r=plotRect();
-        p.fillRect(r,QColor("#16202d"));
-        p.setPen(QColor("#2c3c4f"));
-        for(int i=0;i<=4;++i){
-            const double x=r.left()+r.width()*i/4.,y=r.top()+r.height()*i/4.;
-            p.drawLine(QPointF(x,r.top()),QPointF(x,r.bottom()));
-            p.drawLine(QPointF(r.left(),y),QPointF(r.right(),y));
-        }
-        p.setPen(QPen(QColor("#4a5d73"),1,Qt::DashLine));
-        p.drawLine(r.bottomLeft(),r.topRight());
-        if(points.size()>=2){
-            QPainterPath curve;
-            curve.moveTo(toScreen(points.front()));
-            const int samples=128;
-            for(int s=1;s<=samples;++s){
-                const double x=double(s)/samples;
-                int seg=0;
-                while(seg+1<points.size()-1&&points[seg+1].first<x)++seg;
-                const auto& p1=points[seg];
-                const auto& p2=points[seg+1];
-                const double dx=std::max(1e-9,p2.first-p1.first);
-                const double t=std::clamp((x-p1.first)/dx,0.,1.);
-                double y=p1.second+t*(p2.second-p1.second);
-                if(points.size()>=3){
-                    const auto& p0=points[std::max(0,seg-1)];
-                    const auto& p3=points[std::min(int(points.size())-1,seg+2)];
-                    const double m1=(seg==0)?(p2.second-p1.second)/dx:
-                        (p2.second-p0.second)/std::max(1e-9,p2.first-p0.first);
-                    const double m2=(seg+1==points.size()-1)?(p2.second-p1.second)/dx:
-                        (p3.second-p1.second)/std::max(1e-9,p3.first-p1.first);
-                    const double t2=t*t,t3=t2*t;
-                    y=(2*t3-3*t2+1)*p1.second+(t3-2*t2+t)*dx*m1+(-2*t3+3*t2)*p2.second+(t3-t2)*dx*m2;
-                    y=std::clamp(y,0.,1.);
-                }
-                curve.lineTo(toScreen({x,y}));
-            }
-            p.setPen(QPen(QColor("#69c9ff"),2));
-            p.drawPath(curve);
-        }
-        for(int i=0;i<points.size();++i){
-            const auto pos=toScreen(points[i]);
-            const bool hi=(i==active||i==hovered);
-            p.setPen(QPen(hi?QColor("#ffffff"):QColor("#0f1720"),1.5));
-            p.setBrush(hi?QColor("#ffd278"):QColor("#69c9ff"));
-            p.drawEllipse(pos,hi?5.5:4.5,hi?5.5:4.5);
-        }
-        p.setPen(QColor("#9cb2c8"));
-        p.drawText(QRectF(0,r.top()-4,22,14),Qt::AlignRight,"1");
-        p.drawText(QRectF(0,r.bottom()-10,22,14),Qt::AlignRight,"0");
-        p.drawText(QRectF(r.left(),r.bottom()+4,24,16),Qt::AlignLeft,"0");
-        p.drawText(QRectF(r.right()-24,r.bottom()+4,24,16),Qt::AlignRight,"1");
-        if(active>=0&&active<points.size()){
-            p.setPen(QColor("#e8eff7"));
-            p.drawText(QRectF(r.left()+4,r.top()+2,r.width()-8,18),Qt::AlignLeft,
-                       QString("输入 %1 → 输出 %2").arg(points[active].first,0,'f',3).arg(points[active].second,0,'f',3));
-        }
-    }
-    void mousePressEvent(QMouseEvent* e) override {
-        const int hit=hitPoint(e->position());
-        if(e->button()==Qt::RightButton){
-            if(hit>0&&hit+1<points.size()){
-                points.removeAt(hit);active=-1;update();
-                if(edited)edited(points);
-            }
-            return;
-        }
-        if(e->button()==Qt::LeftButton){
-            if(hit>=0){active=hit;dragging=true;update();return;}
-            if(!plotRect().contains(e->position()))return;
-            auto pt=fromScreen(e->position());
-            pt.first=std::clamp(pt.first,0.005,0.995);
-            for(const auto& existing:points)if(std::abs(existing.first-pt.first)<0.005)return;
-            points.append(pt);std::sort(points.begin(),points.end());
-            active=int(points.indexOf(pt));dragging=true;update();
-            if(edited)edited(points);
-        }
-    }
-    void mouseMoveEvent(QMouseEvent* e) override {
-        if(!dragging||active<0||active>=points.size()){
-            const int h=hitPoint(e->position());
-            if(h!=hovered){hovered=h;setCursor(h>=0?Qt::PointingHandCursor:Qt::CrossCursor);update();}
-            return;
-        }
-        auto pt=fromScreen(e->position());
-        if(active==0)pt.first=0.;
-        else if(active==points.size()-1)pt.first=1.;
-        else{
-            const double lo=points[active-1].first+0.005,hi=points[active+1].first-0.005;
-            pt.first=std::clamp(pt.first,lo,hi);
-        }
-        points[active]=pt;update();
-        if(edited)edited(points);
-    }
-    void mouseReleaseEvent(QMouseEvent* e) override {
-        if(e->button()==Qt::LeftButton&&dragging){dragging=false;update();}
-    }
-private:
-    int active=-1,hovered=-1;
-    bool dragging=false;
-};
 class ParameterSlider final : public QSlider {
 public:
     using QSlider::QSlider;
@@ -224,10 +87,10 @@ ParameterControl::ParameterControl(const Field& field,const QVariant& initial,QW
             QDialog dialog(this);dialog.setWindowTitle(track?"同一特征的时间与经度":"交互式色调曲线");dialog.resize(track?620:760,track?380:430);
             auto* column=new QVBoxLayout(&dialog);
             auto* body=new QHBoxLayout;column->addLayout(body,1);
-            ToneCurveCanvas* canvas=nullptr;
+            ToneCurve* canvas=nullptr;
             if(!track){
                 auto* left=new QVBoxLayout;body->addLayout(left,1);
-                canvas=new ToneCurveCanvas(&dialog);left->addWidget(canvas,1);
+                canvas=new ToneCurve(&dialog);left->addWidget(canvas,1);
                 auto* presets=new QHBoxLayout;left->addLayout(presets);
                 presets->setSpacing(4);
                 canvas->setProperty("presetsLayout",QVariant::fromValue(static_cast<QObject*>(presets)));
@@ -240,7 +103,7 @@ ParameterControl::ParameterControl(const Field& field,const QVariant& initial,QW
                 for(int i=0;i<grid->rowCount();++i)data.append({static_cast<ParameterControl*>(grid->cellWidget(i,0))->value().toDouble(),static_cast<ParameterControl*>(grid->cellWidget(i,1))->value().toDouble()});
                 std::sort(data.begin(),data.end());return data;
             };
-            auto syncCanvas=[&]{if(canvas&&!syncing)canvas->setPoints(points());};
+            auto syncCanvas=[&]{if(canvas&&!syncing){const QSignalBlocker block(canvas);canvas->setKnots(points());}};
             auto addRow=[&](double x,double y){
                 int row=grid->rowCount();grid->insertRow(row);
                 for(int i=0;i<2;++i){
@@ -254,7 +117,7 @@ ParameterControl::ParameterControl(const Field& field,const QVariant& initial,QW
                 grid->setRowCount(0);
                 for(const auto& [x,y]:pts)addRow(x,y);
                 syncing=false;
-                if(canvas)canvas->setPoints(pts);
+                if(canvas){const QSignalBlocker block(canvas);canvas->setKnots(pts);}
             };
             QList<QPair<double,double>> initialPoints;
             for(auto p:QJsonDocument::fromJson(stored->text().toUtf8()).array()){
@@ -262,12 +125,12 @@ ParameterControl::ParameterControl(const Field& field,const QVariant& initial,QW
             }
             loadPoints(initialPoints);
             if(canvas){
-                canvas->edited=[&](const QList<QPair<double,double>>& pts){
+                connect(canvas,&ToneCurve::pointsChanged,&dialog,[&]{
                     syncing=true;
                     grid->setRowCount(0);
-                    for(const auto& [x,y]:pts)addRow(x,y);
+                    for(const auto& [x,y]:canvas->knots())addRow(x,y);
                     syncing=false;
-                };
+                });
                 if(auto* presets=qobject_cast<QHBoxLayout*>(canvas->property("presetsLayout").value<QObject*>())){
                     const QList<QPair<QString,QList<QPair<double,double>>>> builtIn{
                         {"线性",{{0,0},{1,1}}},

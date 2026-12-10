@@ -18,12 +18,15 @@ QDockWidget* Workspace::setupProgramLibrary(){
         if(isCompatibilityTool(tool.id))continue;
         const auto* family=modesFor(tool.id);
         if(family&&family->ids.first()!=tool.id)continue;
-        if(!groups.contains(tool.group)){
-            auto* group=new QTreeWidgetItem(QStringList{tool.group});
+        auto category=tool.group;
+        if(tool.id=="script-preprocess")category="素材与标定";
+        if(tool.id=="script-derotation")category="行星测量与自转";
+        if(!groups.contains(category)){
+            auto* group=new QTreeWidgetItem(QStringList{category});
             group->setFlags(group->flags()&~Qt::ItemIsSelectable);
-            groups[tool.group]=group;
+            groups[category]=group;
         }
-        auto* parent=groups[tool.group];
+        auto* parent=groups[category];
         if(tool.group=="分析与叠加"&&tool.id!="script-as4"){
             if(!individualStacking){
                 individualStacking=new QTreeWidgetItem(parent,{"独立工具"});
@@ -34,12 +37,29 @@ QDockWidget* Workspace::setupProgramLibrary(){
         const auto name=family?family->title:tool.name;
         auto* item=new QTreeWidgetItem(parent,{name});item->setData(0,Qt::UserRole,tool.id);item->setData(0,Qt::UserRole+1,tool.id);item->setIcon(0,glyph(tool));item->setToolTip(0,name);
     }
-    const QStringList order{"素材与标定","图像几何","分析与叠加","锐化与降噪","亮度与背景","颜色与通道",
-                            "图像分析与测量","行星测量与自转","时间序列","观测与天体图鉴","脚本","容器"};
-    for(const auto& name:order)if(auto* group=groups.take(name)){
-        library->addTopLevelItem(group);
-        group->setExpanded(name=="分析与叠加");
+    auto addSection=[this,&groups](const QString& title,const QStringList& categories){
+        auto* section=new QTreeWidgetItem(library,{title});
+        section->setFlags(section->flags()&~Qt::ItemIsSelectable);
+        for(const auto& name:categories)if(auto* group=groups.take(name))section->addChild(group);
+        return section;
+    };
+    addSection("素材准备",{"素材与标定","图像几何"});
+    if(auto* stack=groups.take("分析与叠加")){
+        library->addTopLevelItem(stack);
+        stack->setExpanded(true);
     }
+    auto* finishingSection=addSection("图像精修",{"锐化与降噪","亮度与背景","颜色与通道"});
+    auto* finishingEntry=new QTreeWidgetItem(QStringList{"图像精修工作台"});
+    finishingSection->insertChild(0,finishingEntry);
+    finishingEntry->setIcon(0,workspaceSymbol(WorkspaceIcon::Tool));
+    auto updateFinishingEntry=[this,finishingEntry]{
+        finishingEntry->setDisabled(!finishingAction->isEnabled());
+        finishingEntry->setToolTip(0,finishingAction->toolTip());
+    };
+    connect(finishingAction,&QAction::changed,library,updateFinishingEntry);
+    updateFinishingEntry();
+    addSection("测量与观测",{"图像分析与测量","行星测量与自转","时间序列","观测与天体图鉴"});
+    addSection("批处理",{"脚本","容器"});
     library->addTopLevelItems(groups.values());
     auto* palette=new QWidget;
     palette->setObjectName("programPanel");
@@ -121,7 +141,7 @@ QDockWidget* Workspace::setupProgramLibrary(){
         dock->show();tabs->setCurrentIndex(0);search->setFocus();search->selectAll();
     });
     connect(tabs,&QTabWidget::currentChanged,search,[search](int index){if(index!=0)search->clear();});
-    connect(search,&QLineEdit::textChanged,this,[this,searchHint,tabs,expanded=QSet<QTreeWidgetItem*>(),filtering=false]
+    connect(search,&QLineEdit::textChanged,this,[this,searchHint,tabs,finishingEntry,expanded=QSet<QTreeWidgetItem*>(),filtering=false]
             (const QString& value) mutable {
         const auto query=value.simplified();
         const auto words=query.split(' ',Qt::SkipEmptyParts);QTreeWidgetItem* first=nullptr;
@@ -137,15 +157,27 @@ QDockWidget* Workspace::setupProgramLibrary(){
         QSet<QTreeWidgetItem*> visibleGroups;
         QList<QTreeWidgetItem*> headings;
         int bestOverall=0;
+        const auto finishName=finishingEntry->text(0);
+        const bool matchesFinish=std::all_of(words.cbegin(),words.cend(),[&](const auto& word){return finishName.contains(word);});
+        finishingEntry->setHidden(!matchesFinish);
+        if(matchesFinish){
+            visibleGroups.insert(finishingEntry->parent());
+            first=finishingEntry;
+            bestOverall=query==finishName||query=="图像精修"||query=="精修"?3:1;
+        }
         for(QTreeWidgetItemIterator it(library);*it;++it){
             auto* item=*it;const auto id=item->data(0,Qt::UserRole+1).toString();
+            if(item==finishingEntry)continue;
             if(id.isEmpty()){headings.append(item);continue;}
             const auto* family=modesFor(id);int bestMode=0;
             const auto entryName=item->text(0);
+            QStringList sections;
+            for(auto* group=item->parent();group;group=group->parent())sections<<group->text(0);
+            const auto categoryNames=sections.join(' ');
             const bool entryMatch=query==entryName||query==programBaseName(entryName);
             for(const auto& mode:family?family->ids:QStringList{id}){
                 const auto* t=findTool(mode);if(!t)continue;
-                auto names=entryName+" "+t->name+" "+t->id+" "+t->command+" "+t->group;
+                auto names=entryName+" "+t->name+" "+t->id+" "+t->command+" "+t->group+" "+categoryNames;
                 if(t->id=="analyze")names+=" 帧质量分析 按已有质量排名导出 导出优质帧";
                 if(t->id=="disk-calibration")names+=" 盘面自动测量 自动定标 轮廓拟合 盘面定标与特征叠印 盘面轮廓与经纬网测量 盘面经纬度 diskgrid";
                 if(t->id=="derotate-windows")names+=" 木星滑窗自转叠加 赤道仪";
@@ -182,8 +214,16 @@ QDockWidget* Workspace::setupProgramLibrary(){
             searchHint->hide();
         }
     });
-    auto openEntry=[this](QTreeWidgetItem* item){
-        if(item&&!item->isHidden())if(const auto* tool=findTool(item->data(0,Qt::UserRole).toString()))openTool(*tool);
+    auto launch=[this](const QString& id){
+        if(const auto* tool=findTool(id)){
+            if(tool->id=="script-as4")openStackingWorkspace();
+            else openLibraryTool(*tool);
+        }
+    };
+    auto openEntry=[this,launch,finishingEntry](QTreeWidgetItem* item){
+        if(!item||item->isHidden()||item->isDisabled())return;
+        if(item==finishingEntry)finishingAction->trigger();
+        else launch(item->data(0,Qt::UserRole).toString());
     };
     auto openSelection=[this,openEntry]{openEntry(library->currentItem());};
     connect(search,&QLineEdit::returnPressed,this,openSelection);
@@ -212,8 +252,8 @@ QDockWidget* Workspace::setupProgramLibrary(){
             toolMenu(findTool(row->data(0,Qt::UserRole).toString()),library->viewport()->mapToGlobal(p));
     });
     for(auto* list:{favorites,recent}){
-        connect(list,&QListWidget::itemActivated,this,[this](QListWidgetItem* row){
-            if(const auto* tool=findTool(row->data(Qt::UserRole).toString()))openTool(*tool);
+        connect(list,&QListWidget::itemActivated,this,[launch](QListWidgetItem* row){
+            launch(row->data(Qt::UserRole).toString());
         });
         list->setContextMenuPolicy(Qt::CustomContextMenu);
         connect(list,&QListWidget::customContextMenuRequested,this,[list,toolMenu](QPoint p){

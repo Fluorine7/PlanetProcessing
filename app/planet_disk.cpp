@@ -196,6 +196,7 @@ QJsonObject planetAtlas(const QString& source,const QString& output,const Params
 
 sms::Image planetImage(sms::Image image,const QString& op,const Params& p,sms::Observation& observation,QJsonObject* record){
     if(op=="longitude-rate"){
+        if(p.value("direction")=="待确认"||p.value("reference-hours","1").toDouble()<=0||p.value("equator-km","1").toDouble()<=0||p.value("polar-ratio","1").toDouble()<=0)throw std::runtime_error("请确认经度方向并填写参考周期和天体半径");
         const double hours=number(p,"reference-hours",9.925,.01,100000),lat=number(p,"latitude",0,-90,90);
         const double a=number(p,"equator-km",71492,1,1000000)*1000,ratio=number(p,"polar-ratio",.93512,.1,1);
         const double s=std::sin(lat*rad),radius=a*std::cos(lat*rad)/std::sqrt(1-(1-ratio*ratio)*s*s);
@@ -210,7 +211,7 @@ sms::Image planetImage(sms::Image image,const QString& op,const Params& p,sms::O
             change=8640/input-sidereal;
         }else if(unit!="经度漂移（°/日）")throw std::runtime_error("未知漂移单位");
         if(sidereal+change<=0)throw std::runtime_error("此换算要求特征沿天体自转方向运行，且角速度大于零");
-        if(record)*record={{"format","planetprocessing-rate-1"},{"latitude",lat},{"reference_hours",hours},
+        if(record)*record={{"format","planetprocessing-rate-1"},{"target",p.value("target")},{"system",p.value("system")},{"latitude",lat},{"reference_hours",hours},
              {"longitude_positive",sign>0?"prograde":"retrograde"},{"degrees_per_day",sign*change},
              {"prograde_m_s",change*rad*radius/86400},{"sidereal_hours",8640/(sidereal+change)},{"parallel_radius_km",radius/1000}};
         return image;
@@ -638,31 +639,13 @@ QJsonObject derotateWindows(const QString& source,const QString& output,const Pa
     return {{"directory",output},{"body",body},{"frames",qint64(count)},{"source_frames",qint64(reader.info.frames)},{"window_size",int(width)}};
 }
 
-void protectDerotatedLimb(const QString& source,int width,int height,double feather,
+void protectDerotatedLimb(const QJsonObject& geometry,int width,int height,double feather,
                          std::span<const float> original,std::span<float> sharpened){
-    if(source.isEmpty()||feather<=0)return;
-    const QFileInfo frame(source);
-    if(!frame.fileName().startsWith("frame-")||!sms::isFitsPath(source.toStdWString()))return;
-    QFile file(frame.dir().filePath("derotation.json"));
-    if(!file.open(QIODevice::ReadOnly)||file.size()>64*1024*1024)return;
-    const auto report=QJsonDocument::fromJson(file.readAll()).object();
-    const auto format=report["format"].toString();
-    if(format!="planetprocessing-planet-windows/1"&&format!="planetprocessing-jupiter-windows/1")return;
-    const auto frames=report["frames"].toArray();
-    bool validIndex=false;
-    const int number=frame.completeBaseName().mid(6).toInt(&validIndex);
-    if(!validIndex||number<=0||number>frames.size()||frames[number-1].toObject()["file"]!=frame.fileName())return;
-    // All outputs use the ellipse of the first complete window's reference
-    // exposure. This also recovers geometry from earlier versions' reports.
-    const int reference=frames.first().toObject()["reference_frame"].toInt();
-    const auto calibrations=report["calibrations"].toArray();
-    if(reference<=0||reference>calibrations.size())return;
-    const auto geometry=calibrations[reference-1].toObject();
-    if(geometry["width"]!=width||geometry["height"]!=height)return;
+    if(feather<=0||!geometry["protect_limb"].toBool()||geometry["width"]!=width||geometry["height"]!=height)return;
     const auto cx=geometry["cx"].toDouble(),cy=geometry["cy"].toDouble();
     const auto rx=geometry["equatorial_radius_px"].toDouble(),ry=geometry["apparent_polar_radius_px"].toDouble();
     if(rx<=0||ry<=0)return;
-    const double angle=report["north_up"].toBool()?0:geometry["north_clockwise_deg"].toDouble()*rad;
+    const double angle=geometry["north_clockwise_deg"].toDouble()*rad;
     const auto c=std::cos(angle),s=std::sin(angle);
     const double minor=std::min(rx,ry);
     const double fullStrength=1-feather/minor;

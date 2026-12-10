@@ -14,6 +14,7 @@
 #include "job_progress.h"
 #include <QtWidgets>
 #include <QtTest/QTest>
+#include <QSignalSpy>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonArray>
@@ -714,7 +715,7 @@ static void checkChannelOutputs(Workspace& host,const QDir& dir,const QString& s
     require(restoreTool("imppg-channel",legacy)==tool&&legacy["channel"]=="绿","legacy extraction could not be restored");
     const auto workspace=dir.filePath("aliases.ppworkspace");QString details;
     require(host.saveWorkspace(workspace,details),"could not save project with alias");
-    Workspace loaded(dir.filePath("restored-aliases.ini"));loaded.resultsDir=host.resultsDir;
+    ProcessingSession loadedStorage(dir.filePath("restored-aliases.ini")); Workspace loaded(loadedStorage);loaded.resultsDir=host.resultsDir;
     require(loaded.loadWorkspace(workspace,details)&&asset(loaded,still)->windowTitle()=="试验木星","workspace did not restore renamed asset");
 }
 
@@ -911,6 +912,7 @@ static void checkQueueExitProtection(Workspace& host){
     require(host.close(),"empty work queue prevented close");
 }
 static void checkResultCache(Workspace& host,const QDir& dir){
+    QSettings(dir.filePath("settings.ini"),QSettings::IniFormat).setValue("results",host.resultsDir);
     const auto& wavelet=*findTool("wavelet");
     auto nameFixture=[&](const QString& name){
         QFile file(dir.filePath(name));require(file.open(QIODevice::WriteOnly),"write naming fixture");
@@ -1261,18 +1263,21 @@ static void checkInlineStackReview(Workspace& host,const QDir& dir){
     require(ranking->path().isEmpty()&&review->model()->rowCount()==0,"changing the frame range kept a stale ranking");
 }
 
+static void writePlanetSequence(const QString& source){
+    require(QDir().mkpath(source),"create script sequence");
+    for(int k=0;k<12;++k){
+        QImage frame(96,96,QImage::Format_RGB32);
+        for(int y=0;y<96;++y)for(int x=0;x<96;++x){
+            const int v=std::hypot(x-48-k%2,y-48)<30?int(120+50*std::sin(.45*y)+25*std::cos(.4*x)):4;
+            frame.setPixel(x,y,qRgb(v,v/2,v/3));
+        }
+        require(frame.save(QDir(source).filePath(QString("%1.png").arg(k,2,10,QChar('0')))),"write script fixture");
+    }
+}
 static void checkStackScript(Workspace& host,const QDir& dir,const QStringList& args){
     QString source=args.value(2);
     if(source.isEmpty()){
-        source=dir.filePath("planet");require(QDir().mkpath(source),"create script sequence");
-        for(int k=0;k<12;++k){
-            QImage frame(96,96,QImage::Format_RGB32);
-            for(int y=0;y<96;++y)for(int x=0;x<96;++x){
-                const int v=std::hypot(x-48-k%2,y-48)<30?int(120+50*std::sin(.45*y)+25*std::cos(.4*x)):4;
-                frame.setPixel(x,y,qRgb(v,v/2,v/3));
-            }
-            require(frame.save(QDir(source).filePath(QString("%1.png").arg(k,2,10,QChar('0')))),"write script fixture");
-        }
+        source=dir.filePath("planet");writePlanetSequence(source);
     }
     source=QFileInfo(source).absoluteFilePath();
     if(!args.value(4).isEmpty())host.resultsDir=args[4];
@@ -1387,7 +1392,7 @@ static void checkStackScript(Workspace& host,const QDir& dir,const QStringList& 
     require(kernel["method"]=="astrodrizzle-studio"&&kernel["kernel"]=="gaussian","nested script did not run the AstroDrizzle kernel");
     QString error;const auto file=dir.filePath("script.ppworkspace");
     require(host.saveWorkspace(file,error),"could not save script workspace");
-    Workspace restored(dir.filePath("restored.ini"));
+    ProcessingSession restoredStorage(dir.filePath("restored.ini")); Workspace restored(restoredStorage);
     require(restored.loadWorkspace(file,error),"cannot restore script workspace");
     QMdiSubWindow* restoredChain=nullptr;
     for(auto* window:restored.findChild<QMdiArea*>()->subWindowList())
@@ -1616,7 +1621,7 @@ static void runObservedScript(Workspace& host,const QString& presetPath){
 
 static void checkWorkspaceComfort(const QDir& dir){
     const auto config=dir.filePath("comfort.ini");
-    Workspace host(config);host.show();
+    ProcessingSession hostStorage(config); Workspace host(hostStorage);host.show();
     auto* tool=host.openTool(*findTool("stretch"),{{"mid",.23},{"createCopy",false}});
     auto* mid=tool->findChild<QDoubleSpinBox*>("value_mid");
     auto* presets=tool->findChild<QToolButton*>("toolPresets")->menu();
@@ -1667,7 +1672,7 @@ static void checkWorkspaceComfort(const QDir& dir){
     const auto session=dir.filePath("Recent workspace.ppworkspace");
     require(host.saveWorkspace(session,error),"save recent workspace");
     QSettings(config,QSettings::IniFormat).sync();
-    Workspace restored(config);
+    ProcessingSession restoredStorage(config); Workspace restored(restoredStorage);
     auto* recentSessions=restored.findChild<QMenu*>("recentWorkspaceFiles");
     auto* restoredRecent=restored.findChild<QMenu*>("recentAssetFiles");
     require(recentSessions->actions().front()->data()==session&&restoredRecent->actions().front()->data()==paths[4],
@@ -1721,8 +1726,9 @@ static void checkWorkspaceComfort(const QDir& dir){
     invokeMenu("programLibraryMenu","toggleProgramFavorite",favorite);
     auto* favorites=host.findChild<QListWidget*>("favoritePrograms");
     require(favorites->count()==1&&favorites->item(0)->data(Qt::UserRole)=="rgb-shift","library could not add a favorite");
+    const auto sectionCount=library->topLevelItemCount();
     invokeMenu("programLibraryMenu","toggleProgramFavorite",favorite);
-    require(favorites->count()==0&&library->topLevelItemCount()==12,"library could not remove a favorite independently of the categories");
+    require(favorites->count()==0&&library->topLevelItemCount()==sectionCount,"library could not remove a favorite independently of the categories");
 
     host.resultsDir=dir.filePath("shortcut-results");
     host.pin(*findTool("stretch"),{{"mid",.21}},"试算图标");
@@ -1796,7 +1802,10 @@ static void checkLibrary(Workspace& host) {
     auto* library=host.findChild<QTreeWidget*>("processLibrary");
     auto* search=host.findChild<QLineEdit*>("processSearch");
     auto* desk=host.findChild<QMdiArea*>();
-    require(library->topLevelItemCount()==12,"quick tools altered the 12 library categories");
+    QStringList sectionNames;
+    for(int i=0;i<library->topLevelItemCount();++i)sectionNames<<library->topLevelItem(i)->text(0);
+    require(sectionNames==QStringList{"素材准备","分析与叠加","图像精修","测量与观测","批处理"},
+            "the library workflow sections are missing or out of order");
     const auto marked=[](const QString& name){return name.endsWith("（实验）")&&name.count("（实验）")==1;};
     const auto clean=[](const QString& name){return !name.contains("（实验）");};
     const auto matching=library->findItems("分析与叠加",Qt::MatchExactly);
@@ -1804,16 +1813,28 @@ static void checkLibrary(Workspace& host) {
             matching.front()->child(0)->data(0,Qt::UserRole)=="script-as4"&&
             matching.front()->child(1)->text(0)=="独立工具"&&!matching.front()->child(1)->isExpanded(),
             "sequence tools still compete with the main stacking workspace entry");
+    search->setText("图像精修");
+    require(library->currentItem()&&library->currentItem()->text(0)=="图像精修工作台","finishing search selected a specialist tool");
+    emit search->returnPressed();
+    auto* finishing=desk->activeSubWindow();
+    require(finishing&&finishing->property("finishingWorkspace").toBool(),"library could not open the finishing workspace");
+    finishing->close();
+    QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);
+    search->clear();
     QSet<QString> opened;
     for(QTreeWidgetItemIterator it(library);*it;++it){
             auto* item=*it;
             const auto primary=item->data(0,Qt::UserRole+1).toString();if(primary.isEmpty())continue;
-            auto* group=item->parent();while(group->parent())group=group->parent();
+            auto* group=item->parent();
+            if(group->text(0)=="独立工具")group=group->parent();
             const auto* family=modesFor(primary);
             require(clean(item->text(0)),"library entry has unexpected experimental suffix");
             for(const auto& id:family?family->ids:QStringList{primary}){
                 const auto* tool=findTool(id);
-                require(tool&&tool->group==group->text(0),"mode in wrong library category");
+                require(tool,"mode missing from catalog");
+                const auto category=id=="script-derotation"?QString("行星测量与自转"):
+                    id=="script-preprocess"?QString("素材与标定"):tool->group;
+                require(category==group->text(0),"mode in wrong library category");
                 require(!opened.contains(id)&&!isCompatibilityTool(id),"duplicate or obsolete library entry");
                 search->setText(id);
                 require(library->currentItem()==item&&!item->isHidden()&&item->data(0,Qt::UserRole)==id,
@@ -1825,7 +1846,7 @@ static void checkLibrary(Workspace& host) {
                         qPrintable("program window experimental suffix mismatch for "+id));
                 FormState* state=nullptr;
                 for(auto* child:window->children())if(auto* form=dynamic_cast<FormState*>(child))state=form;
-                require(state&&state->id==id,qPrintable("opened wrong form for "+id));
+                require(state&&(state->id==id||(state->id=="finishing"&&window->findChild<QWidget*>("recipePanel")->property("activeTool")==id)),qPrintable("opened wrong form for "+id));
                 if(family){
                     auto* modes=window->findChild<QComboBox*>("processMode");
                     require(modes&&modes->count()==family->ids.size()&&modes->currentIndex()==family->ids.indexOf(id),
@@ -1851,6 +1872,9 @@ static void checkLibrary(Workspace& host) {
     require(library->currentItem()&&library->currentItem()->data(0,Qt::UserRole)=="rgb-shift","search by unsuffixed mode name");
     search->setText("盘面自动测量");
     require(library->currentItem()&&library->currentItem()->data(0,Qt::UserRole)=="disk-calibration","disk measurement search");
+    search->setText("素材准备 预处理");
+    require(library->currentItem()&&library->currentItem()->data(0,Qt::UserRole)=="script-preprocess",
+            "workflow search missed sequence preparation");
     search->clear();
     require(!matching.front()->child(1)->isExpanded(),"clearing search left the standalone tools expanded");
     for(QTreeWidgetItemIterator it(library);*it;++it)
@@ -1864,7 +1888,7 @@ static void checkLibrary(Workspace& host) {
         QVariantMap{{"id","analyze"},{"label","帧质量与择优导出（实验）"}},
         QVariantMap{{"id","stack"},{"label","月面流程"}}});
     settings.sync();
-    Workspace restored(settingsPath);
+    ProcessingSession restoredStorage(settingsPath); Workspace restored(restoredStorage);
     const auto pins=restored.findChild<QMdiArea*>()->viewport()->findChildren<QToolButton*>(QString(),Qt::FindDirectChildrenOnly);
     require(std::any_of(pins.cbegin(),pins.cend(),[&](auto* button){
         return button->toolTip()=="帧质量与择优导出"&&clean(button->text());
@@ -1881,6 +1905,17 @@ static void checkWorkspaceNavigation(Workspace& host,const QString& first,const 
     host.resize(960,640);
     host.show();
     require(!tabs->isVisible(),"workspace showed tabs before opening any documents");
+    auto* openButton=host.findChild<QToolButton*>("openMediaButton");
+    auto* toolbar=host.findChild<QToolBar*>("workspaceToolbar");
+    auto* stack=host.findChild<QAction*>("openStackWorkflow");
+    auto* finish=host.findChild<QAction*>("openFinishing");
+    auto* exportImage=host.findChild<QAction*>("exportWorkspaceImage");
+    require(openButton&&openButton->menu()&&openButton->menu()->actions().size()==3&&toolbar&&stack&&finish&&exportImage,
+            "open, stack, finish and export commands are missing");
+    const auto commands=toolbar->actions();
+    require(commands.indexOf(openButton->defaultAction())==0&&commands.indexOf(stack)==1&&
+            commands.indexOf(finish)==2&&commands.indexOf(exportImage)==3&&!exportImage->isEnabled(),
+            "workflow toolbar order or initial export availability");
 
     host.openAsset(first);
     host.openAsset(second);
@@ -1888,6 +1923,16 @@ static void checkWorkspaceNavigation(Workspace& host,const QString& first,const 
     auto* firstWindow=asset(host,first);
     auto* secondWindow=asset(host,second);
     require(firstWindow&&secondWindow,"opening a document did not create its workspace window");
+    require(exportImage->isEnabled(),"image document did not enable export");
+    stack->trigger();
+    auto* stackWindow=area->activeSubWindow();
+    require(stackWindow&&stackWindow->property("stackWorkspace").toBool()&&!exportImage->isEnabled()&&!finish->isEnabled(),
+            "stacking with no formal result still points at a previous image");
+    stack->trigger();
+    require(area->activeSubWindow()==stackWindow&&area->subWindowList().size()==3,"reopening stacking lost the current session");
+    stackWindow->close();
+    area->setActiveSubWindow(secondWindow);
+    until([&]{return tabs->count()==2;});
     const auto firstGeometry=firstWindow->geometry();
     firstWindow->setWindowTitle("原始木星");
     until([&]{return tabs->tabText(0)=="原始木星";});
@@ -1961,7 +2006,7 @@ static void checkInterfaceSizing(Workspace& host,const QString& settingsPath){
     require(preferences.value("appearance/fontPixels").toInt()==20&&preferences.value("pins")==savedPins,
             "font setting was lost or rewrote the saved desktop positions");
     {
-        Workspace restored(settingsPath);
+        ProcessingSession restoredStorage(settingsPath); Workspace restored(restoredStorage);
         auto* restoredMenu=restored.findChild<QMenu*>("interfaceFontSizeMenu");
         require(restoredMenu,"reopened workspace has no font menu");
         const auto restoredActions=restoredMenu->actions();
@@ -1973,6 +2018,9 @@ static void checkInterfaceSizing(Workspace& host,const QString& settingsPath){
     until([&]{return library->font().pixelSize()==automatic(initialScreen);});
 }
 
+#ifdef Q_OS_MACOS
+bool macTitleBarMatchesTheme(QWidget& widget,WorkspaceTheme theme);
+#endif
 static void checkThemeSwitch(Workspace& host){
     auto* menu=host.findChild<QMenu*>("interfaceFontSizeMenu");
     auto* dark=host.findChild<QAction*>("themeDark");
@@ -1986,9 +2034,15 @@ static void checkThemeSwitch(Workspace& host){
     const auto shortcuts=area->viewport()->findChildren<QToolButton*>(QString(),Qt::FindDirectChildrenOnly);
     require(themeButton&&!shortcuts.isEmpty(),"missing appearance test widgets");
     auto* shortcut=shortcuts.first();
-    dark->trigger();
-    host.setAttribute(Qt::WA_DontShowOnScreen);
+    const bool nativeMac=QApplication::platformName()=="cocoa";
+    host.setAttribute(nativeMac?Qt::WA_ShowWithoutActivating:Qt::WA_DontShowOnScreen);
     host.show();
+#ifdef Q_OS_MACOS
+    if(nativeMac)
+        require(QTest::qWaitFor([&]{return macTitleBarMatchesTheme(host,currentWorkspaceTheme());},2000),
+                "macOS title bar has the wrong startup appearance");
+#endif
+    dark->trigger();
     auto* panel=host.openTool(*findTool("stretch"));
     auto* run=panel->findChild<QPushButton*>("run");
     require(run,"missing processing panel controls");
@@ -2019,11 +2073,19 @@ static void checkThemeSwitch(Workspace& host){
         for(bool light:{true,false}){
             toggle->trigger();
             QCoreApplication::processEvents();
+#ifdef Q_OS_MACOS
+            if(nativeMac)
+                require(QTest::qWaitFor([&]{return macTitleBarMatchesTheme(host,light?WorkspaceTheme::Light:WorkspaceTheme::Dark);},2000),
+                        "macOS title bar did not follow the theme switch");
+#endif
             require((*chosen)->isChecked()&&fonts()==initialFonts,"theme switching changed control fonts");
             require(toolbar->sizeHint().height()==initialToolbar,"theme switching changed toolbar layout");
             for(const auto& color:{area->background().color(),toolbar->palette().color(QPalette::Window),
-                                   library->palette().color(QPalette::Base),search->palette().color(QPalette::Base)})
+                                   library->palette().color(QPalette::Base),search->palette().color(QPalette::Base)}){
                 require((color.lightness()>128)==light,"workspace surfaces are mixing light and dark themes");
+                if(!light)require(color.blue()>color.green()&&color.green()>color.red(),
+                                  "dark workspace surfaces lost their blue-gray tint");
+            }
         }
     }
 }
@@ -2059,6 +2121,96 @@ static int checkCompressedStack(Workspace& host,const QDir& dir,QString video) {
     return 0;
 }
 
+static void checkSessionStorage(const QDir& dir){
+    const auto config=dir.filePath("storage/workspace.ini");
+    const auto capture=dir.filePath("capture"),legacy=dir.filePath("old-results");
+    const auto savedImage=dir.filePath("saved.fits"),project=dir.filePath("saved.ppworkspace");
+    writePlanetSequence(capture);
+    require(dir.mkpath("old-results"),"create old results");
+    QImage marker(8,8,QImage::Format_Grayscale8);marker.fill(42);
+    require(marker.save(QDir(legacy).filePath("keep.png")),"create existing user file");
+    QSettings(config,QSettings::IniFormat).setValue("results",legacy);
+    const auto logFolder=dir.filePath("Logs/PlanetProcessing");
+    const auto oldLogs=QFileInfo(config).absoluteDir().filePath("logs");
+    require(QDir().mkpath(oldLogs),"create legacy logs folder");
+    QFile oldJournal(QDir(oldLogs).filePath("earlier.log"));
+    require(oldJournal.open(QIODevice::WriteOnly),"create legacy log");
+    oldJournal.write("previous session\n");oldJournal.close();
+    QString scratch,log,stack;
+    {
+        ProcessingSession storage(config,logFolder);
+        scratch=storage.files.path();log=storage.journal.fileName();
+        const QRegularExpression logName(R"(^处理日志 \d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2}( \(\d+\))?\.log$)");
+        require(QFileInfo(log).absolutePath()==logFolder&&logName.match(QFileInfo(log).fileName()).hasMatch(),"unreadable session log name or location");
+        {
+            ProcessingSession parallel(config,logFolder);
+            require(parallel.journal.isOpen()&&parallel.journal.fileName()!=log,"simultaneous sessions share a log");
+        }
+        Workspace host(storage);host.show();
+        auto* dock=host.findChild<QDockWidget*>("processingLogDock");
+        host.findChild<QAction*>("viewProcessingLog")->trigger();
+        require(dock->isVisible(),"view log action did not show current session");
+        auto* logText=dock->findChild<QPlainTextEdit*>("processingLogText");
+        dock->findChild<QPushButton*>("copyProcessingLog")->click();
+        require(logText->toPlainText().contains("工作台已启动")&&QApplication::clipboard()->text()==logText->toPlainText(),"copy did not return the visible log");
+        QTextBrowser urlReceiver;
+        QSignalSpy opened(&urlReceiver,&QTextBrowser::anchorClicked);
+        auto* folderAction=host.findChild<QAction*>("openProcessingLogFolder");
+        require(host.findChild<QToolBar*>("workspaceToolbar")->actions().contains(folderAction),"cannot open the log folder from the toolbar");
+        QDesktopServices::setUrlHandler("file",&urlReceiver,"anchorClicked");
+        dock->findChild<QPushButton*>("openLogFolder")->click();
+        dock->findChild<QPushButton*>("openLegacyLogFolder")->click();
+        QDesktopServices::unsetUrlHandler("file");
+        require(opened.size()==2&&opened[0][0].toUrl().toLocalFile()==logFolder&&opened[1][0].toUrl().toLocalFile()==oldLogs,
+                "log folder buttons did not target the current and legacy folders");
+        dock->hide();
+        host.openAsset(capture);
+        until([&]{return asset(host,capture)->property("loaded").toBool();});
+        asset(host,capture)->findChild<QPushButton*>("openStackWorkspace")->click();
+        auto* panel=host.findChild<QMdiArea*>()->activeSubWindow();
+        panel->findChild<QPushButton*>("run")->click();
+        until([&]{return panel->property("completed").toBool();});
+        stack=panel->findChild<QPushButton*>("stackResultView")->property("path").toString();
+        require(storage.contains(stack)&&QFileInfo(stack).isFile(),"stack was not held in session storage");
+        require(QDir(legacy).entryList(QDir::Files|QDir::Dirs|QDir::NoDotAndDotDot)==QStringList{"keep.png"},
+                "stack wrote to the old configured results directory");
+        require(QDir(host.resultsDir).entryList({"*-ranked-export-*"},QDir::Dirs).size()==1,"missing intermediate SER job");
+        panel->findChild<QPushButton*>("finishStackResult")->click();
+        until([&]{return host.findChild<QMdiSubWindow*>("finishingWindow")!=nullptr;});
+        auto* editor=host.findChild<QMdiSubWindow*>("finishingWindow");
+        require(editor->findChild<AssetInput*>("input")->path()==stack,"finishing lost the temporary stack");
+        QString error;int skipped=0;
+        require(host.saveWorkspace(project,error,&skipped)&&skipped>0,"workspace did not report unsaved images");
+        host.openAsset(stack);
+        require(!QSettings(config,QSettings::IniFormat).value("recentAssetFiles").toStringList().contains(stack),"transient in recent files");
+        {
+            FileDialogInput save(savedImage);
+            host.findChild<QAction*>("exportWorkspaceImage")->trigger();
+        }
+        until([&]{return QFileInfo::exists(savedImage);});
+        require(host.saveWorkspace(project,error),"save exported image in project");
+        require(host.close(),"idle workspace close failed");
+    }
+    require(!QFileInfo::exists(scratch)&&!QFileInfo::exists(stack),"session working files survived exit");
+    require(QFileInfo::exists(dir.filePath("capture/00.png"))&&QFileInfo::exists(dir.filePath("old-results/keep.png")),
+            "cleanup touched original data");
+    require(sms::readImage(savedImage.toStdWString()).w>0,"explicitly exported image did not survive exit");
+    QFile journal(log);
+    require(journal.open(QIODevice::ReadOnly),"missing persistent log");
+    const auto entries=journal.readAll();
+    require(entries.contains(findTool("ranked-export")->name.toUtf8())&&entries.contains(findTool("stack")->name.toUtf8())&&
+            entries.contains("叠加比例")&&entries.contains("已清理")&&entries.contains(savedImage.toUtf8())&&
+            !entries.contains(scratch.toUtf8())&&!entries.contains("\"parameters\":"),
+            "log omitted readable operations, parameters, export or cleanup");
+    QFile workspace(project);require(workspace.open(QIODevice::ReadOnly),"read saved workspace");
+    const auto bytes=workspace.readAll();
+    require(!bytes.contains(scratch.toUtf8())&&bytes.contains("saved.fits"),"saved workspace references deleted files");
+    ProcessingSession next(config,logFolder);
+    Workspace restored(next);QString message;
+    require(next.files.path()!=scratch&&restored.loadWorkspace(project,message)&&asset(restored,savedImage),
+            "saved image did not reopen in a fresh session");
+}
+
 static void checkImageExport(const QDir& dir){
     require(dir.mkpath("素材")&&dir.mkpath("交付"),"create image export folders");
     const auto source=dir.filePath("素材/月亮.avi"),ranking=dir.filePath("analysis.pprank");
@@ -2086,7 +2238,7 @@ static void checkImageExport(const QDir& dir){
     const QString base="月亮_叠加_145帧_2x.fits";
     QString suggestion,format,chosenPath;
     {
-        Workspace host(config);
+        ProcessingSession hostStorage(config); Workspace host(hostStorage);
         auto* save=openStack(host);
         {
             FileDialogInput cancel([&](QFileDialog& dialog){
@@ -2113,13 +2265,18 @@ static void checkImageExport(const QDir& dir){
         require(actual.w==expected.w&&actual.h==expected.h&&std::abs(actual.at(2,3,0)-.37f)<.00002f,"PNG export lost pixel data");
     }
     {
-        Workspace reopened(config);
+        ProcessingSession reopenedStorage(config); Workspace reopened(reopenedStorage);
         auto* save=openStack(reopened);
         FileDialogInput cancel([&](QFileDialog& dialog){suggestion=dialog.selectedFiles().value(0);dialog.reject();});
         save->trigger();
         require(QFileInfo(suggestion)==QFileInfo(dir.filePath("交付/"+base)),"export folder was not remembered across workspace instances");
     }
 }
+
+void checkImageFinishing(Workspace& host,const QDir& dir,const QString& source);
+void checkStackToFinishing(Workspace& host);
+void checkLinkedHandoffs(Workspace&,const QDir&,const QString&);
+void checkLinkedWorkbench(Workspace&,const QDir&,const QString&,const QString&);
 
 int main(int argc,char** argv) {
     QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
@@ -2142,8 +2299,12 @@ int main(int argc,char** argv) {
         QString a=dir.filePath("A.png"),b=dir.filePath("B.png");
         QImage fixture(56,40,QImage::Format_RGB32);fixture.fill(QColor(90,40,20));require(fixture.save(a),"write image A");
         fixture.fill(QColor(45,112,96));require(fixture.save(b),"write image B");
-        Workspace host(dir.filePath("settings.ini"));host.resultsDir=dir.filePath("results");
+        ProcessingSession hostStorage(dir.filePath("settings.ini")); Workspace host(hostStorage);host.resultsDir=dir.filePath("results");
+        if(app.arguments().value(1)=="--linked-handoffs"){checkLinkedHandoffs(host,dir,app.arguments().value(2));return 0;}
+        if(app.arguments().value(1)=="--linked-image"){checkLinkedWorkbench(host,dir,app.arguments().value(2),app.arguments().value(3));return 0;}
+        if(app.arguments().value(1)=="--session-storage"){checkSessionStorage(dir);return 0;}
         if(app.arguments().value(1)=="--image-export"){checkImageExport(dir);return 0;}
+        if(app.arguments().value(1)=="--image-finishing"){checkImageFinishing(host,dir,a);return 0;}
         if(app.arguments().value(1)=="--library"){
             checkReleaseHelp(host,dir);
             checkWorkspaceNavigation(host,a,b);
@@ -2282,7 +2443,7 @@ int main(int argc,char** argv) {
             QString error;
             const auto workspacePath=dir.filePath("observing.ppworkspace");
             require(host.saveWorkspace(workspacePath,error),"observing workspace save");
-            Workspace restored(dir.filePath("restored.ini"));restored.show();
+            ProcessingSession restoredStorage(dir.filePath("restored.ini")); Workspace restored(restoredStorage);restored.show();
             require(restored.loadWorkspace(workspacePath,error),"observing workspace load");
             const auto* restoredRadius=restored.findChild<QDoubleSpinBox*>("value_radius");
             require(restoredRadius&&restoredRadius->value()==42,"restore calibration by its existing tool ID");
@@ -2304,7 +2465,11 @@ int main(int argc,char** argv) {
         if(app.arguments().value(1)=="--stack-bayer-preview"){checkStackBayerPreview(host,dir);return 0;}
         if(app.arguments().value(1)=="--stack-frame-review"){checkInlineStackReview(host,dir);return 0;}
         if(app.arguments().value(1)=="--stack-script"){checkStackScript(host,dir,app.arguments());return 0;}
-        if(app.arguments().value(1)=="--drizzle-workflow"){checkDrizzleWorkflow(host,dir,app.arguments());return 0;}
+        if(app.arguments().value(1)=="--drizzle-workflow"){
+            checkDrizzleWorkflow(host,dir,app.arguments());
+            if(app.arguments().size()==2)checkStackToFinishing(host);
+            return 0;
+        }
         if(app.arguments().value(1)=="--observed-script"){runObservedScript(host,app.arguments().value(2));return 0;}
         if(app.arguments().value(1)=="--observed-workflow"){checkObservedWorkflow(host,dir,app.arguments());return 0;}
         if(app.arguments().value(1)=="--job-progress"){checkProgressPanel(host);checkResultCache(host,dir);checkQueueExitProtection(host);return 0;}
@@ -2572,7 +2737,7 @@ int main(int argc,char** argv) {
             auto moved=sample->toMap();moved["x"]=200;
             QSettings prior(dir.filePath("previous.ini"),QSettings::IniFormat);
             prior.setValue("pins",QVariantList{*sample,moved});prior.sync();
-            { Workspace updated(prior.fileName()); }
+            { ProcessingSession updatedStorage(prior.fileName()); Workspace updated(updatedStorage); }
             prior.sync();
             require(prior.value("pins")==QVariantList{moved},"migration affected a customized shortcut");
             for(const auto& path:inputs){auto* document=asset(host,path);until([&]{return document->property("loaded").toBool();});}
@@ -2605,7 +2770,7 @@ int main(int argc,char** argv) {
             auto* chain=host.openTool(*findTool("process-container"),parameters);chain->setGeometry(490,414,470,330);
             host.pin(*findTool("process-container"),parameters,"木星 · 六层小波与 USM",{980,20});
             QString message;require(host.saveWorkspace(saved,message),"could not save observing workspace");
-            Workspace restored(dir.filePath("restored.ini"));restored.resultsDir=dir.filePath("restored-products");
+            ProcessingSession restoredStorage(dir.filePath("restored.ini")); Workspace restored(restoredStorage);restored.resultsDir=dir.filePath("restored-products");
             restored.resize(1460,900);restored.setAttribute(Qt::WA_DontShowOnScreen);restored.show();
             require(restored.loadWorkspace(saved,message),"could not restore observing workspace");
             QMdiSubWindow *restoredChain=nullptr,*restoredList=nullptr;
@@ -2710,7 +2875,7 @@ int main(int argc,char** argv) {
             const auto path=dir.filePath("观测.ppworkspace");QString msg;require(host.saveWorkspace(path,msg),"save workspace");
             QFile saved(path);require(saved.open(QIODevice::ReadOnly),"read stored workspace");
             auto bytes=saved.readAll();require(!bytes.contains(a.toUtf8())&&bytes.contains("A.png"),"project-local path was not relative");
-            Workspace restored(dir.filePath("second.ini"));restored.resultsDir=dir.filePath("restored-jobs");restored.setAttribute(Qt::WA_DontShowOnScreen);restored.show();
+            ProcessingSession restoredStorage(dir.filePath("second.ini")); Workspace restored(restoredStorage);restored.resultsDir=dir.filePath("restored-jobs");restored.setAttribute(Qt::WA_DontShowOnScreen);restored.show();
             require(restored.loadWorkspace(path,msg),"could not load workspace");auto* restoredImage=asset(restored,processed);
             require(restoredImage&&restored.assets().size()==2,"missing documents");
             auto* foldedImage=asset(restored,b);

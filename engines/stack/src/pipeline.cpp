@@ -658,6 +658,10 @@ StackResult Pipeline::stack(const Analysis& a,int count,const std::string& progr
     if(a.reference.empty()||n==0)throw std::runtime_error("Analysis required");
     result.evaluatedFrames=n;
     result.alignmentPoints=m;
+    result.usedPoints=a.aps;
+    result.samplingReference=ser.imagePath(a.referenceIndex);result.samplingSource=ser.info.source;
+    result.samplingFrame=a.referenceIndex;result.samplingWidth=ser.info.w;result.samplingHeight=ser.info.h;
+    result.outputPixelsPerInputPixel=opt.drizzle;
     count=std::clamp(count,1,n);std::vector<uint8_t> selected(size_t(n)*m,0),global(n,0);int good=0;
     for(int i=0;i<n&&good<count;++i)if(a.frames[i].valid){global[i]=1;++good;}
     if(!good)throw std::runtime_error("No valid stabilized frames");count=good;

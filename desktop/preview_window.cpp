@@ -87,6 +87,10 @@ PreviewWindow::PreviewWindow(PreviewClient* client):service(client){
     auto* earlier=new QPushButton("上移");auto* later=new QPushButton("下移");auto* remove=new QPushButton("移除");
     earlier->setObjectName("jointEarlier");later->setObjectName("jointLater");remove->setObjectName("jointRemove");
     for(auto* action:{earlier,later,remove})stepsRow->addWidget(action);
+    editJoint=new QPushButton("在图像中应用整链");
+    editJoint->setObjectName("editJointRecipe");
+    stepsRow->addWidget(editJoint);editJoint->hide();
+    connect(editJoint,&QPushButton::clicked,this,[this]{if(editJointRecipe)editJointRecipe();});
     connect(earlier,&QPushButton::clicked,this,[this]{if(moveStep)moveStep(jointSteps->currentIndex(),-1);});
     connect(later,&QPushButton::clicked,this,[this]{if(moveStep)moveStep(jointSteps->currentIndex(),1);});
     connect(remove,&QPushButton::clicked,this,[this]{if(removeStep)removeStep(jointSteps->currentIndex());});
@@ -101,7 +105,7 @@ PreviewWindow::PreviewWindow(PreviewClient* client):service(client){
     divider->setAccessibleName("左侧原图所占比例");divider->setToolTip("移动分界线，左侧是原图，右侧是处理结果");compareRow->addWidget(divider,1);
     stats=new QCheckBox("像素统计");stats->setObjectName("showStatistics");compareRow->addWidget(stats);
     roiOnly=new QCheckBox("仅预览选区");roiOnly->setObjectName("previewRoi");
-    roiOnly->setToolTip("按住 Shift 在画面拖选局部区域后勾选，仅实时计算选区预览（大幅加速大图反卷积与小波）");
+    roiOnly->setToolTip("按住 Shift 在画面拖选局部区域后勾选，显示该区域的试算结果。应用整链时处理全图");
     roiOnly->setEnabled(false);compareRow->addWidget(roiOnly);
     stfToggle=new QCheckBox("STF 拉伸");stfToggle->setObjectName("previewStf");
     stfToggle->setToolTip("非破坏性屏幕显示拉伸（Ctrl+A），仅影响显示亮度，不修改浮点像素");
@@ -201,6 +205,7 @@ PreviewWindow::PreviewWindow(PreviewClient* client):service(client){
     view->regionSelected=[this](QRect r){
         if(alignmentPreview||pointOwner)return;
         statsRegion=r;updateRoiControls();
+        if(regionChanged)regionChanged(r);
         if(stats->isChecked()||roiOnly->isChecked())rerender();
         else updateComparison();
     };
@@ -256,6 +261,33 @@ PreviewWindow::PreviewWindow(PreviewClient* client):service(client){
         startPending();
     });
 }
+void PreviewWindow::embedForEditing(){
+    inlineEditing=true;
+    setWindowFlags(Qt::Widget|Qt::FramelessWindowHint);
+    setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Ignored);
+    auto* bar=new QHBoxLayout;
+    auto* fit=new QPushButton("适应窗口");
+    auto* actual=new QPushButton("1:1");
+    actual->setToolTip("一个图像像素对应一个屏幕像素。滚轮缩放，拖动画面平移。");
+    bar->addWidget(fit);bar->addWidget(actual);
+    auto* loupe=new QCheckBox("细节窗");loupe->setObjectName("detailLoupe");bar->addWidget(loupe);
+    loupe->setToolTip("指向主图，在 1:1 细节窗检查当前位置。原图对照时同时显示两侧。");connect(loupe,&QCheckBox::toggled,view,&ImageView::setLoupe);
+    auto* zoom=new QLabel;
+    bar->addWidget(zoom);bar->addStretch();
+    static_cast<QVBoxLayout*>(widget()->layout())->insertLayout(0,bar);
+    connect(fit,&QPushButton::clicked,view,&ImageView::fit);
+    connect(actual,&QPushButton::clicked,view,&ImageView::actualSize);
+    const auto changed=view->viewChanged;
+    view->viewChanged=[this,changed,zoom]{
+        if(changed)changed();
+        zoom->setText(view->currentFrame().isNull()?QString():QString::number(qRound(view->zoom()*100))+"%");
+    };
+}
+QVariantMap PreviewWindow::viewportState() const{return view->viewState();}
+void PreviewWindow::restoreViewport(const QVariantMap& value){
+    pendingViewport=value;
+    if(property("loaded").toBool()){view->restoreView(value);pendingViewport.clear();}
+}
 PreviewWindow::~PreviewWindow(){
     cancelService();
     process.blockSignals(true);
@@ -271,7 +303,7 @@ void PreviewWindow::cancelService(){
 QString PreviewWindow::currentRenderKey() const{
     const QString stfKey=stfToggle->isChecked()?
         QString("stf:%1/%2/%3").arg(stfShadows->value()).arg(stfMidtones->value()).arg(stfHighlights->value()):QString("linear");
-    const QString roiKey=(roiOnly->isChecked()&&comparable&&!statsRegion.isEmpty())?
+    const QString roiKey=(!inlineEditing&&roiOnly->isChecked()&&comparable&&!statsRegion.isEmpty())?
         QString("|roi:%1,%2,%3,%4").arg(statsRegion.x()).arg(statsRegion.y()).arg(statsRegion.width()).arg(statsRegion.height()):QString();
     return stfKey+roiKey;
 }
@@ -312,12 +344,17 @@ void PreviewWindow::requestPreview(const QString& path,const Tool* tool,const QV
     owner=source;++requested;pending=false;delay.stop();cancelService();
     clearJob();stats->show();
     const QFileInfo file(path);
-    const auto key=file.absoluteFilePath()+'|'+QString::number(file.size())+'|'+QString::number(file.lastModified().toMSecsSinceEpoch());
+    const auto key=file.absoluteFilePath()+'|'+QString::number(file.size())+'|'+QString::number(file.lastModified().toMSecsSinceEpoch())+'|'+QString::number(sequenceFrame);
     if(key!=originalKey){original={};originalKey=key;originalRenderKey.clear();view->setComparison({},.5);}
     QString context=key+"|"+(tool?tool->id:QString())+"|"+params.value("map-width").toString();
     auto cropKey=[](const QVariantMap& v){return QString("|crop/%1/%2/%3/%4").arg(v.value("crop-x").toInt()).arg(v.value("crop-y").toInt()).arg(v.value("crop-width").toInt()).arg(v.value("crop-height").toInt());};
     rawStatic=!tool&&sequenceFrame<0;
-    auto sameCoordinates=[](const QString& id){return id!="diskmap"&&id!="crop"&&id!="panel-spectrum"&&id!="panel-psf"&&id!="panel-perspective"&&id!="panel-resample"&&id!="panel-dimensions"&&id!="resize"&&id!="panel-canvas"&&id!="drift-chart"&&id!="drift-track";};
+    auto sameCoordinates=[](const QString& id){
+        static const QSet<QString> changesGrid{"diskmap","crop","panel-spectrum","panel-psf","panel-perspective","panel-resample",
+            "panel-dimensions","resize","panel-canvas","drift-chart","drift-track","menu-bin","menu-resize","menu-orient",
+            "menu-rotate","menu-translate","pipp-bin","pipp-resize","pipp-orient","register","derotate-image"};
+        return !changesGrid.contains(id);
+    };
     pipeline.clear();serviceSteps=QJsonArray{};comparable=tool&&sameCoordinates(tool->id);
     if(tool&&tool->id=="crop")context+=cropKey(params);
     if(tool&&tool->id=="process-container"){
@@ -332,7 +369,7 @@ void PreviewWindow::requestPreview(const QString& path,const Tool* tool,const QV
         }
     }else if(tool){
         QJsonObject values;
-        for(const auto& field:tool->fields)values.insert(field.key,params.value(field.key,field.initial).toString());
+        for(const auto& field:tool->fields)values.insert(field.key,fieldValue(field,params).toString());
         serviceSteps.append(QJsonObject{{"id",tool->command},{"name",tool->name},{"values",values}});
     }
     const bool same=context==regionContext;
@@ -343,7 +380,7 @@ void PreviewWindow::requestPreview(const QString& path,const Tool* tool,const QV
     setProperty("loaded",false);setProperty("source",path);setWindowTitle("预览 · "+(tool?tool->name:QString("原图")));
     const auto name=assetName?assetName(path):QFileInfo(path).fileName();
     caption->setText(name);caption->setToolTip(path);
-    if(!same||sequenceFrame>=0)pages->setCurrentWidget(message);
+    if(!same||(!inlineEditing&&sequenceFrame>=0))pages->setCurrentWidget(message);
     statistics->setEnabled(false);
     arguments.clear();servicePath=path;serviceFrame=qMax(0,sequenceFrame);serviceStamp=stamp;
     if(process.state()==QProcess::Running)process.kill();
@@ -362,7 +399,7 @@ void PreviewWindow::requestPreview(const QString& path,const Tool* tool,const QV
     if(!pipeline.isEmpty())arguments<<"pipeline"<<directory.filePath("steps.json");
     else if(tool){
         arguments<<"effect"<<tool->command;
-        for(const auto& field:tool->fields)arguments<<field.key<<params.value(field.key,field.initial).toString();
+        for(const auto& field:tool->fields)arguments<<field.key<<fieldValue(field,params).toString();
     }
     message->setText("正在计算预览…");caption->setText(caption->text()+"   ·   正在更新…");pending=true;
     const bool fastDaemon=service&&stamp==0;
@@ -381,7 +418,7 @@ void PreviewWindow::clearJob(){
     const QSignalBlocker block(previewOutputs);previewOutputs->clear();outputControls->hide();
 }
 void PreviewWindow::requestJob(const QString& path,const QVector<ProcessStep>& steps,QWidget* source,bool debounce,bool alignment){
-    const bool keepImage=property("inlineStackView").toBool()&&property("source").toString()==path&&
+    const bool keepImage=(inlineEditing||property("inlineStackView").toBool())&&property("source").toString()==path&&
                          pages->currentWidget()==view&&!steps.isEmpty();
     clearPoints();owner=source;++requested;pending=false;delay.stop();cancelService();
     clearJob();pipeline.clear();arguments.clear();servicePath.clear();serviceSteps=QJsonArray{};jobSteps=steps;
@@ -416,6 +453,14 @@ void PreviewWindow::requestAlignmentPoints(const QString& path,const ProcessStep
     const bool waiting=pending||(jobRunner&&jobRunner->busy())||alignmentPending||alignmentBusy;
     if(!followsAlignment(source)||settings!=alignmentSettings||(!waiting&&!property("loaded").toBool())){
         requestJob(path,{referenceStep},source,true,true);
+        const auto reference=source->property("savedApReference").toString();
+        if(!reference.isEmpty()&&QFileInfo::exists(reference)){
+            if(!source->property("savedApSettings").isValid())source->setProperty("savedApSettings",settings);
+            if(source->property("savedApSettings").toMap()==settings){
+                pending=false;delay.stop();alignmentPath=reference;setProperty("apReference",reference);
+                jobCaption="正式叠加参考图";updateComparison();queueAlignmentScan();
+            }
+        }
         alignmentSettings=std::move(settings);
         alignmentControls->show();
         alignmentCount->setText("正在准备参考图…");
@@ -801,7 +846,7 @@ void PreviewWindow::updateComparison(){
     const bool cropTarget=rawStatic||(owner&&owner->property("cropForm").toBool());
     const auto sample=owner?owner->property("sampleRegionKind").toString():QString();
     cropSelection->setText(sample=="white"?"带入白点选区":sample=="background"?"带入背景选区":"用选区裁切…");
-    cropSelection->setVisible(cropTarget&&!statsRegion.isEmpty());
+    cropSelection->setVisible(bool(cropRequested)&&cropTarget&&!statsRegion.isEmpty());
     compare->setVisible(comparable);
     const bool on=comparable&&compare->isChecked();
     divider->setVisible(on);view->setComparison(on?original:QImage{},divider->value()*.01);
@@ -814,7 +859,8 @@ void PreviewWindow::updateComparison(){
         (frame>=0?QString("   ·   第 %1 帧").arg(frame+1):QString())+
         (roiActive?QString("   ·   ROI (%1,%2) %3×%4").arg(statsRegion.x()).arg(statsRegion.y()).arg(statsRegion.width()).arg(statsRegion.height()):QString())+
         (stfToggle->isChecked()?QString("   ·   STF"):QString())+
-        (on&&!original.isNull()?QString("   ·   左：原图    右：处理结果"):QString()));
+        (on&&!original.isNull()?QString("   ·   左：原图    右：处理结果"):QString())+
+        (property("geometryWarning").toString().isEmpty()?QString():"   ·   "+property("geometryWarning").toString()));
 }
 void PreviewWindow::startPending(){
     if(!pending || delay.isActive() || process.state()!=QProcess::NotRunning)return;
@@ -825,7 +871,9 @@ void PreviewWindow::startPending(){
         cancelService();
         const quint64 ticket=running;
         const bool automatic=stfAutomatic&&stfToggle->isChecked();
-        const bool needBefore=comparable&&compare->isChecked()&&(automatic||original.isNull()||originalRenderKey!=currentRenderKey());
+        const bool firstFrame=inlineEditing&&pages->currentWidget()!=view&&!serviceSteps.isEmpty();
+        const bool overlay=inlineEditing&&roiOnly->isChecked()&&comparable&&!statsRegion.isEmpty();
+        const bool needBefore=firstFrame||(overlay&&(original.isNull()||originalRenderKey!=currentRenderKey()||automatic))||(comparable&&compare->isChecked()&&(automatic||original.isNull()||originalRenderKey!=currentRenderKey()));
         const bool useRoi=roiOnly->isChecked()&&comparable&&!statsRegion.isEmpty();
         QJsonObject req{{"op","preview"},{"path",servicePath},{"frame",serviceFrame},{"native",true}};
         if(!serviceSteps.isEmpty())req["steps"]=serviceSteps;
@@ -839,27 +887,37 @@ void PreviewWindow::startPending(){
         }
         applyStfToRequest(req);
         auto state=std::make_shared<QPair<QImage,bool>>(QImage{},!needBefore);
-        auto finishDaemon=[this,ticket,state]{
+        auto finishDaemon=[this,ticket,state,overlay]{
             if(ticket!=requested||!state->second||state->first.isNull())return;
             QImage raster=state->first;
+            if(overlay&&!original.isNull()&&original.rect().contains(statsRegion)&&raster.size()==statsRegion.size()){
+                QImage full=original.copy();QPainter painter(&full);painter.drawImage(statsRegion.topLeft(),raster);painter.end();raster=std::move(full);view->setInspectionRegion(statsRegion);
+            }
             if(!original.isNull()&&original.size()!=raster.size()){original={};originalRenderKey.clear();comparable=false;}
             const auto size=raster.size();setProperty("rasterSize",size);view->setFrame(std::move(raster),size);
-            pages->setCurrentWidget(view);setProperty("loaded",true);updateComparison();
+            pages->setCurrentWidget(view);setProperty("loaded",true);
+            if(!pendingViewport.isEmpty()){view->restoreView(pendingViewport);pendingViewport.clear();}
+            updateComparison();
+            if(renderFinished)renderFinished(true);
         };
-        auto startBefore=[this,ticket,state,useRoi,finishDaemon]{
+        auto startBefore=[this,ticket,state,useRoi,firstFrame,finishDaemon]{
             const auto renderKey=currentRenderKey();
             QJsonObject beforeReq{{"op","preview"},{"path",servicePath},{"frame",serviceFrame},{"native",true}};
-            if(useRoi){
+            if(useRoi&&!inlineEditing){
                 beforeReq["roi"]=QJsonArray{statsRegion.x(),statsRegion.y(),statsRegion.width(),statsRegion.height()};
                 beforeReq["padding"]=64;
             }
             applyStfToRequest(beforeReq);
-            serviceBeforeId=service->send(beforeReq,[this,ticket,state,renderKey,finishDaemon](const QJsonObject& reply){
+            serviceBeforeId=service->send(beforeReq,[this,ticket,state,renderKey,firstFrame,finishDaemon](const QJsonObject& reply){
                 serviceBeforeId.clear();
                 if(ticket!=requested)return;
                 if(reply.value("ok").toBool()){
                     original=PreviewClient::decodeImage(reply);
                     originalRenderKey=renderKey;
+                    if(firstFrame&&!original.isNull()){
+                        view->setFrame(original,original.size());
+                        pages->setCurrentWidget(view);
+                    }
                 }
                 state->second=true;
                 finishDaemon();
@@ -871,8 +929,10 @@ void PreviewWindow::startPending(){
             if(ticket!=requested)return;
             if(!reply.value("ok").toBool()){
                 if(reply.value("cancelled").toBool())return;
-                message->setText("预览失败："+reply.value("error").toString("无法读取图像"));
-                pages->setCurrentWidget(message);
+                const auto error="预览失败："+reply.value("error").toString("无法读取图像");
+                if(inlineEditing&&pages->currentWidget()==view)caption->setText(error+" · 显示上次画面");
+                else{message->setText(error);pages->setCurrentWidget(message);}
+                if(renderFinished)renderFinished(false);
                 return;
             }
             QImage raster=PreviewClient::decodeImage(reply);
@@ -886,6 +946,7 @@ void PreviewWindow::startPending(){
                 const auto record=reply["statistics"].toObject();
                 statistics->setRecord(record);statistics->setEnabled(!record.isEmpty());
             }
+            setProperty("geometryWarning",reply["geometry_warning"].toString());
             state->first=std::move(raster);
             if(automatic&&needBefore)startBefore();
             finishDaemon();

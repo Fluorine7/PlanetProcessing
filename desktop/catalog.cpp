@@ -84,6 +84,7 @@ const QVector<Tool>& catalog() {
             ranking,n("percent","保留比例（%）",30,.01,100,2),n("top","指定帧数（0 用比例）",0,0,1000000000)}});
         sequence("dark","制作主暗场",preparation,"D","make-dark",{first,last});
         sequence("flat","制作主平场",preparation,"F","make-flat",{first,last,dark});
+        image("convert","转换为浮点 FITS",preparation,"F32",{});
         image("hotpixels","检测热像素",preparation,"⋮",{n("sigma","阈值（σ）",8,2,100,1)});
         image("crop","精确裁切",preparation,"裁",{n("crop-x","左上角 X（从 0 开始）",0,0,1000000),n("crop-y","左上角 Y（从 0 开始）",0,0,1000000),
             n("crop-width","宽度（0 到右边缘）",0,0,1000000),n("crop-height","高度（0 到下边缘）",0,0,1000000)});
@@ -223,7 +224,10 @@ const QVector<Tool>& catalog() {
         image("local-enhance","选区反卷积与小波",detail,"局",{
             n("crop-x","左上角 X",0,0,1000000),n("crop-y","左上角 Y",0,0,1000000),
             n("crop-width","宽度（0 到右边缘）",0,0,1000000),n("crop-height","高度（0 到下边缘）",0,0,1000000),
-            choice("shape","蒙版形状",{"矩形","椭圆"}),n("feather","向内羽化（px）",8,0,4096,1),
+            choice("shape","蒙版形状",{"矩形","椭圆","控制点"}),
+            n("point-x","控制点 X（px）",0,0,1000000),n("point-y","控制点 Y（px）",0,0,1000000),
+            n("point-radius","控制半径（px）",24,1,64000,1),n("luma-tolerance","亮度容差（0 忽略）",.12,0,4,3),
+            n("color-tolerance","色差容差（0 忽略）",.12,0,4,3),n("feather","向内羽化（px）",8,0,4096,1),
             n("iterations","RL 迭代次数（0 关闭）",3,0,60),n("psf","高斯 PSF σ（px）",1.2,.1,10,2),
             n("gain","小波增强（%）",40,0,400),n("blend","选区混合比例",1,0,1,2)});
         items.push_back({"planet-screen","出框与过曝筛帧",preparation,"筛",Input::Sequence,Engine::Image,"planet-screen",{
@@ -376,6 +380,7 @@ const QVector<Tool>& catalog() {
                 <<n(pre+"cy",label+"圆心 Y（−1 自动）",-1,-1,64000,2)<<n(pre+"radius",label+"赤道半径（0 自动）",0,0,64000,2)
                 <<n(pre+"ratio",label+"视极径比",1,.5,1,4)<<n(pre+"pa",label+"北向角（°）",0,-180,180,2)<<n(pre+"latitude",label+"盘心纬度（°）",0,-90,90,3);
         }
+        pairFields<<choice("longitude-positive","地图经度递增方向",{"依据天体与系统","顺自转","逆自转"});
         image("drift-pair","图像对分纬带经度漂移",rotation,"Δλ",pairFields);
         auto report=file("report","漂移记录（留空读取目标图像的旁车文件）");report.fileFilter="漂移记录 (*.drift.json)";
         image("drift-average","多次观测经度漂移平均",rotation,"均",{report,Field{"more-records","其他观测记录","[]"}});
@@ -398,11 +403,12 @@ const QVector<Tool>& catalog() {
             n("lat2","终点地心纬度（°）",0,-90,90,5),n("lon2","终点经度（°）",0,0,360,5),
             n("km-radius","参考球半径（km，0 仅算角距）",0,0,1000000,2)});
         image("longitude-rate","经度漂移、风速与恒星周期换算",rotation,"°/日",{
+            Field{"target","测量天体","木星"},Field{"system","经度系统","III"},
             choice("unit","输入量",{"经度漂移（°/日）","相对风速（m/s，顺自转为正）","特征恒星周期（小时）"},
                    {"漂移（°/日）","风速（m/s）","恒星周期（h）"}),
-            n("value","输入数值",0,-1000000,1000000,6),choice("direction","经度递增方向",{"逆自转（木星西经）","顺自转"}),
-            n("reference-hours","经度系统恒星周期（小时）",9.925,.01,100000,6),n("latitude","行星地理纬度（°）",0,-90,90,5),
-            n("equator-km","赤道半径（km）",71492,1,1000000,3),n("polar-ratio","极半径 / 赤道半径",.93512,.1,1,6)});
+            n("value","输入数值",0,-1000000,1000000,6),choice("direction","经度递增方向",{"逆自转（木星西经）","顺自转","待确认"}),
+            n("reference-hours","经度系统恒星周期（小时）",9.925,0,100000,6),n("latitude","行星地理纬度（°）",0,-90,90,5),
+            n("equator-km","赤道半径（km）",71492,0,1000000,3),n("polar-ratio","极半径 / 赤道半径",.93512,0,1,6)});
         image("drift-track","特征经度随时间变化图",rotation,"λt",{
             choice("target","测量天体",{"木星","土星","火星","其他"}),choice("system","经度系统",{"III","II","I","自定义"}),
             Field{"track-points","同一特征的测量点","[]"},
@@ -522,6 +528,12 @@ const QVector<Tool>& catalog() {
                     "preview-range","quality","noise","reference","reference-auto","reference-center","normalize",
                     "drizzle-quality-weights","drizzle-flux-normalize","cfa-rgb-align"};
                 for(auto& f:t.fields)if(advancedStack.contains(f.key))f.advanced=true;
+            }
+            if(t.id=="wavelet-layers"||t.id=="menu-median"){
+                QVector<Field> scope{n("scope-x","正式作用区域 X",0,0,1000000),n("scope-y","正式作用区域 Y",0,0,1000000),
+                    n("scope-width","区域宽度（0 全图）",0,0,1000000),n("scope-height","区域高度（0 全图）",0,0,1000000),
+                    n("scope-feather","区域羽化（px）",8,0,4096,1)};
+                for(auto f:scope){f.advanced=true;t.fields<<f;}
             }
             if(t.id=="drift-pair"){
                 static const QStringList advancedDrift{"band-deg","search","corr","lon-direction","map-width"};
@@ -663,6 +675,22 @@ const Tool* restoreTool(const QString& id,QVariantMap& params,const QString& inp
         const auto body=params["body"].toString();if(names.contains(body)&&actual!="wj-ephemeris"&&actual!="wj-table")params["body"]=names[body];
     }
     return findTool(actual);
+}
+QVariant fieldValue(const Field& field,const QVariantMap& params){
+    // Pre-selector RL presets stored only the optional kernel path.
+    if(field.key=="psf-source"&&!params.contains(field.key)&&!params.value("psf-file").toString().isEmpty())return "file";
+    return params.value(field.key,field.initial);
+}
+bool hasImageCanvas(const Tool& tool){
+    static const QSet<QString> reports{"latitude-convert","surface-distance","longitude-rate","wj-measurement-time",
+        "satellite-offset","intensity-profile","drift-pair","drift-average"};
+    return tool.engine==Engine::Image&&!tool.command.isEmpty()&&!reports.contains(tool.id)&&
+        (tool.input==Input::Image||acceptsStillAndSequence(tool));
+}
+bool isImageEditorTool(const Tool& tool){
+    static const QSet<QString> separate{"disk-calibration","hotpixels","drift-chart","drift-track","difference","panel-spectrum",
+        "panel-polarization","register","rgb-combine","lrgb","derotate-rgb"};
+    return hasImageCanvas(tool)&&!separate.contains(tool.id);
 }
 bool hasMultipleChannelOutputs(const Tool& tool,const QVariantMap& params){
     return tool.id=="extract-channel"&&params.value("channel").toString().contains(',');
@@ -818,7 +846,7 @@ QStringList argumentsFor(const Tool& t,const QString& input,const QString& outpu
         if(f.key=="sequence-output"||f.key=="preview-range")continue;
         if(nativeStack&&(f.key.startsWith("drizzle")||f.key=="pixfrac"))continue;
         const auto v=f.key=="drizzle-kernel"&&params.contains("pixfrac")&&!params.contains(f.key)?
-            QString("square"):params.value(f.key,f.initial).toString();
+            QString("square"):fieldValue(f,params).toString();
         if(t.id=="as3-stack"&&f.key=="as3"){args.insert(2,"--as3");args.insert(3,v);continue;}
         if(f.key=="stack-output"){
             if(v==f.choices.value(1))args<<"--no-tiff"<<"--fits";

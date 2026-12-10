@@ -11,6 +11,8 @@ public:
     void setComparison(QImage original,double fraction);
     void setInspectionRegion(QRect value);
     std::function<void(QRect)> regionSelected;
+    void setLoupe(bool value){loupe=value;update();}
+    std::function<void(QPoint,QPoint)> circleSelected;
     bool needsDetail() const;
     double zoom() const;
     QRectF imageRect() const;
@@ -53,6 +55,8 @@ private:
     double manualZoom=1;
     QPointF pan,press;
     QRect region;
+    bool loupe=false,drawingCircle=false;
+    QPoint hoverPixel,circleStart,circleEnd;
     QPoint regionStart;
     bool selecting=false;
     QVector<QRect> landmarks;

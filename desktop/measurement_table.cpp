@@ -1,4 +1,5 @@
 #include "workspace.h"
+#include "asset_input.h"
 #include "process_drag.h"
 #include <QtWidgets>
 #include <limits>
@@ -133,6 +134,40 @@ void Workspace::showMeasurementTable(const QString& path){
         QStringList targets{"drift-chart"};if(data["kind"]=="pair")targets<<"drift-average";
         handle->setToolTip(targets.size()==2?"拖到经度漂移纬度图或多次观测平均窗口":"拖到经度漂移纬度图窗口");
         handle->snapshot=[=]{return new ParameterDrop(handle,targets,{{"report",path}});};
+    }
+    if(drift&&!track){
+        table->setSelectionBehavior(QAbstractItemView::SelectRows);
+        table->setSelectionMode(QAbstractItemView::SingleSelection);
+        auto* use=new QPushButton("换算选中纬带的风速与周期");use->setObjectName("convertDriftRow");actions->addWidget(use);
+        auto valid=[=]{const auto i=table->currentRow();use->setEnabled(i>=0&&channels[i].toObject()["latitude"].isDouble()&&channels[i].toObject()["degrees_per_day"].isDouble());};
+        connect(table,&QTableWidget::itemSelectionChanged,pane,valid);valid();
+        connect(use,&QPushButton::clicked,pane,[=,this]{
+            const auto row=channels[table->currentRow()].toObject();const auto body=data["target"].toString(),system=data["system"].toString();
+            const QMap<QString,double> rotations{{"I",877.90003539},{"II",870.27003539},{"III",870.536}};
+            const bool jupiter=body=="木星"||body=="Jupiter";
+            const QMap<QString,QPair<double,double>> radii{{"木星",{71492,66854}},{"土星",{60268,54364}},{"火星",{3396.19,3376.2}}};
+            const auto radiiKm=radii.value(jupiter?QString("木星"):body);
+            const auto sign=data["longitude_positive"].toString();
+            const bool west=sign=="retrograde"||(sign.isEmpty()&&jupiter&&rotations.contains(system));
+            QVariantMap args{{"target",body},{"system",system},{"latitude",row["latitude"].toDouble()},{"value",row["degrees_per_day"].toDouble()},
+                {"direction",west?"逆自转（木星西经）":sign=="prograde"?"顺自转":"待确认"},{"equator-km",radiiKm.first},
+                {"polar-ratio",radiiKm.first?radiiKm.second/radiiKm.first:0.},{"reference-hours",jupiter&&rotations.contains(system)?8640./rotations[system]:0.}};
+            for(const auto& [key,field]:QList<QPair<QString,QString>>{{"reference_hours","reference-hours"},{"equator_km","equator-km"},{"polar_ratio","polar-ratio"}})
+                if(data[key].isDouble()&&data[key].toDouble()>0)args[field]=data[key].toDouble();
+            auto source=path.chopped(QString(".drift.json").size());
+            if(!isImage(source))source=data["first"].toString();
+            auto* w=openTool(*findTool("longitude-rate"),args,source);
+            w->findChild<AssetInput*>("input")->setPath(source,true);
+        });
+    }
+    if(geometry&&isImage(data["source"].toString())){
+        for(const auto& id:{QString("panel-psf"),QString("satellite-offset")}){
+            auto* use=new QPushButton(id=="panel-psf"?"用于衍射 PSF":"用于卫星测量");actions->addWidget(use);
+            connect(use,&QPushButton::clicked,pane,[=,this]{
+                auto* w=openLibraryTool(*findTool(id),data["source"].toString());
+                if(auto* adopt=w->findChild<QPushButton*>("adoptDiskScale"))adopt->click();
+            });
+        }
     }
     if(geometry&&data["equatorial_radius_px"].toDouble()>0){
         auto* handle=new ProcessHandle(pane);actions->addWidget(handle);

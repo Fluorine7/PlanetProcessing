@@ -294,6 +294,12 @@ void writeStackReport(const fs::path& path,const StackResult& r){
      <<",\"contributing_frames\":"<<r.contributingFrames<<",\"contributing_utc_count\":"<<r.timedFrames
      <<",\"requested_percent\":"<<r.requestedPercent<<",\"time_basis\":\""<<jsonEscape(r.observation.basis)<<"\""
      <<",\"utc_midpoint\":\""<<utcString(r.observation.ticks)<<"\"";
+    f<<",\"sampling_reference\":\""<<jsonEscape(utf8(r.samplingReference.wstring()))<<"\",\"output_pixels_per_input_pixel\":"<<r.outputPixelsPerInputPixel;
+    f<<",\"sampling_source\":\""<<jsonEscape(utf8(r.samplingSource.wstring()))<<"\",\"sampling_frame\":"<<r.samplingFrame
+     <<",\"sampling_width\":"<<r.samplingWidth<<",\"sampling_height\":"<<r.samplingHeight;
+    f<<",\"ap_boxes\":[";
+    for(size_t i=0;i<r.usedPoints.size();++i){const auto& p=r.usedPoints[i];if(i)f<<",";f<<"["<<p.x<<","<<p.y<<","<<p.size<<"]";}
+    f<<"]";
     if(const auto& d=r.drizzleProfile)
         f<<",\"drizzle\":{\"method\":\"astrodrizzle-studio\",\"kernel\":\""<<(d->gaussian?"gaussian":"square")
          <<"\",\"parameter\":"<<d->parameter<<",\"raw_bayer\":"<<(r.drizzleBayer?"true":"false")

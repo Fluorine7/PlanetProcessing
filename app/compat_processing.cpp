@@ -1,3 +1,4 @@
+#include "psf_source.h"
 #include "compat_processing.h"
 #include "work_progress.h"
 #include "richardson_lucy.h"
@@ -76,7 +77,8 @@ solar::Image presetWavelets(const solar::Image& input,const Params& p){
     auto current=input,result=input;
     for(int layer=0;layer<6;++layer){
         const QString id=QString::number(layer+1),key="layer"+id;
-        const bool enabled=ini?presetInt(*ini,"checkbox/"+key,0,1):p.value("enabled-"+id,"启用")=="启用";
+        const int solo=p.value("inspection-layer").toInt();
+        const bool enabled=(!solo||solo==layer+1)&&(ini?presetInt(*ini,"checkbox/"+key,0,1):p.value("enabled-"+id,"启用")=="启用");
         const double gain=ini?presetInt(*ini,"slider/"+key,-1000,1000)/100.:number(p,"gain-"+id,layer==0?1.:0.,-1,10);
         const double sharp=ini?presetInt(*ini,"Gauss/"+key,0,1000)/100.:number(p,"sharp-"+id,.1,0,10);
         const double denoise=ini?presetInt(*ini,"Blur/"+key,0,1000)/100.:number(p,"denoise-"+id,0,0,10);
@@ -94,31 +96,59 @@ solar::Image presetWavelets(const solar::Image& input,const Params& p){
     return result;
 }
 
-sms::Image localEnhancement(sms::Image image,const Params& p){
-    const int left=whole(p,"crop-x",0,0,image.w-1),top=whole(p,"crop-y",0,0,image.h-1);
-    int w=whole(p,"crop-width",0,0,image.w-left),h=whole(p,"crop-height",0,0,image.h-top);
-    if(!w)w=image.w-left;if(!h)h=image.h-top;
+sms::Image localMask(const sms::Image& image,const Params& p){
     const auto shape=p.value("shape","矩形");
-    if(shape!="矩形"&&shape!="椭圆")throw std::runtime_error("选区形状无效");
+    const bool point=shape=="控制点";
+    if(!point&&shape!="矩形"&&shape!="椭圆")throw std::runtime_error("选区形状无效");
     const double feather=number(p,"feather",8,0,4096),blend=number(p,"blend",1,0,1);
-    const int iterations=whole(p,"iterations",3,0,60);
-    const double sigma=number(p,"psf",1.2,.1,10),gain=number(p,"gain",40,0,400);
-    if(!blend||(!iterations&&!gain))return image;
-    // Compute with the original surroundings so the selection edge is not a convolution boundary.
-    const auto before=luminance(image);
-    auto after=iterations?pp::richardsonLucy(before,sigma,iterations,1):before;
-    if(gain)after=solar::waveletSharpen(after,1,gain,8,0,0);
+    int left=0,top=0,w=image.w,h=image.h,cx=0,cy=0;
+    double radius=1,lt=0,ct=0;
+    if(point){
+        cx=whole(p,"point-x",0,0,image.w-1);cy=whole(p,"point-y",0,0,image.h-1);
+        radius=number(p,"point-radius",24,1,64000);
+        lt=number(p,"luma-tolerance",.12,0,4);ct=number(p,"color-tolerance",.12,0,4);
+        left=std::max(0,int(std::floor(cx-radius)));top=std::max(0,int(std::floor(cy-radius)));
+        w=std::min(image.w,int(std::ceil(cx+radius))+1)-left;h=std::min(image.h,int(std::ceil(cy+radius))+1)-top;
+    }else{
+        left=whole(p,"crop-x",0,0,image.w-1);top=whole(p,"crop-y",0,0,image.h-1);
+        w=whole(p,"crop-width",0,0,image.w-left);h=whole(p,"crop-height",0,0,image.h-top);
+        if(!w)w=image.w-left;if(!h)h=image.h-top;
+    }
+    sms::Image mask(image.w,image.h);
+    auto lum=[&](int x,int y){return image.c==1?double(image.at(x,y)): .2126*image.at(x,y,0)+.7152*image.at(x,y,1)+.0722*image.at(x,y,2);};
+    const double center=lum(cx,cy);
     for(int y=0;y<h;++y)for(int x=0;x<w;++x){
         double edge=std::min({x+.5,y+.5,w-x-.5,h-y-.5});
         if(shape=="椭圆")edge=(1.-std::hypot((2.*x+1-w)/w,(2.*y+1-h)/h))*.5*std::min(w,h);
+        if(point)edge=radius-std::hypot(left+x-cx,top+y-cy);
         if(edge<=0)continue;
-        double weight=feather?std::min(1.,edge/feather):1.;
-        weight=blend*weight*weight*(3.-2.*weight);
-        const auto i=size_t(top+y)*image.w+left+x;
+        const double t=feather?std::min(1.,edge/feather):1.;
+        double weight=blend*t*t*(3.-2.*t);
+        if(point){
+            const double l=lum(left+x,top+y),diff=l-center;
+            double d=lt?diff*diff/(lt*lt):0.;
+            if(image.c==3&&ct)for(int c=0;c<3;++c){
+                const double chroma=image.at(left+x,top+y,c)-image.at(cx,cy,c)-diff;
+                d+=chroma*chroma/(3*ct*ct);
+            }
+            weight*=std::exp(-.5*d);
+        }
+        mask.at(left+x,top+y)=float(weight);
+    }
+    return mask;
+}
+sms::Image localEnhancement(sms::Image image,const Params& p){
+    const int iterations=whole(p,"iterations",3,0,60);
+    const double sigma=number(p,"psf",1.2,.1,10),gain=number(p,"gain",40,0,400);
+    if(!number(p,"blend",1,0,1)||(!iterations&&!gain))return image;
+    const auto mask=localMask(image,p);
+    const auto before=luminance(image);
+    auto after=iterations?pp::richardsonLucy(before,sigma,iterations,1,{},rlPsf(p)):before;
+    if(gain)after=solar::waveletSharpen(after,1,gain,8,0,0);
+    for(size_t i=0;i<mask.p.size();++i)if(mask.p[i]>0){
         for(int c=0;c<image.c;++c){
             auto& v=image.p[i*image.c+c];
-            const double delta=after.p[i]-before.p[i];
-            v+=float(weight*delta*(image.c==1||std::abs(before.p[i])<1e-10?1.:v/before.p[i]));
+            v+=float(mask.p[i]*double(after.p[i]-before.p[i])*(image.c==1||std::abs(before.p[i])<1e-10?1.:v/before.p[i]));
         }
     }
     return image;

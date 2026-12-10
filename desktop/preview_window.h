@@ -39,9 +39,17 @@ public:
     bool followsDocument() const {return isVisible() && documentPreview;}
     bool standaloneView() const {return isVisible() && ((rawStatic&&!containerPreview)||documentPreview||pointOwner);}
     void showStatistics();
+    void embedForEditing();
+    QVariantMap viewportState() const;
+    void restoreViewport(const QVariantMap&);
+    QRect inspectionRegion() const{return statsRegion;}
+    std::function<void(QRect)> regionChanged;
+    std::function<void(bool)> renderFinished;
     void setJointSteps(const QStringList& names,int selected);
     std::function<void(int,int)> moveStep;
     std::function<void(int)> removeStep;
+    std::function<void()> editJointRecipe;
+    QPushButton* editJoint;
     std::function<void()> dismissed;
     std::function<void(int)> sequenceFrameShown;
     std::function<QString(const QString&)> assetName;
@@ -117,6 +125,8 @@ private:
     QSlider* divider;
     QImage original;
     QString originalKey;
+    bool inlineEditing=false;
+    QVariantMap pendingViewport;
     bool comparable=false;
     bool rawStatic=false;
     bool documentPreview=false;

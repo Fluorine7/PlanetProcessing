@@ -83,7 +83,7 @@ public:
         runner->progress=[this](const QString& message){state->setText(message);this->host.note(message);};
         runner->finished=[this](int ok,int failed,bool stopped){
             auto summary=QString("%1 · 成功 %2，失败 %3").arg(stopped?"已停止":"完成").arg(ok).arg(failed);
-            if(failed)summary+="（详见处理记录）";
+            if(failed)summary+="（详见处理日志）";
             state->setText(summary);this->host.note(summary);stop->setEnabled(false);setProperty("completed",!stopped&&!failed);
             updateButtons();
         };
@@ -91,6 +91,8 @@ public:
 };
 
 class ImageContainer final : public ContainerPanel {
+    QVariantList recipeRows;
+    QPushButton* runRecipe=nullptr;
     ProcessHandle* handle=new ProcessHandle(this);
     QTabWidget* tabs=new QTabWidget;
     QListWidget* results=new QListWidget;
@@ -191,7 +193,7 @@ class ImageContainer final : public ContainerPanel {
         }
     }
     QVariantMap preset() const override{
-        return {{"images",storeMedia(*list)},{"results",storeMedia(*results)},{"showResults",currentList()==results}};
+        return {{"steps",recipeRows},{"images",storeMedia(*list)},{"results",storeMedia(*results)},{"showResults",currentList()==results}};
     }
     bool applyRecipe(const QVector<ProcessStep>& steps,bool copy,bool submit){
         if(runner->busy()||steps.isEmpty()||!list->count())return false;
@@ -216,6 +218,7 @@ class ImageContainer final : public ContainerPanel {
         files->setEnabled(idle&&onInputs);opened->setEnabled(idle&&onInputs);remove->setEnabled(idle&&selected);
         bool hasStill=false;
         for(int i=0;idle&&!hasStill&&i<rows->count();++i)hasStill=isImage(rows->item(i)->data(Path).toString());
+        if(runRecipe)runRecipe->setEnabled(idle&&onInputs&&list->count());
         asSequence->setEnabled(hasStill);list->setDragEnabled(idle);
         handle->setEnabled(idle&&onInputs&&list->count()>0);
         previewSelected->setEnabled(rows->currentItem()!=nullptr);openSelected->setEnabled(selected);
@@ -231,6 +234,17 @@ public:
         files=button(tools,"addFiles","添加素材…");opened=button(tools,"addOpen","加入已打开素材");tools->addStretch();
         openSelected=button(tools,"openSelected","打开所选");previewSelected=button(tools,"previewSelected","预览");remove=button(tools,"remove","移除");
         asSequence=button(actions,"openSequence","按列表打开图像序列");
+        recipeRows=saved.value("steps").toList();
+        if(!recipeRows.isEmpty()){
+            QVector<ProcessStep> steps;QStringList names,details;
+            for(auto& row:recipeRows)if(row.toMap().value("enabled",true).toBool()){
+                const auto one=restoreSteps({row});if(one.isEmpty())continue;
+                steps<<one[0];names<<one[0].tool->name;
+                details<<one[0].tool->name+" "+QString::fromUtf8(QJsonDocument::fromVariant(one[0].values).toJson(QJsonDocument::Compact));
+            }
+            auto* label=new QLabel(names.join(" → "));label->setWordWrap(true);label->setToolTip(details.join("\n"));layout->insertWidget(0,label);
+            runRecipe=button(actions,"runBatchRecipe","运行配方队列");connect(runRecipe,&QPushButton::clicked,this,[this,steps]{if(!applyRecipe(resolveRecipeKernels(steps),true,true))state->setText("请检查配方参数和队列素材");});
+        }
         actions->insertWidget(0,handle);
         handle->setToolTip("拖到处理窗口或程序容器列表，按其中的参数处理本容器内的素材");
         handle->snapshot=[this]{
@@ -308,31 +322,38 @@ public:
 };
 
 class ProgramContainer final : public ContainerPanel {
+    QString source;
+    QPushButton* finish;
     QCheckBox* copy=new QCheckBox("生成副本");
     ProcessHandle* handle=new ProcessHandle(this);
     QPushButton *up,*down,*remove,*apply,*previewChain,*exportSteps;
     QTimer refreshPreview;
     QMap<QString,QPointer<QMdiSubWindow>> editors;
-    QVariantList stored() const{
-        QVariantList items;for(int i=0;i<list->count();++i)items<<list->item(i)->data(Step);
+    QVariantList stored(bool enabledOnly=false) const{
+        QVariantList items;
+        for(int i=0;i<list->count();++i){
+            auto* item=list->item(i);auto data=item->data(Step).toMap();
+            data["enabled"]=item->checkState()==Qt::Checked;
+            if(!enabledOnly||data["enabled"].toBool())items<<data;
+        }
         return items;
     }
-    QVariantMap preset() const override{return {{"steps",stored()},{"createCopy",copy->isChecked()}};}
+    QVariantMap preset() const override{return {{"steps",stored()},{"createCopy",copy->isChecked()},{"source",source}};}
     bool canExportSteps(const QVector<ProcessStep>& steps) const{
         return !steps.isEmpty()&&std::all_of(steps.begin(),steps.end(),[](const auto& step){
             return step.tool->engine==Engine::Image&&step.tool->input==Input::Image;
         });
     }
     QVariantMap previewParameters() const{
-        return {{"recipe",stored()}};
+        return {{"recipe",stored(true)}};
     }
     QVariantList singleImageEffects() const{
-        const auto steps=restoreSteps(stored());
+        const auto steps=resolveRecipeKernels(restoreSteps(stored(true)));
         QVariantList effects;
         if(canExportSteps(steps)){
             for(const auto& step:steps){
                 QVariantMap params;
-                for(const auto& field:step.tool->fields)params[field.key]=step.values.value(field.key,field.initial);
+                for(const auto& field:step.tool->fields)params[field.key]=fieldValue(field,step.values);
                 effects<<QVariantMap{{"id",step.tool->command},{"name",step.tool->name},{"values",params}};
             }
         }
@@ -341,18 +362,22 @@ class ProgramContainer final : public ContainerPanel {
     void updateButtons() override{
         const int row=list->currentRow();const bool idle=!runner->busy();
         up->setEnabled(idle&&row>0);down->setEnabled(idle&&row>=0&&row+1<list->count());
-        remove->setEnabled(idle&&row>=0);handle->setEnabled(idle&&list->count());apply->setEnabled(handle->isEnabled());
-        const auto steps=restoreSteps(stored());
+        const auto steps=resolveRecipeKernels(restoreSteps(stored(true)));
+        remove->setEnabled(idle&&row>=0);handle->setEnabled(idle&&!steps.isEmpty());apply->setEnabled(handle->isEnabled());
         const bool available=!steps.isEmpty();
         if(!available)previewChain->setChecked(false);
         previewChain->setEnabled(available);
         exportSteps->setEnabled(canExportSteps(steps));
+        const auto editable=restoreSteps(stored());
+        finish->setEnabled(idle&&!editable.isEmpty()&&std::all_of(editable.cbegin(),editable.cend(),[](const ProcessStep& s){return isImageEditorTool(*s.tool);}));
+
         list->setDragEnabled(idle);
     }
-    void append(const ProcessStep& step){
+    void append(const ProcessStep& step,const QVariantMap& settings={}){
         auto* row=new QListWidgetItem(step.tool->name,list);
         row->setSizeHint({1,list->fontMetrics().height()+10});
-        updateStep(row,step);row->setData(RowId,QUuid::createUuid().toString());
+        row->setCheckState(settings.value("enabled",true).toBool()?Qt::Checked:Qt::Unchecked);
+        row->setData(Step,settings);updateStep(row,step);row->setData(RowId,QUuid::createUuid().toString());
     }
     static void updateStep(QListWidgetItem* row,const ProcessStep& step){
         QStringList fields;
@@ -360,7 +385,7 @@ class ProgramContainer final : public ContainerPanel {
             const auto value=step.values.value(f.key,f.initial).toString();
             if(!value.isEmpty())fields<<f.label+" "+(f.file?QFileInfo(value).fileName():value);
         }
-        row->setData(Step,storeSteps({step}).front());
+        auto data=row->data(Step).toMap();data.insert(storeSteps({step}).front().toMap());row->setData(Step,data);
         row->setToolTip(fields.join('\n'));
         row->setText(fields.isEmpty()?step.tool->name:step.tool->name+"    "+fields.first());
     }
@@ -398,6 +423,12 @@ public:
         copy->setObjectName("createCopy");copy->setChecked(saved.value("createCopy",true).toBool());
         copy->setToolTip("勾选时生成最终结果的副本；取消时更新目标图像");
         apply=button(actions,"run","应用到当前图像");
+        source=saved.value("source").toString();
+        finish=button(tools,"editAsRecipe","在图像中精修");
+        connect(finish,&QPushButton::clicked,this,[this]{
+            auto data=preset();data["reuseEditor"]=true;
+            this->host.openFinishing(source.isEmpty()?this->host.selectedAsset():source,data);
+        });
         previewChain=button(actions,"previewChain","预览整条流程");
         exportSteps=button(tools,"exportSteps","导出流程…");
         connect(exportSteps,&QPushButton::clicked,this,[this]{
@@ -409,7 +440,12 @@ public:
             else state->setText("已导出流程  "+path);
         });
         previewChain->setToolTip("在当前图像或序列上预览整条流程");
-        host.bindPreviewButton(previewChain,type,nullptr,[this]{return previewParameters();});
+        AssetInput* targetInput=nullptr;
+        if(!source.isEmpty()){
+            targetInput=new AssetInput(*findTool("convert"),[&host](const QString& p){return host.assetName(p);});
+            targetInput->setParent(this);targetInput->setPath(source,true);targetInput->hide();
+        }
+        host.bindPreviewButton(previewChain,type,targetInput,[this]{return previewParameters();});
         refreshPreview.setSingleShot(true);refreshPreview.setInterval(0);
         connect(&refreshPreview,&QTimer::timeout,this,[this]{updateButtons();if(previewChain->isChecked())this->host.updatePreviewStep(previewChain,previewParameters());});
         auto changed=[this]{refreshPreview.start();};
@@ -418,8 +454,8 @@ public:
         connect(list->model(),&QAbstractItemModel::rowsMoved,this,changed);
         connect(list->model(),&QAbstractItemModel::dataChanged,this,changed);
         connect(apply,&QPushButton::clicked,this,[this]{
-            auto* w=this->host.assetWindow(this->host.selectedAsset());
-            applyTo(w,restoreSteps(stored()),copy->isChecked());
+            auto* w=this->host.assetWindow(source.isEmpty()?this->host.selectedAsset():source);
+            applyTo(w,resolveRecipeKernels(restoreSteps(stored(true))),copy->isChecked());
         });
         connect(up,&QPushButton::clicked,this,[this]{moveRow(-1);});connect(down,&QPushButton::clicked,this,[this]{moveRow(1);});
         connect(remove,&QPushButton::clicked,this,[this]{
@@ -433,7 +469,7 @@ public:
             if(runner->busy())return false;
             if(auto* batch=dynamic_cast<const ImageBatchDrop*>(ApplyDrop::from(mime))){
                 if(!batch->availableIn(&this->host)||!handle->isEnabled())return false;
-                const auto steps=restoreSteps(stored());if(steps.isEmpty())return false;
+                const auto steps=resolveRecipeKernels(restoreSteps(stored(true)));if(steps.isEmpty())return false;
                 return batch->apply(steps,copy->isChecked(),submit);
             }
             if(auto* drop=ProcessDrop::from(mime);drop&&drop->handle==handle)return false;
@@ -443,7 +479,7 @@ public:
             return true;
         };
         handle->snapshot=[this]()->ProcessDrop*{
-            auto steps=restoreSteps(stored());if(steps.isEmpty())return nullptr;
+            auto steps=resolveRecipeKernels(restoreSteps(stored(true)));if(steps.isEmpty())return nullptr;
             auto* payload=new ProcessDrop(steps,handle,copy->isChecked());
             payload->run=[this,steps](QMdiSubWindow* target,const QVariantMap&,bool copy){applyTo(target,steps,copy);};
             return payload;
@@ -451,7 +487,7 @@ public:
         runner->publish=[this](const JobTarget& input,const Tool& tool,const QString& output,const QByteArray& reply,bool copy){
             this->host.addResult(tool,output,reply,input.window,input.path,copy);
         };
-        for(const auto& step:restoreSteps(saved.value("steps").toList()))append(step);
+        for(const auto& entry:saved.value("steps").toList())for(const auto& step:restoreSteps({entry}))append(step,entry.toMap());
         updateButtons();
     }
 };

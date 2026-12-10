@@ -152,26 +152,46 @@ void Workspace::showStackResults(const QStringList& paths){
         }
     }
     auto* actions=new QHBoxLayout;box->addLayout(actions);
+    auto* finish=new QPushButton("精修所选档位");finish->setObjectName("finishSelectedStack");actions->addWidget(finish);
     auto* compare=new QPushButton("对照所选两档");compare->setObjectName("compareStackResults");actions->addWidget(compare);
     auto* cover=new QPushButton("查看所选覆盖图");actions->addWidget(cover);actions->addStretch();
     auto selection=[=]{auto rows=table->selectionModel()->selectedRows();std::sort(rows.begin(),rows.end(),[](auto a,auto b){return a.row()<b.row();});return rows;};
+    auto* window=openSubWindow(pane,"多档叠加结果",{760,265});
+    window->setProperty("stackResultsWorkspace",true);
+    window->setProperty("stackResultPaths",paths);
     connect(table,&QTableWidget::itemSelectionChanged,pane,[=]{
         auto rows=selection();compare->setEnabled(rows.size()==2);
+        const QString selected=rows.size()==1?paths.at(rows.front().row()):QString();
+        window->setProperty("exportPath",selected);
+        finish->setEnabled(isImage(selected));
         cover->setEnabled(rows.size()==1&&!coverage[rows.first().row()].isEmpty());
+    });
+    connect(finish,&QPushButton::clicked,pane,[=,this]{
+        const auto rows=selection();
+        if(rows.size()==1){
+            const auto path=paths.at(rows.front().row());
+            if(isImage(path))openFinishing(path);
+        }
     });
     connect(compare,&QPushButton::clicked,pane,[=,this]{auto rows=selection();if(rows.size()==2)compareStackResults(paths[rows[0].row()],paths[rows[1].row()]);});
     connect(cover,&QPushButton::clicked,pane,[=,this]{auto rows=selection();if(rows.size()==1&&!coverage[rows.first().row()].isEmpty())openAsset(coverage[rows.first().row()]);});
     connect(table,&QTableWidget::cellDoubleClicked,pane,[=,this](int row,int){openAsset(paths[row]);});
     table->selectRow(0);
-    openSubWindow(pane,"多档叠加结果",{760,265});
 }
-void Workspace::compareStackResults(const QString& left,const QString& right){
+void Workspace::compareStackResults(const QString& left,const QString& right,const QVariantMap& recipe){
     auto* pane=new QWidget;pane->setObjectName("stackComparison");
     auto* box=new QVBoxLayout(pane);auto* columns=new QHBoxLayout;box->addLayout(columns,1);
     auto* controls=new QHBoxLayout;box->addLayout(controls);
     auto* fit=new QPushButton("适应");auto* actual=new QPushButton("1:1");
     controls->addWidget(fit);controls->addWidget(actual);controls->addWidget(new QLabel("滚轮缩放、左键平移，两档同步"));controls->addStretch();
-    const auto files=std::make_shared<QTemporaryDir>(previews.filePath("stack-compare-XXXXXX"));
+    const auto files=std::make_shared<QTemporaryDir>(session.files.filePath("stack-compare-XXXXXX"));
+    const bool revised=recipe.contains("steps");
+    const auto effects=recipe.value("comparisonEffects").toList();
+    const auto pipeline=files->filePath("recipe.json");
+    if(!effects.isEmpty()){
+        QSaveFile f(pipeline);const auto bytes=QJsonDocument::fromVariant(effects).toJson(QJsonDocument::Compact);
+        if(!f.open(QIODevice::WriteOnly)||f.write(bytes)!=bytes.size()||!f.commit()){note("无法准备精修对照 · "+f.errorString());delete pane;return;}
+    }
     ImageView* views[2];
     const QStringList paths{left,right};
     for(int i=0;i<2;++i){
@@ -179,7 +199,14 @@ void Workspace::compareStackResults(const QString& left,const QString& right){
         const auto path=paths[i];const auto report=stackReport(path);
         const auto percent=report["requested_percent"].toDouble();
         auto* label=new QLabel((percent>0?QString::number(percent,'g',6)+"%":QFileInfo(path).fileName())+" · "+resultTime(path,report));
-        label->setTextFormat(Qt::PlainText);label->setWordWrap(true);column->addWidget(label);
+        if(revised)label->setText((i?QString("重新叠加"):QString("上次叠加"))+" · "+QFileInfo(path).fileName());
+        label->setTextFormat(Qt::PlainText);label->setWordWrap(true);
+        auto* heading=new QHBoxLayout;column->addLayout(heading);
+        heading->addWidget(label,1);
+        auto* finish=new QPushButton("精修此档");
+        finish->setObjectName(i?"finishStackRight":"finishStackLeft");
+        finish->setEnabled(false);heading->addWidget(finish);
+        connect(finish,&QPushButton::clicked,pane,[this,path,recipe]{if(isImage(path))openFinishing(path,recipe);});
         auto* view=views[i]=new ImageView;view->setObjectName(i?"stackCompareRight":"stackCompareLeft");column->addWidget(view,1);
         const auto target=files->filePath(QString::number(i)+".bmp");
         auto* status=new QLabel("读取中…");column->addWidget(status);
@@ -191,11 +218,17 @@ void Workspace::compareStackResults(const QString& left,const QString& right){
                 status->setText("无法读取此结果");
                 status->setToolTip(QString::fromUtf8(job->readAllStandardError()).trimmed());
             }
-            else{view->setFrame(frame,{meta["width"].toInt(),meta["height"].toInt()});view->setProperty("loaded",true);status->hide();}
+            else{
+                view->setFrame(frame,{meta["width"].toInt(),meta["height"].toInt()});
+                view->setProperty("loaded",true);
+                if(revised)view->restoreView(recipe.value("view").toMap());
+                status->hide();finish->setEnabled(true);
+            }
             job->deleteLater();
         });
         connect(job,&QProcess::errorOccurred,pane,[job,status](QProcess::ProcessError error){if(error==QProcess::FailedToStart){status->setText(job->errorString());job->deleteLater();}});
-        job->start(pp::workerPath("pp_image"),{"preview",path,target,"native","1"});
+        QStringList args{"preview",path,target,"native","1"};if(!effects.isEmpty())args<<"pipeline"<<pipeline;
+        job->start(pp::workerPath("pp_image"),args);
     }
     auto syncing=std::make_shared<bool>(false);
     for(int i=0;i<2;++i){
@@ -207,5 +240,8 @@ void Workspace::compareStackResults(const QString& left,const QString& right){
     }
     connect(fit,&QPushButton::clicked,pane,[view=views[0]]{view->fit();});
     connect(actual,&QPushButton::clicked,pane,[view=views[0]]{view->actualSize();});
-    openSubWindow(pane,"叠加档位对照",{850,480});
+    auto* window=openSubWindow(pane,revised?"新旧叠加 · 同配方精修对照":"叠加档位对照",{850,480});
+    if(revised){window->resize(area->viewport()->size().boundedTo({1320,840}));window->move(0,0);}
+    window->setProperty("stackComparisonWorkspace",true);
+    window->setProperty("stackResultPaths",paths);
 }

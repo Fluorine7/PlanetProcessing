@@ -7,6 +7,8 @@
 #include <QMdiSubWindow>
 #include <functional>
 
+QVector<ProcessStep> recipeForImage(QVector<ProcessStep> steps,const QString& path);
+QJsonObject imageProducingJob(const QString& path);
 QString parameterProblem(const Tool& tool,const QVariantMap& params);
 QString prepareJob(const Tool& tool,const QString& input,const QVariantMap& params,bool copy,
                    const QString& root,QString& job,QString& output);
@@ -46,9 +48,11 @@ private:
     void nextStep(const QVariantMap& forwarded={});
     void continueBranches();
     void nextTarget(const QString& failure);
+    void beginTarget();
     void finish(bool stopped);
     QVector<JobTarget> targets;
     QVector<WorkflowStage> steps;
+    QVector<ProcessStep> recipe;
     struct Branch {QString path;int step;QVariantMap forwarded;QString channelSource;};
     struct Product {QString output;QByteArray reply;};
     QList<Branch> pending;
